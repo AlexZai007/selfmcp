@@ -1,0 +1,48 @@
+# Rendered by selfmcp-install from deploy/Caddyfile.tmpl. Do not edit on the server.
+{
+	$acme_global
+	servers {
+		protocols h1 h2
+	}
+	# Every non-access log line (e.g. http.log.error when the app is restarting) carries
+	# the request too: same rules as the access log, no query string, no credentials.
+	log default {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "\?.*" ""
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Mcp-Session-Id delete
+			}
+		}
+	}
+}
+
+$site_address {
+	# Access log without query strings and without credentials (ARCH §12.1).
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "\?.*" ""
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Mcp-Session-Id delete
+				resp_headers>Set-Cookie delete
+				resp_headers>Mcp-Session-Id delete
+			}
+		}
+	}
+
+	# MCP: Streamable HTTP + SSE must pass through unbuffered and survive reloads.
+	@mcp path /mcp /mcp/*
+	reverse_proxy @mcp app:8000 {
+		flush_interval -1
+		stream_close_delay 5m
+	}
+
+	reverse_proxy app:8000
+}

@@ -1,0 +1,1 @@
+"""SelfMCP installer (macOS + Windows)."""

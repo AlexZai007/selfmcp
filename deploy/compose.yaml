@@ -1,0 +1,125 @@
+# SelfMCP runtime stack (ARCHITECTURE §1, §1.3). One file for both modes:
+#   Cloud: COMPOSE_PROFILES=cloud  -> + caddy (TLS/ACME) in front; written by selfmcp-install
+#   Local: COMPOSE_PROFILES=local  -> no Caddy, app on http://127.0.0.1:${SELFMCP_LOCAL_PORT}
+#          + one-shot static token bootstrap (make local-up)
+# Values come from the project .env (see selfmcp.env.example). Memory limits follow the
+# 2 GB budget in ARCHITECTURE §1.2.
+name: selfmcp
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+x-app: &app-base
+  image: ${SELFMCP_APP_IMAGE:-selfmcp-app:dev}
+  restart: unless-stopped
+  logging: *logging
+  env_file: ["${SELFMCP_APP_ENV_FILE:-./app.env}"]
+  environment:
+    SELFMCP_ENV: ${SELFMCP_ENV:-prod}
+    SELFMCP_MODE: ${SELFMCP_MODE:-cloud}
+    SELFMCP_PUBLIC_URL: ${SELFMCP_PUBLIC_URL:?set SELFMCP_PUBLIC_URL}
+    SELFMCP_DATABASE_URL: postgresql://selfmcp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/selfmcp
+    SELFMCP_DATA_DIR: /data
+    SELFMCP_HOST: 0.0.0.0
+    SELFMCP_PORT: "8000"
+  volumes:
+    - data:/data
+    - ./app-start.sh:/opt/selfmcp/app-start.sh:ro
+    - ./local-bootstrap.sh:/opt/selfmcp/local-bootstrap.sh:ro
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  postgres:
+    image: ${SELFMCP_POSTGRES_IMAGE:-pgvector/pgvector:0.8.1-pg16}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: selfmcp
+      POSTGRES_DB: selfmcp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    command: ["postgres", "-c", "shared_buffers=96MB", "-c", "max_connections=40"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U selfmcp -d selfmcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 320m
+    networks: [core]
+
+  app:
+    <<: *app-base
+    # Migrations are expand-only (ARCH §1.1), so running them on every start is safe.
+    entrypoint: ["tini", "--", "/bin/sh", "/opt/selfmcp/app-start.sh"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports:
+      # Loopback only: Local mode's endpoint, the provisioner's health probe in Cloud mode.
+      - "127.0.0.1:${SELFMCP_LOCAL_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 60s
+    mem_limit: 350m
+    networks: [core, edge]
+
+  worker:
+    <<: *app-base
+    command: ["worker"]
+    depends_on:
+      app: {condition: service_healthy}
+    healthcheck: {disable: true}
+    mem_limit: 300m
+    networks: [core, edge]
+
+  caddy:
+    image: ${SELFMCP_CADDY_IMAGE:-caddy:2.10.2-alpine}
+    profiles: [cloud]
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      app: {condition: service_healthy}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy:/etc/selfmcp-caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    command: ["caddy", "run", "--config", "/etc/selfmcp-caddy/Caddyfile", "--adapter", "caddyfile"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    networks: [edge]
+
+  local-bootstrap:
+    <<: *app-base
+    profiles: [local]
+    restart: "no"
+    entrypoint: ["/bin/sh", "/opt/selfmcp/local-bootstrap.sh"]
+    depends_on:
+      app: {condition: service_healthy}
+    healthcheck: {disable: true}
+    mem_limit: 256m
+    networks: [core]
+
+  # Placeholders, disabled until their milestone (ARCHITECTURE §1, PLAN M2/M3):
+  # vaultd:        M2 - own image, UDS shared with app, mem_limit 320m = memswap_limit
+  # orchestrator:  M3 - only holder of docker.sock, runner networks from 10.213.0.0/16
+
+networks:
+  core:
+    internal: true
+  edge: {}
+
+volumes:
+  data: {}
+  pgdata: {}
+  caddy-data: {}
+  caddy-config: {}

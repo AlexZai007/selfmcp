@@ -1,0 +1,13 @@
+[Unit]
+Description=SelfMCP DOCKER-USER firewall rules
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/selfmcp-docker-user
+ExecStart=/usr/local/sbin/selfmcp-docker-user
+
+[Install]
+WantedBy=docker.service

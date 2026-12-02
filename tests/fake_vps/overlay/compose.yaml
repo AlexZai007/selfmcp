@@ -1,0 +1,26 @@
+# Test-only compose overlay for the fake VPS e2e (copied to <deploy_dir>/overlay/ by the
+# provisioner's `overlay` option, env=fakevps only). Adds the WS4 remote fixture as an
+# upstream; the app registers it from SELFMCP_GATEWAY_REMOTES (see harness.config()).
+services:
+  remote-fixture:
+    image: ${SELFMCP_APP_IMAGE:-selfmcp-app:dev}
+    restart: unless-stopped
+    entrypoint: ["tini", "--", "python", "/opt/fixture/fixture_launch.py"]
+    volumes:
+      - ./overlay/remote_fixture.py:/opt/fixture/remote_fixture.py:ro
+      - ./overlay/fixture_launch.py:/opt/fixture/fixture_launch.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import socket; socket.create_connection(('127.0.0.1', 9100), 2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks: [core]
+
+  app:
+    # The app lists upstream tools at start; the fixture must answer by then.
+    depends_on:
+      remote-fixture: {condition: service_healthy}
