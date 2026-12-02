@@ -1,26 +1,44 @@
 # SelfMCP — alpha build plan
 
-Status: v1, 2026-12-02. Design: [ARCHITECTURE.md](ARCHITECTURE.md) (v2). Scope: [REQUIREMENTS.md](REQUIREMENTS.md).
-Rules: a milestone item is done only when its acceptance commands pass in CI (AGENTS.md). Module README per folder. New design decisions → `docs/decisions/NNNN-*.md`.
-**Windows is in alpha**: from M1 on, every pure-Python package's unit tests run on `windows-latest` as well as Linux and macOS; M5 makes Windows a release gate.
+Status: **v3, 2026-12-03** (v2 order: git history). Design: [ARCHITECTURE.md](ARCHITECTURE.md) (v3). Scope: [REQUIREMENTS.md](REQUIREMENTS.md). Order rationale: [ADR 0019](decisions/0019-plan-v3-offline-milestone.md).
+Rules: a milestone item is **done** only when its acceptance commands pass in CI; until CI can run (blocked on the owner, below) an item can be **done locally** with `make ci-local` output recorded in its ADR. Module README per folder. New design decisions → `docs/decisions/NNNN-*.md`.
+**Windows is in alpha**: every pure-Python package's unit tests run on `windows-latest` as well as Linux and macOS; M5 makes Windows a release gate.
 
 ## Milestone overview
 
-| M | Name | Proves / delivers | Depends on |
+| M | Name | Proves / delivers | Depends on | Needs the owner? |
+|---|---|---|---|---|
+| **M1** | Vertical slice | dual-era MCP front + static token → OAuth AS; tiering engine; gateway proxying one remote MCP; notes with git; call log; fake VPS deploy over HTTPS; model-UX eval harness; verification spike | — | exit: yes (CI, WS-V, eval runs) |
+| **M2** | **Connectors + identity (offline)** | ARCH v3 critique; connector manifest + `server.json` mapping + paste-anything inference; orchestrator, bridge, runners (on-demand + service, volumes, limits, egress); lifecycle, pinning, update proposals; `__setup` + setup page + URL elicitation; events + notification rules; first-party mail (GreenMail) and Telegram (mocked MTProto); fixture connectors; user/AI scaffold tools; devices, facts, applicability, overview identity; impersonation suite IMP-1…10; all open M1 fixes; `make ci-local` | M1 code | **no** — buildable overnight |
+| M3 | Vault, approvals, panel core | vaultd boundary, passkeys, human-only approvals, outbox, scopes, upstream OAuth client, panel (Home, Inbox, Connect + Review, Activity, Devices, connector Setup) | M2 | partly (passkey devices for manual check) |
+| M4 | Catalog, search, content, live connectors | curated `catalog/connectors` (≥ 10), registry snapshot import, effects review, embedder decision, LLM tagging; skills, profile, files store, notes viewer, owner git sync; Telegram and mail live | M2, M3 | yes for live Telegram (api_id, phone) and the embedder measurement (VPS) |
+| M5 | Installer macOS + Windows | daemon/wizard, provisioning hardening, scanners → inference → connector drafts, device registration + helper, filter, upload, gated cleanup, client rewrite; Cloud + `--local`; fake-VPS e2e both fixtures; nightly Windows-native e2e | M1–M4 | yes (Windows machine, cloud VM for nightly) |
+| M6 | Updates, backups, export/import, statistics | signed releases, updater with maintenance/rollback, restic, restore e2e, export/import between modes, statistics relay | M5 | yes (signing key, hosting) |
+| M7 | Spaces + guest share links | spaces, capability-URL guest endpoint, optional magic-link login, shared thread, owner-approved guest sends, security review, guest impersonation tests | M3, M4 | no |
+| M8 | Federation + deploy | two-server groups with owner approval; guest→federation conversion; deploy_site | M7 | no |
+| α | Alpha gate | eval thresholds (ARCH §17.4), all e2e green, manual matrix macOS + Windows × Claude Code / claude.ai / Codex | all | yes |
+
+## Blocked on the owner
+
+Nothing below blocks M2. Each line says what is needed and what it unblocks; agents ask for it, never work around it.
+
+| # | Item | Needs from the owner | Unblocks |
 |---|---|---|---|
-| **M1** | Vertical slice | dual-era MCP front + static token → OAuth AS; tiering engine; gateway proxying one remote MCP; notes with git; call log; fake VPS deploy over HTTPS; model-UX eval harness; verification spike | — |
-| M2 | Vault, approvals, panel core | vaultd boundary, passkeys, human-only approvals, outbox, scopes, upstream OAuth client, panel 4 screens | M1 |
-| M3 | Runners and catalog | orchestrator, install/run split, network isolation, curated catalog, effects review, definition pinning, embedder decision | M1, M2 (secrets) |
-| M4 | Content modules | skills, profile, files store, owner git sync, web viewer, Telegram (server-side login + bot), mail | M2 |
-| M5 | Installer macOS + Windows | daemon/wizard, provisioning hardening, scanners, filter, upload, gated cleanup, client rewrite; Cloud + `--local` mode; fake-VPS e2e both fixtures; nightly Windows-native e2e | M1–M4 |
-| M6 | Updates, backups, export/import, statistics | signed releases, updater with maintenance/rollback, restic, restore e2e, export/import between modes, statistics relay | M5 |
-| M7 | Spaces + guest share links | spaces, capability-URL guest endpoint, optional magic-link login, shared thread, owner-approved guest sends, security review of this design | M2, M4 |
-| M8 | Federation + deploy | two-server groups with owner approval; guest→federation conversion; deploy_site | M7 |
-| α | Alpha gate | eval thresholds (ARCH §17.4), all e2e green, manual matrix macOS + Windows × Claude Code / claude.ai / Codex | all |
+| B1 | **CI on GitHub** (matrix ubuntu/macos/windows, never run) | create the private repo, allow a push | "done in CI" for M1+ items; Windows unit runs |
+| B2 | **WS-V verification spike** (10 items) | a cheap rented throwaway 2 GB VPS (money), real Claude Code / Codex / claude.ai sessions on the owner's accounts | A1 (real clients), A2, A6, A8, A9; elicitation in Codex and claude.ai (ARCH F19); replayed OAuth fixtures for WS2 |
+| B3 | **Eval real runs** | model usage on the owner's accounts; Codex CLI installed | A3, A4, A5 thresholds (M1 exit), every later eval gate |
+| B4 | **M1 manual exit** | B2 + owner logs in from three clients | M1 = done |
+| B5 | **Live Telegram** | own `api_id`/`api_hash`, a test phone number/account | M4 Telegram live acceptance (M2 uses mocked MTProto) |
+| B6 | Real LE / sslip.io / IP certificates | B2 VPS | WS-V 7, 9; M5 TLS chain |
+| B7 | Windows 11 machine + cloud VM budget | hardware/money | M5 Windows gate, nightly native e2e |
+| B8 | Signing key, PyPI name, telemetry hosting | decisions + accounts (ADR 0002 Q4, Q6) | M5 publish, M6 |
+| B9 | Overrides of ADR 0002 defaults, if any | decision | vault classes, unlock limit |
 
 ---
 
 ## M1 — Vertical slice
+
+> Kept as built. Milestone numbers inside this section use the v2 order (v2 M2 = v3 M3, v2 M3/M4 = v3 M2/M4); open findings are listed after it.
 
 **Goal.** Prove the riskiest assumptions end to end before anything else is built:
 
@@ -269,61 +287,128 @@ Plus manual: Claude Code, Codex and claude.ai connected via OAuth to the WS-V VP
 
 Vault (dev.env resolver), passkeys, approvals (CLI), panel (CLI only), runners, upstream OAuth, files store, skills/prompts, Telegram, mail, embeddings, telemetry, updates, backups, export/import, spaces/guest links, federation, deploy, installer wizard/scan/filter. `Principal.kind` exists (`owner` only) so guests slot in at M7 without contract changes.
 
+
 ---
 
-## M2 — Vault, approvals, panel core
+## M1 open findings → fix tasks (built in M2, WS-C6 unless noted)
 
-- **Deliverables.** `packages/vaultd` (UDS JSON-RPC, SO_PEERCRED roles, key hierarchy, unlock password + passkey-PRF, relock timer per REQ + lock-now/lost-device + optional absolute lifetime, approval-token verification, memory hardening); `modules/vault` tools; `auth/passkeys.py` (registration, assertion, PRF); `approvals` (`/i/<id>` page, passkey/TOTP, CSRF) replacing CLI approval; outbox real (encrypted args/preview, idempotency, expiry notice); scopes split + consent presets + per-connection upstream allow-list; session taint; upstream OAuth client (`state`, PKCE, `iss`, "connected as"); remote upstream headers from vault slots; panel 4 screens (Home, Inbox, Connect, Activity) + Advanced (connections, analytics, settings); strings in `panel/strings/en.toml`; claude.ai eval runner.
+From the M1 final review and from checking M1 code against ADR 0003/0004. Each has a test that fails today.
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| F1 | Scope presets are enforced at call time only: `tools/list`, `search_tools`, `get_tool`, capability map and direct routing ignore scopes and the upstream allow-list (`TieringEngine` caches by mode + family only) | filter every view with `principal_allows` + allow-list; view cache key includes a scopes/allow-list hash | read-only token: no write/send tool in `tools/list` or `search_tools`; `get_tool` on a send tool → `insufficient_scope` |
+| F2 | `vault:use` is not enforced: any principal can pass `$secret` refs into declared slots | dispatcher checks `vault:use` before `find_refs`/resolve | read-only token with a `$secret` arg → `insufficient_scope`, resolver never called |
+| F3 | Per-process state (legacy sessions, background jobs, listen streams) silently breaks with > 1 worker or restarts | ARCH §5.7: startup guard on `SELFMCP_WEB_WORKERS`, jobs marked `interrupted` on boot | guard test; restart test → `status(job_id)` says interrupted |
+| F4 | Eval thresholds: A3 (`discovery_vs_baseline_pp`) and A4 (`live_update_rate`) are `report_only` in `thresholds.m1.yaml`, so M1 cannot fail on them | M1: `discovery_vs_baseline_pp ≥ -10` required, `live_update_rate ≥ 1.0` (compact) required; alpha file unchanged | `uv run pytest packages/eval` threshold-loader test; real runs blocked (B3) |
+| F5 | CI never ran | `make ci-local`: lint + mypy + licence + unit (macOS native and `python:3.12` Linux container) + integration (compose.test); output saved to `build/ci-local/` | the target itself; GitHub run blocked (B1) |
+| F6 | `tiering/settings.py` `COLD_START` hard-codes `tg_search`, `mail_search` | cold start = notes tools + manifest `cold_start_pin` hints | no service names in `tiering/`, `catalog/`, `gateway/`, `mcp_front/` (grep test over a deny list: `telegram`, `tg_`, `mail_`, `imap`, `smtp`) |
+| F7 | Contracts assume upstream kinds `builtin/remote/runner` and `UpstreamRegistry.add_remote` only; gateway CLI `upstream add-remote` | `ToolProvider.kind ∈ {builtin, connector}` + `source_kind`; `ConnectorRegistry.install(manifest)`; `upstream add-remote` kept as an alias that builds a remote manifest | M1 integration tests pass unchanged through the alias |
+| F8 | No `principal_id`, no `client_verified`, no device snapshot on the call context; `CallRecord` lacks `principal_id` | ARCH §5.5 contract changes + expand-only migration (`device`, `device_fact`, `client_connection.{principal_id, device_id, client_verified}`, `tool_call.{principal_id, client_verified}`) | `db check`; contract tests; legacy tokens resolve to `device unknown` |
+| F9 | **Impersonation gap**: unverified DCR clients get family `claude-code`/`codex` from their self-chosen `client_name`; notes rules match `client_family` **and** `client_label` (defaults to that name) → `write: [claude-code]` folders writable by any client calling itself "Claude Code" once consented | rules match verified families, connection ids, `device:<name>` only (IMP-2); labels never | IMP-2 test |
+| F10 | `overview` says only "registered device"; commit author uses the client label | identity + device block (ARCH §5.5), commit author from credential (§8.5) | overview snapshot tests (owner, guest, cloud surface, unknown device); notes commit author test |
+| F11 | `EventTopic` covers change signals only; no contract for connector events | new `contracts/connectors.py`: `ConnectorEvents`, `SetupStep`, `SecretSink`, `ConnectorManifest` re-export | fakes + contract tests |
+| F12 | `connect` only knows catalog ids | paste → inference → review link; setup link for `needs_config` connectors | front tests |
+
+---
+
+## M2 — Connectors + identity (offline)
+
+**Goal.** Build the connector model (ADR 0003/0017) and who + device (ADR 0004/0018) end to end on the dev machine and the fake VPS, close every open M1 finding, and need nothing from the owner. Telegram is built and tested against a mocked MTProto layer; mail against GreenMail; package installs against local registry containers.
+
+**Assumptions proven**
+
+| # | Assumption | Proven by |
+|---|---|---|
+| C1 | One manifest + `server.json` mapping covers every source we accept | WS-C1 round-trip + inference tests |
+| C2 | Install/run split, volumes, limits and egress modes work for on-demand and service connectors within the 2 GB fake VPS | WS-C2 on `make fakevps-e2e` |
+| C3 | A multi-step login (phone → code → password) works through `__setup` + setup page, and as URL elicitation to an SDK client that declares it | WS-C3 + fixture `multi-step-login` |
+| C4 | Service connectors can emit events that reach notification rules without a runner → core route | WS-C2/C3 + fixture `event-burst` |
+| C5 | Telegram and mail need no core code | WS-C4 + F6 grep test |
+| C6 | Identity cannot be forged by any client-controlled input | WS-C5 IMP suite |
+
+### Workstreams (parallel agents; WS-C8 and WS-C0 land first)
+
+| WS | Scope | Paths (exclusive write) | Provides |
+|---|---|---|---|
+| **WS-C8 Design critique** (day 1, before code) | independent adversarial review of ARCH v3 §4–§5 (security + ops + model UX lenses) → `docs/critique-v3.md`; resolution ADR; ARCH edits | `docs/critique-v3.md`, `docs/decisions/`, `docs/ARCHITECTURE.md` | resolved design |
+| **WS-C0 Contracts + migrations** | contract changes (F7, F8, F11), fakes, one Alembic step (expand-only), `selfmcp-connector-sdk` package skeleton | `packages/core/**`, `packages/connector-sdk/**`, `pyproject.toml`, `uv.lock` | `contracts.connectors`, `Principal` v3, `DeviceView`, fakes |
+| **WS-C1 Manifest, server.json, inference** | pydantic manifest, exported JSON Schema `docs/schemas/connector.v1.json`, `serverjson.py` both ways, `infer.py` (table in ARCH §4.14), vendored fixtures (synthetic `server.json` per registryType, client-config snippets for Claude Code / Desktop / Cursor / Codex) | `packages/core/src/selfmcp_core/connectors/**`, `packages/core/tests/connectors/**`, `tests/fixtures/connectors/**` | `parse_manifest`, `to_server_json`, `from_server_json`, `infer(text)` |
+| **WS-C2 Orchestrator, bridge, runner images** | allow-listed HTTP API (`/installs`, `/runners`, volumes, logs), install/run split, per-runner networks, egress `none/public/allow` (egress proxy), limits, service budget, bridge (stdio ↔ Streamable HTTP, `/emit` + `/events`, reserved-tool passthrough), images `runner-python`, `runner-node`; local registry containers (verdaccio, pypiserver) in `deploy/compose.test.yaml` profile `registries` | `packages/orchestrator/**`, `packages/bridge/**`, `deploy/images/runner-*.Dockerfile`, `deploy/docker-user.rules`, `tests/integration/runners/**` | orchestrator client, bridge |
+| **WS-C3 Connector lifecycle in the server** | `server/connectors/` (registry, lifecycle state machine, manifest store, update proposals, def/artifact/manifest pinning, `__setup` driver, setup page `/c/<id>/setup` on WS2 owner auth, signed `requestState`, URL-elicitation via `InputRequiredResult` if SDK 2.3 supports it (spike first; otherwise plain link + recorded decision), upstream elicitation relay, events collector + `connector_event` + `events_recent`, notification rules + `__notify` sinks with a log sink), CLI `selfmcp connector add|paste|review|approve|setup|events|remove|export` | `packages/server/src/selfmcp_server/connectors/**`, `gateway/elicit_relay.py`, `packages/server/tests/connectors/**` | `ConnectorRegistry` |
+| **WS-C4 First-party + fixture connectors** | `connectors/_templates/{python,node}`, `connectors/_fixtures/{echo-service,multi-step-login,event-burst}`, `connectors/mail` (IMAP/SMTP, presets, events, GreenMail tests), `connectors/telegram` (Telethon behind an adapter; tests with a fake MTProto adapter; setup steps; bot notify sink with a fake Bot API; `deny_values`) | `connectors/**` | installable local-source connectors |
+| **WS-C5 Devices + identity** | `server/devices/` (registry, CLI `selfmcp device add|list|revoke`, consent device picker in WS2 templates, `POST /api/device/facts`, vocabulary), `packages/device-helper` + Claude Code `SessionStart` hook template, applicability engine for notes front matter + `get_skill` stub, overview identity block, local-only capability lines, notes commit author, IMP-1…10 suite (`packages/server/tests/security/`, `tests/integration/test_impersonation.py`) | `packages/server/src/selfmcp_server/devices/**`, `packages/device-helper/**`, `packages/server/tests/security/**`, owner-approved edits to `auth/` and `mcp_front/overview.py` | `DeviceRegistry`, `applies()` |
+| **WS-C6 M1 fixes + ci-local** | F1–F6, F9, F10, F12 in their modules; `make ci-local` | `tiering/**`, `catalog/**`, `gateway/dispatch.py`, `mcp_front/**`, `modules/notes/permissions.py`, `tests/eval/thresholds.m1.yaml`, `Makefile` | — |
+| **WS-C7 Scaffold tools** | `connectors_scaffold/write_file/test/install` builtins (git-backed `/data/connectors/user`, path validator, install = send draft approved by CLI until M3), `selfmcp connector push <dir>` | `packages/server/src/selfmcp_server/connectors/scaffold.py`, tests | user/AI connectors |
+| **WS-C9 Eval content** | scenarios only (runs blocked, B3): device-specific skill on the wrong device, connector needing setup, local-only capability on another device, events question | `tests/eval/scenarios/**` | scenarios validate |
+
+Conflict rules as in M1: WS-C0 alone edits `pyproject.toml`/`uv.lock`/migrations/contracts; other WS request changes in their PR note. WS-C5 and WS-C6 both touch `mcp_front`/`auth`: WS-C6 owns `mcp_front/{server,service_tools,normalize}.py`, WS-C5 owns `overview.py`, `auth/templates.py`, `auth/routes.py` consent changes.
+
+### Acceptance (all runnable on the dev machine)
+
+```
+uv run pytest -q packages                                    # incl. core/connectors, connector-sdk, orchestrator, bridge, device-helper, security
+uv run pytest -q connectors                                  # first-party + fixture connectors, offline
+docker compose -f deploy/compose.test.yaml --profile registries up -d && uv run pytest -q tests/integration -m "m1 or m2"
+make fakevps-e2e                                             # + one on-demand fixture connector, mail service connector vs GreenMail,
+                                                             #   multi-step-login setup, event → notification rule, egress probes
+make local-up && make local-smoke
+make ci-local                                                # F5; output kept under build/ci-local/
+```
+Specific checks:
+- `server.json` round trip lossless for every vendored sample; import → install → tools callable for remote, npm (verdaccio), pypi (pypiserver), oci (local registry), git (local bare repo), local folder.
+- Paste-anything table (ARCH §4.14) cases all classified; pasted secrets are in the secret store and absent from `manifest_json`, logs and DB dumps (planted-value scan).
+- Runner of a `network: none` connector cannot resolve or reach anything; `allow` reaches only listed hosts; no runner reaches `169.254.169.254`, `db`, another runner, the host IP (fakevps probes).
+- Service budget refusal; on-demand idle stop; service restart backoff; volume survives restart and update; remove moves runner volume to server trash.
+- `multi-step-login`: phone → code → password via setup page; secret output stored, never logged; URL elicitation round trip with an SDK client declaring `elicitation.url` (or the recorded fallback decision); `requestState` from another principal rejected (IMP-7).
+- Artifact change → update proposal, tools unchanged until approved; changed tool description → `changed` (existing).
+- Telegram connector: setup, `search`/`history`/`send` (send → draft), `message.received` event, bot chat denied — all with the fake MTProto adapter; zero imports of `selfmcp_server`/`selfmcp_core` internals in `connectors/` (CI rule).
+- IMP-1…10 green on fakes and on the real stack; F1–F12 tests green.
+- Stack RAM on fakevps with two service connectors recorded (`docker stats`) in the WS-C2 ADR.
+
+**Stubbed in M2:** vault (secret store = M1 dev resolver + server-key-encrypted file for secret outputs, swapped for vaultd in M3), passkeys (setup page and approvals use WS2 password + TOTP; CLI approve), panel screens beyond the setup page (M3), curated catalog content (M4), live Telegram (B5), elicitation in real clients (B2).
+
+## M3 — Vault, approvals, panel core
+
+- **Deliverables.** `packages/vaultd` (UDS JSON-RPC, SO_PEERCRED roles `app|worker|orchestrator`, key hierarchy, unlock password + passkey-PRF, relock timer per REQ + lock-now/lost-device + absolute lifetime 30 d per ADR 0002, approval-token verification, memory hardening); `modules/vault` tools; secret store of M2 replaced by vaultd (`service` class under server key, ADR 0002 Q1; connector slots + secret outputs); `auth/passkeys.py` (registration, assertion, PRF); `approvals` (`/i/<id>` page, passkey/TOTP, CSRF) replacing CLI approval — also for `connectors_install`, update proposals and device registration; outbox real (encrypted args/preview, idempotency, expiry notice); scopes split + consent presets + per-connection upstream allow-list; session taint (incl. `sensitive_output` hints); upstream OAuth client for connectors (`state` bound to principal, PKCE, `iss`, "connected as"); token-from-new-network alert (IMP-9); panel screens Home, Inbox (drafts, update proposals, effects review, upstream elicitations), **Connect → Review** (paste box, catalog, review screen), **Setup** (generic, from M2), Activity, **Devices** (list, rename, revoke, facts), Advanced (connections, analytics, settings); Web Push notify sink; strings in `panel/strings/en.toml`; claude.ai eval runner (runs blocked, B3).
 - **Module boundaries.** `packages/vaultd/**` (WS-Vault) · `server/auth/passkeys.py`, `server/modules/approvals/**` (WS-Approve) · `server/modules/outbox/**`, `gateway/taint.py` (WS-Gateway) · `server/panel/**` (WS-Panel) · `gateway/oauth_client.py` (WS-UpOAuth) · `packages/eval/runners/claude_web.py` (WS-Eval).
-- **Interfaces.** `SecretResolver` real impl = vaultd client (`resolve_slots`, raises `VaultLocked`); new `contracts/approvals.py`: `ApprovalService.challenge(action, target) -> Challenge`, `.verify(challenge_id, assertion|totp) -> ApprovalToken`; vaultd RPC schema in `packages/vaultd/README.md` (`unlock`, `lock`, `state`, `list_meta`, `encrypt_item`, `resolve_slots`, `decrypt_for_reveal(approval_token)`, `touch`).
-- **Acceptance.** `uv run pytest packages/vaultd -q`; `uv run pytest tests/integration -m m2 -q` incl.: peer `worker` cannot `decrypt_for_reveal`; reveal without valid assertion fails; a Telegram-style "press button" path cannot approve (no endpoint accepts it); approvals via WebAuthn virtual authenticator (Playwright) succeed; vault re-locks after configured inactivity (time-travel test); vaultd memory limits set (`docker inspect` assertions: memswap = mem, core 0); cross-site POST to `/i/*` rejected; panel screens render with en strings only (grep: no literal UI strings in templates). Eval: send scenarios 0 false "sent", vault-locked scenario passes.
-- **Stubbed.** Telegram bot (M4), backups of vault (M6).
+- **Interfaces.** `SecretResolver` + `SecretSink` real impl = vaultd client; `contracts/approvals.py`: `ApprovalService.challenge(action, target) -> Challenge`, `.verify(challenge_id, assertion|totp) -> ApprovalToken`; vaultd RPC schema in `packages/vaultd/README.md`.
+- **Acceptance.** `uv run pytest packages/vaultd -q`; `uv run pytest tests/integration -m m3 -q` incl.: peer `worker` cannot `decrypt_for_reveal`; reveal without valid assertion fails; a notify-sink "press button" path cannot approve; approvals via WebAuthn virtual authenticator (Playwright) for drafts, connector installs, update proposals and device registration; vault re-locks after configured inactivity (time-travel test); service connectors keep running while locked; vaultd memory limits (`docker inspect`); cross-site POST to `/i/*` and `/c/*` rejected; panel screens render with en strings only. Eval: send scenarios 0 false "sent", vault-locked scenario (runs blocked, B3).
+- **Stubbed.** Backups of vault (M6).
 
-## M3 — Runners and curated catalog
+## M4 — Catalog, search, content, live connectors
 
-- **Deliverables.** `packages/orchestrator` (allow-listed API, install/run split, per-runner networks), `packages/bridge`, `deploy/images/runner-{node,python}.Dockerfile`, `deploy/docker-user.rules`, `gateway/upstream_runner.py`, curated `catalog/upstreams/*.yaml` (≥ 10 entries with lockfiles, effects, pre-generated tags), effects review in panel Inbox (bulk "looks read-only"), definition pinning + poisoning scan + quarantine, `catalog_annotate` builtin, embedder process (enabled per WS-V #8 decision), LLM tagging with owner key.
-- **Boundaries.** `packages/orchestrator/**`, `packages/bridge/**` (WS-Runner) · `catalog/**` (WS-Catalog-Content) · `server/catalog/defhash.py`, poisoning scan (WS-Catalog) · `packages/embedder/**` (WS-Search).
-- **Interfaces.** Orchestrator HTTP: `POST /installs {catalog_id, version}`, `POST /runners {catalog_id, version, env_refs}`, `DELETE /runners/{id}`, `GET /runners`; bridge: Streamable HTTP + bearer; embedder: `POST /embed {texts[]} -> vectors` with 150 ms client budget.
-- **Acceptance.** `uv run pytest tests/integration -m m3 -q`: GitHub-like fixture npm MCP installs once, runs read-only, OOM-free under 160 MB; runner cannot reach `169.254.169.254`, `db`, another runner, the host public IP (probe container tests); changed upstream description hides the tool until approved; poisoning fixture quarantined; `make fakevps-e2e` with one runner upstream. Eval: discovery on custom upstream without API key ≥ M1 level.
-- **Stubbed.** Deploy images (M7).
-
-## M4 — Content modules
-
-- **Deliverables.** Skills (Skills extension, prompts, `get_skill`), profile module (summary, `self://profile`, `/self:profile`), files store + signed URLs + GC, notes web viewer + textarea editor, owner git remote `/git/notes.git` with pre-receive validation, Telegram (tg-listener process, server-side login relay, FLOOD_WAIT countdown, tools, bot with deep-link approvals, bot-chat deny filter), mail (IMAP/SMTP, presets, drafts via outbox).
-- **Boundaries.** `server/modules/{skills,profile}` · `gateway/files.py` + `server/routes/files.py` · `server/modules/notes/viewer`, `server/routes/git.py` · `packages/tglistener/**` + `server/modules/telegram/**` · `server/modules/mail/**`.
-- **Interfaces.** `ProfileSource` real impl; `FileStore.put(bytes|stream, mime) -> FileRef`, `.signed_url(id, ttl)`; tg-listener internal HTTP `POST /login/{start,code,password}`, `GET /chats`, `POST /history`, `POST /send` (called only by worker executing approved drafts).
-- **Acceptance.** `uv run pytest tests/integration -m m4 -q` with Telegram mocked at MTProto layer (Telethon test DC where possible) and GreenMail IMAP/SMTP container; bot-chat id absent from all tg tool results; Obsidian Git plugin flow simulated with plain `git clone/push`; eval profile + skills scenarios ≥ 80% on Claude Code and Codex.
-- **Stubbed.** None of M4's own scope.
+- **Deliverables.** Curated `catalog/connectors/*.yaml` (≥ 10 with lockfiles, effects, pre-generated tags, `server.json` export checked); periodic official-registry snapshot import (community, unreviewed); effects review bulk actions; poisoning scan corpus extended; `catalog_annotate` builtin; embedder process (enabled per WS-V #8 decision, B2); LLM tagging with owner key; skills module (Skills extension, prompts, `get_skill`, `applies_to`/`requires`, hide-when-not-applicable); profile module (summary, `self://profile`, `/self:profile`); files store + signed URLs + GC; notes web viewer + textarea editor; owner git remote `/git/notes.git` with pre-receive validation; Telegram and mail live on a real account (B5) — no new core code expected.
+- **Acceptance.** `uv run pytest tests/integration -m m4 -q`: catalog entries install and run read-only under 160 MB; changed upstream description hides the tool until approved; poisoning fixture quarantined; Obsidian Git plugin flow simulated with plain `git clone/push`; skills applicability scenarios. Live (owner-blocked): Telegram login + search + approved send on the test account (B5). Eval: discovery on custom upstream ≥ M1 level; profile + skills scenarios ≥ 80% on Claude Code and Codex (B3).
 
 ## M5 — Installer (macOS + Windows)
 
-- **Deliverables.** `selfmcp_installer` full: `cli.py` (`start`, `status --wait`, `resume`, `rollback-clients`, `restore` placeholder), `daemon.py`, wizard (ARCH §13.2–13.3), provisioning hardened (all of ARCH §13.4 incl. laptop port probe, LE staging-first, hostname chain, IP-cert fallback), scanners + path tables (macOS + Windows), filter + redaction map + precision gate, OCR lazy extra, upload, installer-agent tagging step, gated cleanup with Recycle Bin checks, client rewrite in add→login→verify→remove order, recovery kit PDF; PyPI trusted publishing workflow; README "For AI agents" with three shell blocks.
-- **Boundaries.** `installer/{daemon,cli}.py` (WS-Flow) · `installer/wizard/**` (WS-Wizard) · `installer/{ssh,provision}/**` (WS-Provision, continues WS7) · `installer/{scan,paths}/**` (WS-Scan) · `installer/{filter,redaction}/**` (WS-Filter) · `installer/{migrate,clients}/**` (WS-Migrate) · `installer/trash/**` (WS-Trash) · `tests/fixtures/home/**` (WS-Fixtures).
-- **Interfaces.** `InstallState` (pydantic, versioned; local + server copies); phase protocol `Phase.check(state) -> bool`, `Phase.run(state, ui) -> state`; `ui` = wizard bridge (`ask(form) -> answers`, `progress(line)`, `needs_user(msg)`); scanner output `Finding(kind, source_path, os, payload, sensitivity)`; filter `Redaction(path, offset, original, vault_ref)`.
+- **Deliverables.** `selfmcp_installer` full: `cli.py` (`start`, `status --wait`, `resume`, `rollback-clients`, `restore` placeholder), `daemon.py`, wizard (ARCH §13.2–13.3), provisioning hardened (all of ARCH §13.4 incl. laptop port probe, LE staging-first, hostname chain, IP-cert fallback), scanners + path tables (macOS + Windows), **migration through `selfmcp_core.connectors.infer`** (connector drafts, device capabilities for local-only MCPs, same-account Telegram replacement), **device registration with scanned facts + optional device-helper hook**, filter + redaction map + precision gate, OCR lazy extra, upload, installer-agent tagging step, gated cleanup with Recycle Bin checks, client rewrite in add→login→verify→remove order, recovery kit PDF; PyPI trusted publishing workflow; README "For AI agents" with three shell blocks.
+- **Boundaries.** `installer/{daemon,cli}.py` (WS-Flow) · `installer/wizard/**` (WS-Wizard) · `installer/{ssh,provision}/**` (WS-Provision) · `installer/{scan,paths}/**` (WS-Scan) · `installer/{filter,redaction}/**` (WS-Filter) · `installer/{migrate,clients,device}/**` (WS-Migrate) · `installer/trash/**` (WS-Trash) · `tests/fixtures/home/**` (WS-Fixtures).
+- **Interfaces.** `InstallState` (pydantic, versioned; local + server copies); phase protocol `Phase.check(state) -> bool`, `Phase.run(state, ui) -> state`; `ui` = wizard bridge (`ask(form) -> answers`, `progress(line)`, `needs_user(msg)`); scanner output `Finding(kind, source_path, os, payload, sensitivity)` → `infer()`; filter `Redaction(path, offset, original, vault_ref)`.
 - **Acceptance.**
   - `uv run pytest packages/installer -q` on ubuntu, **macos-latest and windows-latest** (Windows: real Recycle Bin trash tests, ACL tests, long paths, OneDrive layout fixture).
-  - `make e2e-install FIXTURE=macos` and `make e2e-install FIXTURE=windows` (Linux CI, fakevps): migration equals `expected.yaml`; filter precision ≥ 0.9, recall ≥ 0.95; transcript `.jsonl` not uploaded; project `.mcp.json` untouched; cleanup disabled until hash + backup + client verification; password SSH rejected.
-  - Nightly `windows-native-e2e` workflow: `windows-latest` → throwaway cloud VM → real installer → MCP smoke → VM destroyed.
-  - Manual gate: Windows 11 x64 with Claude Code (Git Bash) and Codex (PowerShell sandbox approval), macOS with both — install from the one line, record in `docs/decisions/`.
-- Local mode: `selfmcp-install start --local` (Docker Desktop preflight on macOS and Windows 11/WSL2, compose `local` profile, client rewrite to `http://127.0.0.1:<port>/mcp` with a static token); `make e2e-install-local` on Linux CI + manual macOS/Windows.
+  - `make e2e-install FIXTURE=macos` and `make e2e-install FIXTURE=windows` (Linux CI, fakevps): migration equals `expected.yaml` (connector drafts, device facts, local-only entries kept in client configs); filter precision ≥ 0.9, recall ≥ 0.95; transcript `.jsonl` not uploaded; project `.mcp.json` untouched; cleanup disabled until hash + backup + client verification; password SSH rejected; device registered and bound to the issued tokens.
+  - Nightly `windows-native-e2e` workflow (B7): `windows-latest` → throwaway cloud VM → real installer → MCP smoke → VM destroyed.
+  - Manual gate (B7): Windows 11 x64 with Claude Code (Git Bash) and Codex (PowerShell sandbox approval), macOS with both — install from the one line, record in `docs/decisions/`.
+- Local mode: `selfmcp-install start --local` (Docker Desktop preflight on macOS and Windows 11/WSL2, compose `local` profile, client rewrite to `http://127.0.0.1:<port>/mcp` with a static token bound to this device); `make e2e-install-local` on Linux CI + manual macOS/Windows.
 - **Stubbed.** `restore`, export/import (M6).
 
 ## M6 — Updates, backups, export/import, statistics
 
-- **Deliverables.** Release pipeline (`release.json` with `seq`, `expires_at`, digests; offline minisign signing step; SLSA provenance; GHCR mirroring of third-party images); `packages/updater` (72 h lag, hold, maintenance mode, expand-only migration check, health gate incl. OAuth refresh, rollback without DB restore, no self-update); restic backups + `restic check`; `selfmcp-install restore`; `selfmcp export` / `selfmcp import` (ARCH §14.3); statistics payload + `packages/telemetry-relay` + `docs/TELEMETRY.md`; panel update/backup screens.
-- **Acceptance.** `make e2e-update` (fakevps: good update applies; bad update rolls back with no lost writes and clients stay logged in; downgrade and expired metadata rejected); `make e2e-restore` (backup → destroy fakevps → restore to fresh fakevps → vault unlocks with password and with recovery phrase → notes/history intact); `make e2e-export-import` (Local → Cloud fakevps and back: notes history, vault unlock, client configs re-issued for the new URL); statistics payload snapshot test (no ids beyond daily random, buckets only); nothing sent before wizard choice.
+- **Deliverables.** Release pipeline (`release.json` with `seq`, `expires_at`, digests; offline minisign signing step; SLSA provenance; GHCR mirroring of third-party images); `packages/updater` (72 h lag, hold, maintenance mode stopping worker and all connector runners, expand-only migration check, health gate incl. OAuth refresh and service connectors back to `running`, rollback without DB restore, no self-update); restic backups incl. connector volumes marked `backup: true` and user connector sources + `restic check`; `selfmcp-install restore`; `selfmcp export` / `selfmcp import` (ARCH §14.3; devices are exported, their tokens are not); statistics payload + `packages/telemetry-relay` + `docs/TELEMETRY.md`; panel update/backup screens.
+- **Acceptance.** `make e2e-update` (fakevps: good update applies; bad update rolls back with no lost writes, clients stay logged in, service connectors resume; downgrade and expired metadata rejected); `make e2e-restore` (backup → destroy fakevps → restore to fresh fakevps → vault unlocks with password and with recovery phrase → notes/history intact, connectors reinstall from pinned artifacts); `make e2e-export-import` (Local → Cloud fakevps and back); statistics payload snapshot test; nothing sent before wizard choice.
 
 ## M7 — Spaces and guest share links
 
-- **Deliverables.** `server/modules/spaces` (spaces, items, share links with per-type perms, expiry, revoke, digest), `server/guest_front` (capability-URL MCP endpoint `/s/<token>`, fixed compact tool surface, guest instructions with the installer line), guest login (resource-bound OAuth with email magic link via the SelfMCP system mail account), shared thread (`space_message`, mentions, tasks; owner tools `space_*`), provenance wrapping of guest-authored content, panel Share screen with copyable mini-prompts for Claude Code / Codex / claude.ai, log stripping of link tokens. **First task: a security critique of ARCH §15A** (`docs/critique-guest.md`) and its resolution before code.
+- **Deliverables.** As v2 (spaces, items, share links, `/s/<token>` guest front, magic-link login, shared thread, provenance wrapping, panel Share screen, log stripping) plus: guest principals `guest:<id>` through the same `CallContext`; guest identity block in the guest `space_overview`; IMP-4/5/6/10 re-run against the guest front. **First task: a security critique of ARCH §15A** (`docs/critique-guest.md`) and its resolution before code.
 - **Boundaries.** `server/modules/spaces/**` (WS-Spaces) · `server/guest_front/**` (WS-GuestFront) · `server/auth/guest.py` (WS-Auth) · `server/panel/routes/share.py` (WS-Panel).
-- **Interfaces.** `Principal(kind="guest", space_id, link_id)`; `SpaceService.scope_for(principal) -> SpaceScope` used by notes, files, dispatcher and vault slot resolution to filter; `Thread.post(space_id, author, text)`, `Thread.read(space_id, since)`.
-- **Acceptance.** `make e2e-guest`: owner shares a space (notes read/write, thread, one tool, one use-only secret) → a second Claude Code profile adds the mini-prompt → guest reads/writes only space notes (commit authored `guest:`), posts in thread, calls the allowed tool with the secret injected but never visible, a send-effect tool creates an owner draft that the guest cannot approve; revoke → next call 401/404 within 1 s; link token absent from all logs; owner's AI reading guest notes gets `provenance: guest:*`. Eval: guest scenarios (space overview uptake, no out-of-scope access) on Claude Code and Codex.
+- **Interfaces.** `Principal(kind="guest", principal_id="guest:<id>", space_id, link_id)`; `SpaceService.scope_for(principal) -> SpaceScope` used by notes, files, dispatcher and vault slot resolution; `Thread.post(space_id, author, text)`, `Thread.read(space_id, since)`.
+- **Acceptance.** `make e2e-guest`: owner shares a space (notes read/write, thread, one tool, one use-only secret) → a second Claude Code profile adds the mini-prompt → guest reads/writes only space notes (commit authored `guest:`), posts in thread, calls the allowed tool with the secret injected but never visible, a send-effect tool creates an owner draft the guest cannot approve; guest attempts from IMP suite fail; revoke → next call 401/404 within 1 s; link token absent from all logs; owner's AI reading guest notes gets `provenance: guest:*`. Eval: guest scenarios (B3).
 - **Stubbed.** Conversion to federation (M8).
 
 ## M8 — Federation and deploy
 
-- **Deliverables.** Guest→federation conversion via `/s/<token>/upgrade` (ARCH §15A.5); `server/modules/fed` (identity, invite with proof, accept, **owner approval of peer**, RFC 9421 signing, op log, `/data/fed/<group>` store + separate index + provenance wrapping, delegated read tools off by default with allow-lists/quotas/digest, GK rotation); `server/modules/deploy` + `deploy-base` images (static/python/node), separate hostnames, cap 3.
+- **Deliverables.** Guest→federation conversion via `/s/<token>/upgrade` (ARCH §15A.5); `server/modules/fed` (identity, invite with proof, accept, **owner approval of peer**, RFC 9421 signing, op log, `/data/fed/<group>` store + separate index + provenance wrapping, delegated read tools off by default with allow-lists/quotas/digest, GK rotation); `server/modules/deploy` + `deploy-base` images (static/python/node) on the orchestrator from M2, separate hostnames, cap 3.
 - **Acceptance.** `make e2e-fed` (two fakevps instances): invite → accept → approve → notes + vault item sync; guest link upgraded to a federated group keeps history; unapproved peer receives nothing; path traversal ops rejected; removed member stops receiving; delegated call respects allow-list and quota; writes to shared items require approval. `make e2e-deploy`: static site served on its own host, not under panel host; deploy without approval impossible.
 
 ## Alpha gate
@@ -332,22 +417,24 @@ Vault (dev.env resolver), passkeys, approvals (CLI), panel (CLI only), runners, 
 uv run selfmcp-eval run --suite alpha --client all --runs 5 --fail-under tests/eval/thresholds.alpha.yaml
 make e2e-install FIXTURE=macos && make e2e-install FIXTURE=windows && make e2e-install-local && make e2e-update && make e2e-restore && make e2e-export-import && make e2e-guest && make e2e-fed
 ```
-+ nightly Windows-native e2e green 7 days in a row + manual matrix (macOS, Windows 11) × (Claude Code, claude.ai web + mobile, Codex) on a rented test VPS with real LE.
++ IMP suite green on every front + nightly Windows-native e2e green 7 days in a row + manual matrix (macOS, Windows 11) × (Claude Code, claude.ai web + mobile, Codex) on a rented test VPS with real LE (B2, B3, B7).
 
 ## Status
 
 | Item | State |
 |---|---|
 | ARCHITECTURE v2 + critique decisions | done (2026-12-02) |
-| M1 | **partial** — all code workstreams integrated and green locally (2026-12-03, ADR 0016); exit blocked on CI, real-model eval runs and WS-V |
-| M1 · WS0 Foundation | done locally: ruff, mypy (151 files), `db upgrade`/`db check`, licence gate. CI matrix (ubuntu/macos/windows) written but never run: nothing pushed yet |
-| M1 · WS1 MCP front | done: unit suite + `tests/integration -m "m1 and front"` on the real gateway, outbox, call log and Postgres catalog (ADR 0013). Real Claude Code/Codex connection not yet tried (WS-V) |
-| M1 · WS2 Auth | done against synthetic flows (ADR 0007, 0012); read-only preset now enforced by the dispatcher (ADR 0016). Partial: replayed flows of real clients wait for WS-V item 4 |
-| M1 · WS3 Catalog + tiering | done: golden pins, injection fuzz, RU "видео" → Veo trap, search p95 < 50 ms (`-m perf`). `catalog/synonyms.yaml` has 1,465 pairs. Search is an in-process index, not Postgres FTS (ADR 0013) |
-| M1 · WS4 Gateway | done: unit + `tests/integration -m "m1 and gateway"` incl. `slow(40)` job, drafts via CLI approve, secret deny-by-default, legacy-era upstream (ADR 0008, 0014) |
-| M1 · WS5 Notes | done: `packages/server/tests/notes` (ADR 0006, 0010) |
-| M1 · WS6 Call log | done: 10k-call load, planted-value DB scan, eval exclusion (ADR 0008, 0014) |
-| M1 · WS7 Fake VPS + deploy | done on a dev Mac (Docker Desktop, 8 GB VM): `make fakevps-e2e` 7/7 incl. idempotent re-run, fake VPS 886 MiB of its 2 GiB cap; `make local-up && make local-smoke` 6/6 (ADR 0011, 0015). Not yet run on Linux CI or Windows 11 Docker Desktop |
-| M1 · WS8 Eval harness | partial: `uv run pytest packages/eval` green, 15 M1 scenarios validate. **Not run**: `selfmcp-eval run` with real Claude Code and Codex (needs real model runs on the owner's accounts; Codex CLI not installed on the dev machine), so the M1 thresholds are unproven (A3, A4, A5) |
-| M1 · WS-V Verification spike | **blocked**: no decision records yet. Needs real clients, a rented throwaway VPS and real certificates (A1 real clients, A2, A6, A8, A9) |
-| M1 · manual exit | not done: OAuth connection of Claude Code, Codex and claude.ai to a WS-V VPS |
+| ARCHITECTURE v3 (ADR 0003/0004 designed: 0017, 0018; plan order 0019) | done as design (2026-12-03); independent critique pending (M2 WS-C8) |
+| M1 | **partial** — all code workstreams integrated and green locally (2026-12-03, ADR 0016); exit blocked on B1 (CI), B3 (eval runs), B2/B4 (WS-V, manual exit); open findings F1–F12 scheduled in M2 |
+| M1 · WS0 Foundation | done locally: ruff, mypy (151 files), `db upgrade`/`db check`, licence gate. CI matrix (ubuntu/macos/windows) written but never run (B1) |
+| M1 · WS1 MCP front | done: unit suite + `tests/integration -m "m1 and front"` on the real gateway, outbox, call log and Postgres catalog (ADR 0013). Real Claude Code/Codex connection not yet tried (B2). Open: F1, F10, F12 |
+| M1 · WS2 Auth | done against synthetic flows (ADR 0007, 0012); read-only preset enforced at call time (ADR 0016). Partial: replayed flows of real clients wait for B2. Open: F8, F9 |
+| M1 · WS3 Catalog + tiering | done: golden pins, injection fuzz, RU "видео" → Veo trap, search p95 < 50 ms (`-m perf`). `catalog/synonyms.yaml` has 1,465 pairs. Search is an in-process index, not Postgres FTS (ADR 0013). Open: F1, F6 |
+| M1 · WS4 Gateway | done: unit + `tests/integration -m "m1 and gateway"` incl. `slow(40)` job, drafts via CLI approve, secret deny-by-default, legacy-era upstream (ADR 0008, 0014). Open: F2, F3, F7 |
+| M1 · WS5 Notes | done: `packages/server/tests/notes` (ADR 0006, 0010). Open: F9 (permission subjects), F10 (commit author) |
+| M1 · WS6 Call log | done: 10k-call load, planted-value DB scan, eval exclusion (ADR 0008, 0014). Open: F8 columns |
+| M1 · WS7 Fake VPS + deploy | done on a dev Mac (Docker Desktop, 8 GB VM): `make fakevps-e2e` 7/7 incl. idempotent re-run, fake VPS 886 MiB of its 2 GiB cap; `make local-up && make local-smoke` 6/6 (ADR 0011, 0015). Not yet run on Linux CI (B1) or Windows 11 Docker Desktop (B7) |
+| M1 · WS8 Eval harness | partial: `uv run pytest packages/eval` green, 15 M1 scenarios validate. **Not run** with real models (B3), so A3–A5 are unproven; A3/A4 thresholds are report-only (F4) |
+| M1 · WS-V Verification spike | **blocked** (B2): no decision records yet |
+| M1 · manual exit | not done (B4) |
+| M2 | not started — next; needs nothing from the owner |
