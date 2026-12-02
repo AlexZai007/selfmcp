@@ -1,0 +1,23 @@
+[project]
+name = "selfmcp-installer"
+version = "0.1.0.dev0"
+description = "SelfMCP installer: SSH provisioning, wizard, scanners, migration (macOS + Windows)."
+requires-python = ">=3.12,<3.14"
+license = "AGPL-3.0-only"
+dependencies = [
+    "selfmcp-core",
+    "asyncssh>=2.21",
+    "typer>=0.20",
+    "httpx>=0.28",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+selfmcp-install = "selfmcp_installer.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/selfmcp_installer"]

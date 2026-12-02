@@ -1,0 +1,1 @@
+"""SelfMCP server."""

@@ -1,0 +1,309 @@
+"""App assembly: ``AppContext`` (the registration surface) and ``create_app()``.
+
+Every workstream plugs in through ONE function in its own package::
+
+    # selfmcp_server/<module>/__init__.py
+    def register(ctx: AppContext) -> None:
+        ctx.provide("catalog", MyCatalogStore(ctx))   # fill a contract slot
+        ctx.include_router(router)                    # HTTP routes
+        ctx.mount("/mcp", asgi_app)                   # sub-apps
+        ctx.add_cli(token_cli, "token")               # `selfmcp token ...`
+        ctx.jobs.task(name="mod.job")(fn)             # procrastinate tasks (worker)
+        ctx.on_startup(coro_fn); ctx.on_shutdown(coro_fn)
+
+Modules listed in ``DEFAULT_MODULES`` are imported if present and skipped otherwise,
+so nobody edits this file to plug in. Order matters only for ``provide`` conflicts.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, fields
+from typing import TYPE_CHECKING, Any
+
+from fastapi import APIRouter, FastAPI
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from selfmcp_core import __version__
+from selfmcp_core.clock import Clock, system_clock
+from selfmcp_core.contracts import (
+    CallLog,
+    CatalogStore,
+    Dispatcher,
+    EventBus,
+    Outbox,
+    ProfileSource,
+    SecretResolver,
+    TieringEngine,
+    ToolProvider,
+    UpstreamRegistry,
+)
+from selfmcp_core.db.engine import create_engine, session_factory
+from selfmcp_core.events import LocalEventBus, PgEventBus
+from selfmcp_core.logging import configure_logging
+from selfmcp_core.settings import Settings, get_settings
+
+if TYPE_CHECKING:
+    import procrastinate
+    import typer
+
+log = logging.getLogger(__name__)
+
+# Registration order (owner workstream in brackets). Missing packages are skipped.
+DEFAULT_MODULES: tuple[str, ...] = (
+    "selfmcp_server.calllog",          # WS6  -> CallLog
+    "selfmcp_server.auth",             # WS2  -> token_verifier, /oauth/*, /.well-known/*
+    "selfmcp_server.catalog",          # WS3  -> CatalogStore
+    "selfmcp_server.tiering",          # WS3  -> TieringEngine
+    "selfmcp_server.modules.outbox",   # WS4  -> Outbox
+    "selfmcp_server.gateway",          # WS4  -> Dispatcher, UpstreamRegistry, SecretResolver
+    "selfmcp_server.modules.notes",    # WS5  -> builtin ToolProvider
+    "selfmcp_server.mcp_front",        # WS1  -> /mcp (last: consumes everything)
+)
+
+ModuleSpec = str | Callable[["AppContext"], None]
+Hook = Callable[[], Awaitable[None]]
+
+
+class ModuleError(RuntimeError):
+    pass
+
+
+@dataclass
+class Services:
+    """Contract slots. Filled by modules via ``ctx.provide(name, impl)``."""
+
+    catalog: CatalogStore | None = None
+    tiering: TieringEngine | None = None
+    dispatcher: Dispatcher | None = None
+    upstreams: UpstreamRegistry | None = None
+    calllog: CallLog | None = None
+    events: EventBus | None = None
+    secrets: SecretResolver | None = None
+    outbox: Outbox | None = None
+    profile: ProfileSource | None = None
+    token_verifier: Any = None  # mcp TokenVerifier (WS2), consumed by mcp_front
+    builtin_providers: list[ToolProvider] = field(default_factory=list)
+
+    def require(self, name: str) -> Any:
+        value = getattr(self, name)
+        if value is None:
+            raise ModuleError(f"service '{name}' is not provided by any registered module")
+        return value
+
+
+SERVICE_NAMES = frozenset(f.name for f in fields(Services)) - {"builtin_providers"}
+
+
+class AppContext:
+    def __init__(self, settings: Settings, *, clock: Clock = system_clock) -> None:
+        self.settings = settings
+        self.clock = clock
+        self.services = Services()
+        self.registered: list[str] = []
+        self.skipped: list[str] = []
+        self.routers: list[tuple[APIRouter, str]] = []
+        self.mounts: list[tuple[str, Any]] = []
+        self.middlewares: list[tuple[Any, dict[str, Any]]] = []
+        self.startup: list[Hook] = []
+        self.shutdown: list[Hook] = []
+        self.cli_groups: list[tuple[typer.Typer, str]] = []
+        self.cli_commands: list[tuple[Callable[..., Any], str]] = []
+        self._providers_by: dict[str, str] = {}
+        self._engine: AsyncEngine | None = None
+        self._sessions: async_sessionmaker[AsyncSession] | None = None
+        self._jobs: procrastinate.App | None = None
+        self._current: str = "<core>"
+
+    # ---- data access (lazy: nothing connects until first use)
+    @property
+    def engine(self) -> AsyncEngine:
+        if self._engine is None:
+            self._engine = create_engine(self.settings)
+        return self._engine
+
+    @property
+    def sessions(self) -> async_sessionmaker[AsyncSession]:
+        if self._sessions is None:
+            self._sessions = session_factory(self.engine)
+        return self._sessions
+
+    @property
+    def jobs(self) -> procrastinate.App:
+        """Procrastinate app shared by web and worker. Jobs carry ids only (S22)."""
+        if self._jobs is None:
+            import procrastinate
+
+            self._jobs = procrastinate.App(
+                connector=procrastinate.PsycopgConnector(conninfo=self.settings.libpq_conninfo()))
+        return self._jobs
+
+    @property
+    def jobs_used(self) -> bool:
+        return self._jobs is not None
+
+    # ---- registration API
+    def provide(self, name: str, impl: Any, *, override: bool = False) -> None:
+        if name not in SERVICE_NAMES:
+            raise ModuleError(f"unknown service slot '{name}' (known: {sorted(SERVICE_NAMES)})")
+        if getattr(self.services, name) is not None and not override:
+            raise ModuleError(f"service '{name}' already provided by {self._providers_by[name]}")
+        setattr(self.services, name, impl)
+        self._providers_by[name] = self._current
+
+    def add_builtin_provider(self, provider: ToolProvider) -> None:
+        self.services.builtin_providers.append(provider)
+
+    def include_router(self, router: APIRouter, prefix: str = "") -> None:
+        self.routers.append((router, prefix))
+
+    def mount(self, path: str, app: Any) -> None:
+        self.mounts.append((path, app))
+
+    def add_middleware(self, cls: Any, **options: Any) -> None:
+        self.middlewares.append((cls, options))
+
+    def on_startup(self, fn: Hook) -> None:
+        self.startup.append(fn)
+
+    def on_shutdown(self, fn: Hook) -> None:
+        self.shutdown.append(fn)
+
+    def add_cli(self, app: typer.Typer, name: str) -> None:
+        self.cli_groups.append((app, name))
+
+    def add_cli_command(self, fn: Callable[..., Any], name: str) -> None:
+        self.cli_commands.append((fn, name))
+
+    # ---- module loading
+    def register_modules(self, modules: Sequence[ModuleSpec]) -> None:
+        for spec in modules:
+            if callable(spec):
+                self._run_register(getattr(spec, "__qualname__", repr(spec)), spec)
+                continue
+            if not _module_exists(spec):
+                self.skipped.append(spec)
+                continue
+            mod = importlib.import_module(spec)
+            fn = getattr(mod, "register", None)
+            if not callable(fn):
+                raise ModuleError(f"{spec} has no register(ctx) function")
+            self._run_register(spec, fn)
+
+    def _run_register(self, name: str, fn: Callable[[AppContext], None]) -> None:
+        self._current = name
+        try:
+            fn(self)
+        finally:
+            self._current = "<core>"
+        self.registered.append(name)
+
+    def fill_defaults(self) -> None:
+        """Event bus default; with ``use_fakes`` also every empty slot (never in prod)."""
+        s = self.settings
+        if s.use_fakes and s.env == "prod":
+            raise ModuleError("SELFMCP_USE_FAKES is not allowed with SELFMCP_ENV=prod")
+        if self.services.events is None:
+            use_pg = not s.use_fakes and s.env != "test"
+            self.services.events = (PgEventBus(s.libpq_conninfo()) if use_pg
+                                    else LocalEventBus())
+            self._providers_by["events"] = "<core>"
+        if not s.use_fakes:
+            return
+        from selfmcp_core.testing.fakes import FakeServices
+
+        fk = FakeServices.build()
+        if isinstance(self.services.events, LocalEventBus):
+            fk.catalog.events = self.services.events
+        for name in ("catalog", "tiering", "dispatcher", "upstreams", "calllog", "secrets",
+                     "outbox", "profile"):
+            if getattr(self.services, name) is None:
+                setattr(self.services, name, getattr(fk, name))
+                self._providers_by[name] = "<fakes>"
+
+
+def _module_exists(dotted: str) -> bool:
+    try:
+        return importlib.util.find_spec(dotted) is not None
+    except ModuleNotFoundError:  # a parent package is missing
+        return False
+
+
+def build_context(settings: Settings | None = None, *,
+                  modules: Sequence[ModuleSpec] | None = None,
+                  services: dict[str, Any] | None = None) -> AppContext:
+    """Create the context, apply ``services`` overrides, register modules, fill defaults."""
+    settings = settings or get_settings()
+    ctx = AppContext(settings)
+    for name, impl in (services or {}).items():
+        ctx._current = "<override>"
+        ctx.provide(name, impl)
+    ctx._current = "<core>"
+    if modules is None:
+        modules = list(settings.modules) or list(DEFAULT_MODULES)
+    ctx.register_modules(modules)
+    ctx.fill_defaults()
+    return ctx
+
+
+def create_app(settings: Settings | None = None, *,
+               modules: Sequence[ModuleSpec] | None = None,
+               services: dict[str, Any] | None = None) -> FastAPI:
+    """ASGI app factory (``uvicorn --factory selfmcp_server.app:create_app``)."""
+    settings = settings or get_settings()
+    configure_logging(settings.log_level, settings.log_json)
+    ctx = build_context(settings, modules=modules, services=services)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        bus = ctx.services.events
+        if isinstance(bus, PgEventBus):
+            await bus.start()
+        if ctx.jobs_used:
+            await ctx.jobs.open_async()
+        for hook in ctx.startup:
+            await hook()
+        log.info("selfmcp started", extra={"fields": {"version": __version__,
+                                                      "count": len(ctx.registered)}})
+        try:
+            yield
+        finally:
+            for hook in reversed(ctx.shutdown):
+                await hook()
+            if ctx.jobs_used:
+                await ctx.jobs.close_async()
+            if isinstance(bus, PgEventBus):
+                await bus.stop()
+            if ctx._engine is not None:
+                await ctx._engine.dispose()
+
+    app = FastAPI(title="SelfMCP", version=__version__, lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.ctx = ctx
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/readyz", include_in_schema=False)
+    async def readyz() -> JSONResponse:
+        try:
+            async with ctx.engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+        except Exception:
+            return JSONResponse({"status": "db_unavailable"}, status_code=503)
+        return JSONResponse({"status": "ready"})
+
+    for router, prefix in ctx.routers:
+        app.include_router(router, prefix=prefix)
+    for path, sub in ctx.mounts:
+        app.mount(path, sub)
+    for cls, options in ctx.middlewares:
+        app.add_middleware(cls, **options)
+    return app

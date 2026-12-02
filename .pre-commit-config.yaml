@@ -1,0 +1,19 @@
+# Install once: uvx pre-commit install
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff
+      - id: ruff-format
+        files: ^packages/core/src/selfmcp_core/db/migrations/versions/
+  - repo: local
+    hooks:
+      - id: denylist
+        name: external personal-term deny-list
+        entry: python tools/denylist_check.py
+        language: system
+        pass_filenames: true

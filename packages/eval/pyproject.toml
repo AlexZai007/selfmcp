@@ -1,0 +1,27 @@
+[project]
+name = "selfmcp-eval"
+version = "0.1.0.dev0"
+description = "SelfMCP model-UX eval harness: fixture upstreams, scenarios, runners, report."
+requires-python = ">=3.12,<3.14"
+license = "AGPL-3.0-only"
+dependencies = [
+    "selfmcp-core",
+    "mcp>=2.3,<3",
+    "starlette>=0.48",
+    "uvicorn>=0.35",
+    "httpx>=0.28",
+    "httpx2>=2.17",
+    "typer>=0.20",
+    "pyyaml>=6.0",
+    "jsonschema>=4.23",
+]
+
+[project.scripts]
+selfmcp-eval = "selfmcp_eval.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/selfmcp_eval"]

@@ -1,0 +1,13 @@
+# gitleaks config: default rules + project allow-list.
+# Tests build secret-shaped values at runtime so they never appear as literals.
+title = "selfmcp"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Lockfiles and vendored third-party SQL"
+paths = [
+  '''uv\.lock$''',
+  '''packages/core/src/selfmcp_core/db/migrations/sql/.*\.sql$''',
+]

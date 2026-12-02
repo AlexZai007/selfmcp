@@ -1,0 +1,92 @@
+[project]
+name = "selfmcp-workspace"
+version = "0.0.0"
+description = "SelfMCP uv workspace root (not published)."
+requires-python = ">=3.12,<3.14"
+license = "AGPL-3.0-only"
+dependencies = [
+    "selfmcp-core",
+    "selfmcp-server",
+    "selfmcp-installer",
+    "selfmcp-eval",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/core", "packages/server", "packages/installer", "packages/eval"]
+
+[tool.uv.sources]
+selfmcp-core = { workspace = true }
+selfmcp-server = { workspace = true }
+selfmcp-installer = { workspace = true }
+selfmcp-eval = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0",
+    "pytest-asyncio>=1.3",
+    "pytest-timeout>=2.3",
+    "ruff>=0.15",
+    "mypy>=2.0",
+    "pip-licenses>=5.0",
+    "pre-commit>=4.0",
+    "types-PyYAML",
+]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["packages/core/src/selfmcp_core/db/migrations/sql"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "RUF", "S", "SIM"]
+ignore = ["S101", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S", "B011"]
+"**/testing/**" = ["S"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["selfmcp_core", "selfmcp_server", "selfmcp_installer", "selfmcp_eval"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+mypy_path = [
+    "packages/core/src",
+    "packages/server/src",
+    "packages/installer/src",
+    "packages/eval/src",
+]
+explicit_package_bases = true
+exclude = ['/tests/', '/migrations/versions/']
+strict = true
+warn_unused_ignores = false
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["asyncpg.*", "procrastinate.*", "asyncssh.*", "pyotp.*", "snowballstemmer.*", "jsonschema.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+addopts = "-ra --import-mode=importlib --strict-markers"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["packages", "tests"]
+markers = [
+    "integration: needs Postgres (deploy/compose.test.yaml); skipped unless SELFMCP_TEST_DATABASE_URL is set",
+    "perf: performance budget tests",
+    "m1: milestone M1 integrated tests",
+    "m2: milestone M2 integrated tests",
+    "front: MCP front integration",
+    "gateway: gateway integration",
+    "auth: auth integration",
+    "notes: notes integration",
+    "calllog: call log integration",
+    "catalog: catalog/tiering integration",
+    "e2e: end-to-end (fake VPS, local stack)",
+]

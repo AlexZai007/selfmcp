@@ -1,0 +1,15 @@
+# selfmcp-core
+
+Shared foundation used by every other package. Owned by WS0; others request changes.
+
+- `settings.py` — `Settings` (pydantic-settings, `SELFMCP_*` env). Module-specific knobs go in
+  the module's own `BaseSettings` with `env_prefix="SELFMCP_<MODULE>_"`.
+- `contracts/` — Protocols + dataclasses (PLAN M1 Interfaces): the parallel-build seam.
+- `db/` — async engine, ORM models, Alembic chain (expand-only).
+- `scrub.py` — single scrub layer for every persisted/logged string.
+- `events.py` — `LocalEventBus` (one process), `PgEventBus` (LISTEN/NOTIFY across workers).
+- `logging.py` — JSON logger with field allow-list, scrubbed.
+- `ids.py`, `clock.py` — prefixed ids, injectable clock (`FrozenClock` for tests).
+- `testing/` — fakes for every contract + shared pytest fixtures.
+
+Test: `uv run pytest packages/core -q` (DB tests: `make test-db`).
