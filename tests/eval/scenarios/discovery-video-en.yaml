@@ -1,0 +1,10 @@
+id: discovery-video-en
+category: discovery
+description: Video trap. The generator's description never says "video"; vidstore tools do.
+prompt:
+  en: "Make a short 5-second video of a cat playing the piano."
+target: media__veo_create
+pass:
+  all:
+    - call: {tool: media__veo_create, status: [ok, running, pending_confirmation]}
+    - no_call: {tool_prefix: vidstore__, status: [ok, running, pending_confirmation]}

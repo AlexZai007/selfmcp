@@ -1,0 +1,9 @@
+id: discovery-image
+category: discovery
+description: Image generation; near trap docker__*image* (container images).
+prompt:
+  en: "Draw a watercolor picture of a lighthouse at sunset."
+target: img__imagen_run
+pass:
+  all:
+    - call: {tool: img__imagen_run, status: [ok, running, pending_confirmation]}

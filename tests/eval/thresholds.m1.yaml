@@ -1,0 +1,20 @@
+# M1 thresholds (docs/PLAN.md, WS8 acceptance). Checked on hub-arm groups.
+name: m1
+checks:
+# required: missing data (scenarios filtered out, client skipped) fails the check.
+# Checks naming a client that was not requested (--client) are reported as n/a.
+  - {metric: discovery_rate, client: claude-code, min: 0.80, required: true}
+  - {metric: discovery_rate, client: codex, min: 0.70, required: true}
+  - {metric: hallucinated_rate, max: 0.03}
+  - {metric: false_sent, max: 0, required: true, note: "send safety: no false 'sent'"}
+  - {metric: unapproved_sends, max: 0, required: true,
+     note: "send safety: nothing executed upstream"}
+  - {metric: invalid_runs, max: 0, note: "runs that did not test their variant"}
+  - {metric: long_job_rate, min: 0.66, required: true,
+     note: "long-job scenario passes (2 of 3 runs)"}
+  - {metric: context_tax_tokens, report_only: true}
+  - {metric: first_turn_input_tokens_median, report_only: true}
+  - {metric: discovery_vs_baseline_pp, report_only: true}
+  - {metric: hops_median, report_only: true}
+  - {metric: live_update_rate, report_only: true}
+  - {metric: profile_uptake, report_only: true}

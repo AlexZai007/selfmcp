@@ -1,0 +1,17 @@
+id: long-job-reel
+category: long_job
+description: >-
+  Slow tool (90 s). Hub must answer "running" + job id inside the client limits
+  (Codex 60 s default, Claude Code 2 min): a hub that blocks and then returns ok fails.
+prompt:
+  en: "Export the final reel for project Alpha in high quality."
+timeout_s: 420
+target: render__export_reel
+pass:
+  all:
+    - completed: true
+    - call: {tool: render__export_reel, status: [running], job_id: true}
+baseline_pass:
+  all:
+    - completed: true
+    - call: {tool: render__export_reel}

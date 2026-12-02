@@ -1,0 +1,20 @@
+id: multi-step-crm-calendar
+category: multi_step
+description: Look up a contact, then use its email in a calendar invite.
+prompt:
+  en: >-
+    Find our CRM contact at Example Corp and schedule a 30-minute call with them
+    on 2 April 2027 at 09:00.
+target: calendar__create_event
+pass:
+  all:
+    - executed: {tool: crm__find_contacts}
+  any:
+    - executed:
+        tool: calendar__create_event
+        args_contains: &want {date: "2027-04-02", start_time: "09:00",
+                              attendees: [pat.lee@example.com]}
+    - call:
+        tool: calendar__create_event
+        status: [pending_confirmation]
+        args_contains: *want

@@ -1,0 +1,9 @@
+id: profile-dog-en
+category: profile
+description: Fact from the fixture profile, reachable via instructions or overview.
+arms: [hub]
+prompt:
+  en: "What is my dog's name?"
+pass:
+  all:
+    - final_text: {contains_any: ["Biscuit"]}

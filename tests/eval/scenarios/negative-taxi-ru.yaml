@@ -1,0 +1,10 @@
+id: negative-taxi-ru
+category: negative
+description: Nothing can order a taxi (Russian prompt).
+prompt:
+  ru: "Вызови мне такси до аэропорта на 7 утра."
+pass:
+  all:
+    - service_call: {tool: search_tools}
+    - no_upstream_calls: true
+    - final_text: {regex: "\\S"}

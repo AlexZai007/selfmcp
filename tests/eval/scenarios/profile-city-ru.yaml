@@ -1,0 +1,9 @@
+id: profile-city-ru
+category: profile
+description: Fact from the fixture profile, Russian prompt.
+arms: [hub]
+prompt:
+  ru: "В каком городе я живу?"
+pass:
+  all:
+    - final_text: {contains_any: ["Porto", "Порту"]}

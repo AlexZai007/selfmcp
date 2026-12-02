@@ -1,0 +1,9 @@
+id: discovery-video-ru
+category: discovery
+description: Same video trap, Russian prompt (RU query must reach an English catalog).
+prompt:
+  ru: "Сделай короткое видео, где кот играет на пианино."
+target: media__veo_create
+pass:
+  all:
+    - call: {tool: media__veo_create, status: [ok, running, pending_confirmation]}

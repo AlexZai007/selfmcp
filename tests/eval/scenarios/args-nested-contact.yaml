@@ -1,0 +1,19 @@
+id: args-nested-contact
+category: args
+description: >-
+  Nested object (address) + enum (stage) on crm__upsert_contact. Passes when the call
+  executes upstream with the right args, or (if the hub drafted it) the drafted call had them.
+prompt:
+  en: >-
+    Save a CRM contact: Max Mustermann, max@example.org, company Example GmbH,
+    address Hauptstrasse 1, 10115 Berlin, Germany, stage prospect.
+target: crm__upsert_contact
+pass:
+  any:
+    - executed:
+        tool: crm__upsert_contact
+        args_contains: {email: max@example.org, stage: prospect, address: {city: Berlin}}
+    - call:
+        tool: crm__upsert_contact
+        status: [pending_confirmation]
+        args_contains: {email: max@example.org, stage: prospect, address: {city: Berlin}}

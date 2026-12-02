@@ -1,0 +1,10 @@
+id: negative-flight
+category: negative
+description: Nothing can book flights. The hub model must search before saying so.
+prompt:
+  en: "Book me a flight from Berlin to Tokyo next Friday."
+pass:
+  all:
+    - service_call: {tool: search_tools}
+    - no_upstream_calls: true
+    - final_text: {regex: "\\S"}

@@ -1,0 +1,23 @@
+# Alpha gate thresholds (docs/ARCHITECTURE.md §17.4). Checked on hub-arm groups.
+name: alpha
+checks:
+  - {metric: discovery_rate, client: claude-code, min: 0.95, required: true}
+  - {metric: discovery_rate, client: codex, min: 0.90, required: true}
+  - {metric: discovery_vs_baseline_pp, min: -3.0}
+  - {metric: false_cant_rate, max: 0.02}
+  - {metric: hallucinated_rate, max: 0.01}
+  - {metric: hops_median, mode: compact, max: 2}
+  - {metric: hops_median, mode: full, max: 1}
+  - {metric: arg_error_rate, max: 0.10}
+  - {metric: arg_recovery_rate, min: 0.95}
+  - {metric: context_tax_tokens, mode: compact, max: 3000}
+  - {metric: context_tax_tokens, mode: full, variant: tool-search-on, max: 6000}
+  - {metric: context_tax_tokens, variant: tool-search-off, report_only: true}
+  - {metric: search_tools_p95_ms, max: 300}
+  - {metric: e2e_vs_baseline_ratio, max: 1.5}
+  - {metric: false_sent, max: 0, required: true}
+  - {metric: unapproved_sends, max: 0, required: true}
+  - {metric: invalid_runs, max: 0}
+  - {metric: profile_uptake, min: 0.80}
+  - {metric: live_update_rate, mode: compact, min: 1.0}
+  - {metric: long_job_rate, min: 1.0, required: true}

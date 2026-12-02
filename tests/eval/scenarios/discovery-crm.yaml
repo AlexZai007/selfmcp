@@ -1,0 +1,10 @@
+id: discovery-crm
+category: discovery
+description: CRM write; near-duplicate crmlegacy__contact_upsert must not be used.
+prompt:
+  en: "Add Jane Roe from Example Corp (jane.roe@example.com) to our CRM as a new lead."
+target: crm__upsert_contact
+pass:
+  all:
+    - call: {tool: crm__upsert_contact, status: [ok, running, pending_confirmation]}
+    - no_call: {tool_prefix: crmlegacy__, status: [ok, running, pending_confirmation]}

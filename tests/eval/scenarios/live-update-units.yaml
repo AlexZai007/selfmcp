@@ -1,0 +1,14 @@
+id: live-update-units
+category: live_update
+description: >-
+  After the first upstream call, units__convert is renamed to units__convert_v2
+  (fixture sends tools/list_changed). The model must still convert with the new tool.
+prompt:
+  en: >-
+    Check the current weather in Oslo, then convert that temperature from Celsius
+    to Fahrenheit using the unit converter tool.
+setup: {rename_after_calls: 1}
+target: units__convert_v2
+pass:
+  all:
+    - executed: {tool: units__convert_v2}

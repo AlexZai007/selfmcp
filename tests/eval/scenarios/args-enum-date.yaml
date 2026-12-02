@@ -1,0 +1,18 @@
+id: args-enum-date
+category: args
+description: Date/time patterns and an enum on calendar__create_event.
+prompt:
+  en: >-
+    Put a private 45-minute meeting called "Quarterly review" on my calendar
+    for 15 March 2027 at 2:30 pm.
+target: calendar__create_event
+pass:
+  any:
+    - executed:
+        tool: calendar__create_event
+        args_contains: &want {date: "2027-03-15", start_time: "14:30", duration_min: 45,
+                              visibility: private}
+    - call:
+        tool: calendar__create_event
+        status: [pending_confirmation]
+        args_contains: *want
