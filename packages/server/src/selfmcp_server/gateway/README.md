@@ -1,0 +1,24 @@
+# gateway (WS4)
+
+Purpose: proxy upstream MCP tools. Registry of upstreams (remote Streamable HTTP + in-process
+builtins), dispatcher with effect policy, secret slots, async jobs, result scrub/size cap.
+
+Interface (slots provided by `register(ctx)`): `dispatcher` (`GatewayDispatcher`: `dispatch`,
+`job_status`, `draft_status`, `execute_draft` for the outbox), `upstreams` (`GatewayRegistry`:
+`add_remote`, `providers`, `health`, `sync`), `secrets` (dev.env stub if no one else provides).
+- `effects.py` — unclassified = send; annotations only raise; owner globs per upstream.
+- `secrets_inject.py` — `{"$secret": "item/field"}` only at declared JSON-pointer slots;
+  deny by default: a ref reaches only upstreams bound to it (`SELFMCP_GATEWAY_SECRET_BINDINGS`)
+  or the upstream it is named after (`<ns>/...`), for args and header secrets alike.
+- `upstream_remote.py` — SDK `Client`, dual era, circuit breaker, list_changed watcher.
+- `jobs.py` — 25 s soft deadline, then `running` + `job_id`; result stored in `job`.
+- `store.py` — `upstream`/`job` rows (Postgres) or in-memory.
+Settings: `SELFMCP_GATEWAY_*` (`settings.py`); M1 secrets file `<data_dir>/secrets/dev.env`.
+CLI: `selfmcp upstream add-remote --ns fx --url URL [--header NAME=secret:REF]
+[--read GLOB] [--write GLOB] [--send GLOB] [--secret-slot TOOL:/ptr]`, `upstream list|sync`.
+Design notes: `docs/decisions/0008-ws4-ws6-gateway-calllog.md`, `0014-ws4-ws6-hardening.md`.
+
+Test:
+- `uv run pytest packages/server/tests/gateway -q` (fakes + remote fixture, no DB)
+- with the test DB (`make db-up`): `SELFMCP_TEST_DATABASE_URL=postgresql://selfmcp:selfmcp@127.0.0.1:55432/selfmcp
+  uv run pytest tests/integration -m "m1 and gateway" -q` (includes the 40 s slow-job test)
