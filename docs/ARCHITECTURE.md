@@ -245,6 +245,7 @@ cold start: overview, notes_search, notes_read, notes_write, tg_search, mail_sea
 change   → catalog_version++ → list_changed on capable connections; others pick it up at next session (direct-name calls keep working, §3.2)
 ```
 One pin set per server in alpha. Eval runs (`principal.eval_run_id`) are excluded from scores.
+M1 mechanics (ADR 0013): the 24 h throttle has a slack (`publish_slack_min`, default 60) so a nightly run that starts a few seconds early still publishes; score-only updates do not bump the catalog version but move `catalog_state.changed_at`, and every process reloads scores when it changes.
 
 ### 3.6 Client modes
 
@@ -266,7 +267,7 @@ Upstream add/remove/pin/capability-map change → `catalog_version++` → Postgr
 ### 3.8 Tags and search
 
 - **Tags** (RU/EN, 4–8 each, words only, validated by template): sources in order — (1) curated catalog ships pre-generated tags; (2) owner's LLM key (Anthropic Haiku-class model id from config; else OpenAI small model); (3) **the installing agent** tags migrated upstreams during install (installer prints tool list, agent returns JSON, installer validates, U6a); (4) built-in tool `catalog_annotate(service, summary_words, tags)` reachable via `call_tool` — words-only, validated, logged, reversible in panel; `overview` hints "service X has no summary" so the next session fills it (U6b); (5) offline fallback: name/description tokenization + `snowballstemmer` ru/en + `catalog/synonyms.yaml` (~2k pairs). Index also covers parameter names, descriptions and **enum values** (e.g. `model: veo-3`, U6c).
-- **Lexical first** (always on): FTS document = name + description + params/enums + tags, `simple` + `russian` + `english` configs; trigram on names. p95 target < 50 ms.
+- **Lexical first** (always on): an **in-process lexical index** per catalog version (ADR 0013): document = name + description + params/enums + tags; ru/en stems plus concept expansion from `catalog/synonyms.yaml` (shipped as package data; startup fails in `prod`/`fakevps` if it is missing); character-trigram fallback on names for typos. The Postgres `tsv` column is still written but not queried in M1 (FTS cannot link "видео" to a tool that only says "Veo"). p95 target < 50 ms.
 - **Semantic** (REQ "semantic + keyword"): separate `embedder` process, int8-quantized multilingual model (candidate `intfloat/multilingual-e5-small` int8, ~120 MB) *(verify RSS)*; used as a **re-ranker** of the top 50 lexical hits plus vector-only top 10, 150 ms budget, skipped on timeout (U15). Enabled by default only if the M1 2 GB measurement fits; otherwise enabled automatically on hosts ≥ 3 GB and `status` reports "semantic search off (low RAM)" (§22 D6).
 - Score: `0.45·lexical + 0.35·cosine + 0.10·tag_match + 0.10·log1p(usage_30d)` (weights tuned by the eval harness, not by hand).
 - Same engine serves `notes_search`.
@@ -279,7 +280,7 @@ Upstream add/remove/pin/capability-map change → `catalog_version++` → Postgr
 
 | Kind | How | Config |
 |---|---|---|
-| `remote` | SDK `Client` over Streamable HTTP (dual-era; legacy SSE fallback) | URL; auth: none / static header from a vault *secret slot* / OAuth (we are the client: our CIMD at `/oauth/client-metadata.json`, else DCR, else manual). `state` bound to panel session + upstream id, single use; PKCE; `iss` validated; panel shows "connected as <account>" for owner confirmation (S14). |
+| `remote` | SDK `Client` over Streamable HTTP (dual-era; legacy SSE fallback in a later milestone). Until the curated catalog (M3), the owner declares effects (`--read/--write/--send` globs) and secret slots when adding a remote (ADR 0008) | URL; auth: none / static header from a vault *secret slot* / OAuth (we are the client: our CIMD at `/oauth/client-metadata.json`, else DCR, else manual). `state` bound to panel session + upstream id, single use; PKCE; `iss` validated; panel shows "connected as <account>" for owner confirmation (S14). |
 | `runner` | stdio npm/PyPI package in a container; `selfmcp-bridge` exposes it on the internal network (§4.3) | catalog YAML: package, version, **lockfile**, env schema (secret slots) |
 | `builtin` | in-process modules | panel settings |
 
@@ -306,7 +307,7 @@ tags_pregenerated: tags/github.yaml
 - `registry` holds a handle per upstream: `disabled|installing|starting|ready|degraded|auth_required|error`.
 - Connect: install (runners) → start → discover/initialize → `tools/list` → `catalog.sync_upstream` (stable ids; removed → `gone`) → tagging job → catalog version bump.
 - **Definition pinning (S5)**: `def_hash = sha256(name, description, input_schema, annotations)`. On a later list with a changed hash the tool becomes `changed`: hidden from search/calls until the owner approves the diff in the panel (Inbox). Curated catalog version bumps pre-approve their own diffs. A poisoning scan (imperative second-person phrases, "ignore previous", references to vault/secret/other tools, hidden Unicode) runs on connect and on change; hits → `quarantined` with reason.
-- Upstream `list_changed` → re-list + diff; remote re-list hourly.
+- Upstream `list_changed` → re-list + diff; remote re-list hourly. The catalog store is the only publisher of `catalog_changed` (ADR 0016); a re-list never releases a `quarantined` or `changed` tool (ADR 0013).
 - Runners start lazily (warm-start for upstreams with pinned tools), stop after 15 min idle, LRU when cap reached.
 - Health: circuit breaker (5 failures → 60 s open); runner restart backoff 1/5/30 s then `error`.
 
@@ -314,7 +315,7 @@ tags_pregenerated: tags/github.yaml
 
 - **Install ≠ run.** On connect the orchestrator runs a one-shot **install container** (writable rootfs, 512 MB, network on, one at a time, never during an update): `npm ci --ignore-scripts` from the catalog lockfile (scripts allowed only when the catalog entry says so) / `uv pip sync` with hashes → per-package-version named volume. **Run containers** mount it read-only and never fetch packages.
 - Run container: `read_only`, tmpfs `/tmp` 64 MB, uid 10001, `cap_drop: ALL`, `no-new-privileges`, default seccomp profile (explicit), `pids_limit 128`, `mem_limit 160m` (= `memswap_limit`), `cpus 0.5`. Optional `runtime: runsc` when gVisor is installed.
-- Network: each runner on its own bridge network (`enable_icc=false`), no route to `core` (internal network: db, vaultd, orchestrator). Installer writes `DOCKER-USER` iptables rules (`deploy/docker-user.rules`): drop runner/deploy subnets → `169.254.0.0/16`, RFC1918, CGNAT, ULA, link-local, the host's own public IP; allow established + public internet.
+- Network: each runner on its own bridge network (`enable_icc=false`), no route to `core` (internal network: db, vaultd, orchestrator). Installer writes `DOCKER-USER` iptables rules (`deploy/docker-user.rules`): drop runner/deploy subnets → `169.254.0.0/16`, RFC1918, CGNAT, ULA, link-local, the host's own public IP; allow established + public internet. IPv6: the same chain in `ip6tables` when Docker has one; runner networks get IPv6 only from the runner pool `SELFMCP_RUNNER_POOL6` (ADR 0015).
 - Bridge on `:8080` with a per-runner random bearer; app is the only client.
 - Only orchestrator holds `docker.sock`; API is allow-listed (images `runner-node|runner-python|deploy-base-*`, fixed security options). The updater also needs the socket and is documented as root-equivalent (S31, R8).
 
@@ -331,11 +332,12 @@ Every catalog row has `effect ∈ {read, write, send}`:
 
 - Runner env: orchestrator passes `env_refs` to vaultd, which returns values only to the orchestrator peer (SO_PEERCRED, §6.4) for refs bound to that upstream; values go straight into the container create call.
 - Remote headers: resolved per request for the upstream's secret slots; in-memory TTL cache 10 min in app.
+- **Deny by default** (ADR 0014): a `$secret` ref reaches an upstream only if it is bound to it (`SELFMCP_GATEWAY_SECRET_BINDINGS` in M1, `vault_item.bound_upstreams` from M2) or named after it (`<ns>/…`, `u_<ns>/…`).
 - Results and **every** persisted string (results, errors, `upstream.last_error`, job errors, logs) pass through `selfmcp_core.scrub` (injected values + base64/url/hex encodings + detect-secrets patterns), S22.
 
 ### 4.6 Long-running calls and large results (U11, U12)
 
-- Every dispatched call races a **25 s** soft deadline. If unfinished, the result is `{"status":"running","job_id":"j_…","eta_s":…}` with text `Still running (job j_…). Tell the owner it is in progress; check status(job_id=…) in ~30 s. Do not call the tool again.`; the call continues in the background (hard timeout per catalog entry, default 15 min), result kept 24 h. MCP progress notifications are sent where the client supports them.
+- Every dispatched call races a **25 s** soft deadline. If unfinished, the result is `{"status":"running","job_id":"j_…","eta_s":…}` with text `Still running (job j_…). Tell the owner it is in progress; check status(job_id=…) in ~30 s. Do not call the tool again.`; the call continues in the background **in the process that received it** (no hand-off to the job queue, which would run the call twice; ADR 0008), hard timeout global 15 min in M1 (per catalog entry later), result kept 24 h. MCP progress notifications are sent where the client supports them.
 - Installer sets `tool_timeout_sec = 300` for `self` in Codex config anyway.
 - Results > 200 KB text or any binary → **files store** `/data/files/<yyyy>/<id>` (not git), returned as `{url, mime, size, preview}` with a signed expiring URL (`/files/<id>?sig=…`, 24 h) and a downscaled image block for images. "Save to notes" is an explicit separate action. Files GC after 30 days unless saved.
 
@@ -372,7 +374,8 @@ Own AS code (~1.5k LOC) over `cryptography`, `pyotp`, `py_webauthn`; conformance
 ### 5.3 Scopes (S1)
 
 `notes:read`, `notes:write`, `tools` (catalog read/write tools, subject to effects), `send` (create drafts), `msg:read` (tg/mail read), `vault:use` ($secret injection), `vault:reveal` (request reveal; approval still required), `deploy`, `fed`, `admin` (panel only).
-Consent presets: **"My device — full assistant"** (everything except `admin`; default for verified clients), **"Read-only"** (`notes:read`, `tools` read-effect only), **Custom**. Unverified clients default to Read-only. Per-connection upstream allow-list (default all). Insufficient scope → 403 `insufficient_scope` (F5) for HTTP; for tool calls an `isError` result naming the missing scope and "owner can widen it in panel → Connections".
+`mcp` is the M1 catch-all (= every scope except `admin`); `tools:read` allows read-effect tools only. The dispatcher gates every tool call by effect (`auth.scopes.principal_allows`: read needs `tools:read`/`tools`, write needs `tools`, send and unclassified need `tools` + `send`; notes also accept `notes:read`/`notes:write`) — ADR 0012, ADR 0016.
+Consent presets: **"My device — full assistant"** (everything except `admin`, plus `mcp`; default for verified clients), **"Read-only"** (`notes:read`, `tools:read`), **Custom**. Unverified clients default to Read-only. Per-connection upstream allow-list (default all). Insufficient scope → 403 `insufficient_scope` (F5) for HTTP; for tool calls an `isError` result naming the missing scope and "owner can widen it in panel → Connections".
 
 ### 5.4 Owner factors
 
@@ -543,7 +546,8 @@ tool_call(id bigserial, ts timestamptz, client_connection_id uuid, client_family
 -- monthly partitions; retention 365 d; indexes (ts), (tool, ts), (client_connection_id, ts)
 auth_event(id, ts, kind, ip, client_id, ok, detail_scrubbed)
 ```
-No args stored. One structured logger with an allow-list of fields; every sink scrubbed (S22); Caddy access log without query strings. Panel Activity: what the AI did (plain language), revert buttons; Analytics (Advanced): calls by client/upstream, errors, p50/p95, pins and scores, search→call conversion, hops, hallucinated names, auto-fix kinds, expired drafts (U25).
+Usage for tiering excludes eval runs and `denied`/`hallucinated` calls; partitions are kept ahead by a daily loop inside the app, not by the job queue; finished jobs and executed drafts keep their outcome in `job`/`outbox` (one `tool_call` row per call) — ADR 0008, ADR 0014.
+No args stored. One structured logger with an allow-list of fields; every sink scrubbed (S22); Caddy access log and default (error) logger without query strings, `Authorization`, `Cookie` or `Mcp-Session-Id` (ADR 0015). Panel Activity: what the AI did (plain language), revert buttons; Analytics (Advanced): calls by client/upstream, errors, p50/p95, pins and scores, search→call conversion, hops, hallucinated names, auto-fix kinds, expired drafts (U25).
 
 ### 12.2 Minimal usage statistics (REQ "anonymous telemetry", opt-out) — S23
 
@@ -596,7 +600,7 @@ No args stored. One structured logger with an allow-list of fields; every sink s
 - `asyncssh`. Connect with password; verify Ubuntu 24.04, ≥ 1.8 GB, x86_64/arm64.
 - Key `~/.ssh/selfmcp_ed25519` (owner-only ACL on Windows via `icacls /inheritance:r /grant:r "%USERNAME%:F"`, `chmod 600` on macOS); sudo user `selfmcp`; reconnect with key.
 - apt: `cloud-init status --wait`; wait on dpkg locks (≤ 10 min, progress); `DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold`; no full upgrade in the install path; Docker from Docker's repo, fallback `docker.io`; `unattended-upgrades` security-only, auto-reboot off; swapfile 2 GB (encrypted swap where possible); NTP.
-- Hardening: `/etc/ssh/sshd_config.d/00-selfmcp.conf` (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin prohibit-password`), `sshd -t`, `systemctl restart ssh`, 2-min auto-revert timer cancelled after a fresh key login; then **verify effective config** with `sshd -T` and assert a password attempt is rejected (O10). Then `passwd -l root` (password from the chat becomes useless, S16/O6). ufw 22/80/443; `DOCKER-USER` rules (§4.3); fail2ban.
+- Hardening: `/etc/ssh/sshd_config.d/00-selfmcp.conf` (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin prohibit-password`), `sshd -t`, `systemctl restart ssh`, 2-min auto-revert timer cancelled after a fresh key login; then **verify effective config** with `sshd -T` and ask the **running** sshd which auth methods it offers (no credential sent); `password`/`keyboard-interactive` offered → fail (O10, ADR 0015). Then `passwd -l root` (password from the chat becomes useless, S16/O6). ufw: every port from `sshd -T` (never an assumed 22) + 80/443, with a fresh key login check after enabling; `DOCKER-USER` rules (§4.3); fail2ban.
 - Reachability: throwaway responder on 80/443 probed **from the laptop**; failure → `NEEDS_USER: open ports 80 and 443 in your provider's firewall` with links for top providers (O11).
 - Hostname/TLS chain (O12, F13, F14): own domain (A record checked) → `<ip-dashed>.sslip.io` via LE (**staging first**, then production) → **LE IP certificate** at `https://<ip>/mcp` on rate-limit or DNS failure *(verify client acceptance of IP-SAN certs)*. The canonical URL is stored; "change hostname" panel flow re-issues client configs (OAuth `resource` binding).
 - Compose with images by digest from our GHCR mirror; `/healthz`; owner bootstrap via one-time token.

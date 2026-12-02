@@ -339,4 +339,15 @@ make e2e-install FIXTURE=macos && make e2e-install FIXTURE=windows && make e2e-i
 | Item | State |
 |---|---|
 | ARCHITECTURE v2 + critique decisions | done (2026-12-02) |
-| M1 | not started |
+| M1 | **partial** — all code workstreams integrated and green locally (2026-12-03, ADR 0016); exit blocked on CI, real-model eval runs and WS-V |
+| M1 · WS0 Foundation | done locally: ruff, mypy (151 files), `db upgrade`/`db check`, licence gate. CI matrix (ubuntu/macos/windows) written but never run: nothing pushed yet |
+| M1 · WS1 MCP front | done: unit suite + `tests/integration -m "m1 and front"` on the real gateway, outbox, call log and Postgres catalog (ADR 0013). Real Claude Code/Codex connection not yet tried (WS-V) |
+| M1 · WS2 Auth | done against synthetic flows (ADR 0007, 0012); read-only preset now enforced by the dispatcher (ADR 0016). Partial: replayed flows of real clients wait for WS-V item 4 |
+| M1 · WS3 Catalog + tiering | done: golden pins, injection fuzz, RU "видео" → Veo trap, search p95 < 50 ms (`-m perf`). `catalog/synonyms.yaml` has 1,465 pairs. Search is an in-process index, not Postgres FTS (ADR 0013) |
+| M1 · WS4 Gateway | done: unit + `tests/integration -m "m1 and gateway"` incl. `slow(40)` job, drafts via CLI approve, secret deny-by-default, legacy-era upstream (ADR 0008, 0014) |
+| M1 · WS5 Notes | done: `packages/server/tests/notes` (ADR 0006, 0010) |
+| M1 · WS6 Call log | done: 10k-call load, planted-value DB scan, eval exclusion (ADR 0008, 0014) |
+| M1 · WS7 Fake VPS + deploy | done on a dev Mac (Docker Desktop, 8 GB VM): `make fakevps-e2e` 7/7 incl. idempotent re-run, fake VPS 886 MiB of its 2 GiB cap; `make local-up && make local-smoke` 6/6 (ADR 0011, 0015). Not yet run on Linux CI or Windows 11 Docker Desktop |
+| M1 · WS8 Eval harness | partial: `uv run pytest packages/eval` green, 15 M1 scenarios validate. **Not run**: `selfmcp-eval run` with real Claude Code and Codex (needs real model runs on the owner's accounts; Codex CLI not installed on the dev machine), so the M1 thresholds are unproven (A3, A4, A5) |
+| M1 · WS-V Verification spike | **blocked**: no decision records yet. Needs real clients, a rented throwaway VPS and real certificates (A1 real clients, A2, A6, A8, A9) |
+| M1 · manual exit | not done: OAuth connection of Claude Code, Codex and claude.ai to a WS-V VPS |
