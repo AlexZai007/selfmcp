@@ -1,0 +1,490 @@
+# Offline synonym groups for tool tags and lexical search (ARCH §3.8, fallback source 5).
+#
+# Each concept is one controlled-vocabulary tag. The first word of `en` and of `ru` is the
+# label shown to models (tags, capability map); every word in a group is a synonym of that
+# label. Words are matched after Snowball stemming (English / Russian), so list base forms.
+# Two-word entries ("pull request") match as a phrase. Product / model names that imply a
+# capability (e.g. "veo" -> video) belong here too.
+# Only labels from this file ever reach model-visible summary text, never upstream text.
+version: 1
+concepts:
+  # ------------------------------------------------------------- media
+  video:
+    en: [video, movie, clip, film, footage, videoclip, veo, sora, runway, kling, pika, luma, animation, reel, mp4]
+    ru: [видео, ролик, клип, фильм, видеоролик, видеозапись, анимация, мультфильм, съемка, рилс]
+  image:
+    en: [image, picture, photo, illustration, drawing, artwork, imagen, dalle, midjourney, flux, stable diffusion, png, jpeg, thumbnail, icon]
+    ru: [картинка, изображение, фото, фотография, рисунок, иллюстрация, снимок, арт, иконка, обложка]
+  audio:
+    en: [audio, sound, recording, voice, podcast, mp3, wav]
+    ru: [аудио, звук, запись, голос, подкаст, аудиозапись]
+  speech:
+    en: [speech, tts, text to speech, voiceover, narration, dictation, elevenlabs, synthesize speech]
+    ru: [озвучка, речь, озвучить, синтез речи, диктовка, начитка, голосовой]
+  transcription:
+    en: [transcription, transcribe, transcript, subtitles, captions, whisper, stt, speech to text]
+    ru: [транскрипция, расшифровка, субтитры, распознавание речи, стенограмма, расшифровать]
+  music:
+    en: [music, song, track, melody, playlist, spotify, suno, album, artist]
+    ru: [музыка, песня, трек, мелодия, плейлист, альбом, исполнитель]
+  edit_media:
+    en: [edit, crop, resize, trim, upscale, enhance, retouch, filter, background removal, compress]
+    ru: [редактировать, обрезать, кадрировать, масштабировать, улучшить, ретушь, фильтр, сжать, монтаж]
+  generate:
+    en: [generate, generation, generative, produce, render, synthesize, compose]
+    ru: [генерация, сгенерировать, нарисовать, синтезировать, генерировать, придумать]
+  design:
+    en: [design, figma, mockup, prototype, layout, canva, wireframe, ui]
+    ru: [дизайн, макет, прототип, верстка, интерфейс, фигма]
+  presentation:
+    en: [presentation, slides, deck, slideshow, powerpoint, keynote]
+    ru: [презентация, слайды, слайд]
+  # ------------------------------------------------------------- communication
+  message:
+    en: [message, chat, dm, direct message, conversation, text message, reply, inbox]
+    ru: [сообщение, чат, переписка, диалог, личка, ответ, написать]
+  email:
+    en: [email, mail, gmail, outlook, imap, smtp, letter, mailbox, newsletter]
+    ru: [почта, письмо, имейл, емейл, электронная почта, рассылка, ящик]
+  telegram:
+    en: [telegram, tg, telegram channel, telegram bot]
+    ru: [телеграм, телеграмм, тг, телега]
+  slack:
+    en: [slack, workspace channel, slack channel]
+    ru: [слак]
+  whatsapp:
+    en: [whatsapp, wa]
+    ru: [ватсап, вотсап]
+  sms:
+    en: [sms, text sms, phone message]
+    ru: [смс, эсэмэс]
+  phone_call:
+    en: [call, phone, voice call, dial, telephony, twilio, telnyx]
+    ru: [звонок, позвонить, телефон, вызов, телефония]
+  notification:
+    en: [notification, alert, notify, push, ping, reminder alert]
+    ru: [уведомление, оповещение, уведомить, пуш, алерт]
+  contact:
+    en: [contact, person, people, address book, phonebook]
+    ru: [контакт, человек, люди, адресная книга, собеседник]
+  send:
+    en: [send, post, publish, deliver, forward, dispatch, share message]
+    ru: [отправить, послать, опубликовать, переслать, доставить, отослать]
+  channel:
+    en: [channel, group, community, guild, room]
+    ru: [канал, группа, сообщество, комната, беседа]
+  meeting_video:
+    en: [zoom, google meet, video call, conference call, webinar]
+    ru: [видеозвонок, созвон, конференция, вебинар]
+  # ------------------------------------------------------------- files and documents
+  file:
+    en: [file, attachment, blob, asset]
+    ru: [файл, вложение, ассет]
+  folder:
+    en: [folder, directory, dir]
+    ru: [папка, каталог, директория]
+  document:
+    en: [document, doc, google docs, docx, article, page]
+    ru: [документ, док, статья, страница, текстовый документ]
+  spreadsheet:
+    en: [spreadsheet, sheet, excel, xlsx, csv, google sheets, table data]
+    ru: [таблица, эксель, электронная таблица, лист]
+  pdf:
+    en: [pdf, portable document]
+    ru: [пдф]
+  storage:
+    en: [storage, drive, cloud storage, dropbox, google drive, onedrive, s3, bucket, disk]
+    ru: [хранилище, диск, облако, облачное хранилище]
+  upload:
+    en: [upload, attach, import]
+    ru: [загрузить, закачать, прикрепить, импортировать]
+  download:
+    en: [download, fetch file, export, save file]
+    ru: [скачать, выгрузить, экспортировать, сохранить файл]
+  note:
+    en: [note, notes, notebook, memo, obsidian, journal, knowledge base, wiki]
+    ru: [заметка, заметки, записка, блокнот, дневник, база знаний, вики, конспект]
+  text:
+    en: [text, content, copy, wording, string]
+    ru: [текст, контент, содержание, формулировка]
+  # ------------------------------------------------------------- development
+  code:
+    en: [code, source, snippet, program, script, function]
+    ru: [код, исходник, сниппет, программа, скрипт, функция]
+  repository:
+    en: [repository, repo, git, github, gitlab, bitbucket, codebase]
+    ru: [репозиторий, репо, гит, гитхаб]
+  issue:
+    en: [issue, ticket, bug, jira, linear, defect, bug report]
+    ru: [задача трекера, тикет, баг, ошибка, дефект, жира]
+  pull_request:
+    en: [pull request, pr, merge request, code review, review]
+    ru: [пулл реквест, пул реквест, мерж реквест, ревью]
+  commit:
+    en: [commit, branch, diff, patch, changeset]
+    ru: [коммит, ветка, дифф, патч]
+  deploy:
+    en: [deploy, deployment, release, hosting, vercel, netlify]
+    ru: [деплой, развернуть, выкатить, релиз, хостинг, публикация сайта]
+  build:
+    en: [build, ci, pipeline, workflow run, github actions, compile]
+    ru: [сборка, собрать, пайплайн, компиляция]
+  test:
+    en: [test, testing, unit test, qa]
+    ru: [тест, тестирование, проверка, автотест]
+  server:
+    en: [server, vps, host, machine, instance, vm, ssh]
+    ru: [сервер, впс, хост, машина, виртуальная машина]
+  container:
+    en: [container, docker, kubernetes, k8s, pod, image registry]
+    ru: [контейнер, докер, кубернетес, под]
+  log:
+    en: [log, logs, trace, error log, audit log]
+    ru: [лог, логи, журнал, трассировка]
+  monitoring:
+    en: [monitoring, uptime, health, status page, metrics alert, sentry]
+    ru: [мониторинг, аптайм, здоровье, доступность]
+  api:
+    en: [api, endpoint, webhook, rest, graphql, http request]
+    ru: [апи, эндпоинт, вебхук, запрос апи]
+  database:
+    en: [database, db, sql, postgres, mysql, sqlite, mongodb, supabase, sql query]
+    ru: [база данных, бд, база, скуль, запрос]
+  domain:
+    en: [domain, dns, nameserver, registrar, subdomain]
+    ru: [домен, днс, поддомен, регистратор]
+  website:
+    en: [website, site, landing page, web app, homepage]
+    ru: [сайт, лендинг, веб сайт, вебсайт]
+  # ------------------------------------------------------------- web
+  web_search:
+    en: [web search, google search, bing, internet search, search engine, serp, perplexity]
+    ru: [поиск в интернете, гугл, поисковик, загуглить, интернет]
+  browser:
+    en: [browser, browse, web page, navigate, chrome, playwright, puppeteer, screenshot]
+    ru: [браузер, страница, вкладка, открыть сайт, скриншот]
+  scrape:
+    en: [scrape, crawl, extract, parse, fetch page]
+    ru: [спарсить, парсинг, парсить, извлечь, собрать данные]
+  link:
+    en: [link, url, uri, bookmark, shortlink]
+    ru: [ссылка, урл, закладка]
+  # ------------------------------------------------------------- productivity
+  calendar:
+    en: [calendar, schedule, agenda, google calendar, availability]
+    ru: [календарь, расписание, график, повестка]
+  event:
+    en: [event, appointment, booking]
+    ru: [событие, мероприятие, встреча, бронь]
+  meeting:
+    en: [meeting, call meeting, standup, sync]
+    ru: [совещание, планерка, митинг, созвон команды]
+  task:
+    en: [task, todo, to do, checklist, action item, assignment]
+    ru: [задача, дело, туду, чеклист, поручение, задание]
+  reminder:
+    en: [reminder, remind, alarm, due date, deadline]
+    ru: [напоминание, напомнить, будильник, дедлайн, срок]
+  project:
+    en: [project, board, kanban, trello, asana, notion, workspace]
+    ru: [проект, доска, канбан, пространство]
+  form:
+    en: [form, survey, questionnaire, typeform, google forms, poll]
+    ru: [форма, опрос, анкета, голосование]
+  time:
+    en: [time, date, timezone, clock, timestamp, duration]
+    ru: [время, дата, часовой пояс, часы, длительность]
+  translation:
+    en: [translate, translation, language, localization, deepl]
+    ru: [перевод, перевести, язык, локализация]
+  summary:
+    en: [summarize, summary, tldr, digest, recap, overview]
+    ru: [резюме, кратко, суммаризация, выжимка, сводка, обзор]
+  writing:
+    en: [write, draft, compose text, rewrite, proofread, grammar, essay]
+    ru: [написать текст, черновик, переписать, вычитать, грамматика, эссе]
+  # ------------------------------------------------------------- business
+  crm:
+    en: [crm, hubspot, salesforce, pipedrive, amocrm, bitrix, customer relationship]
+    ru: [црм, срм, амо, битрикс, воронка продаж]
+  customer:
+    en: [customer, client, buyer, account holder, subscriber]
+    ru: [клиент, покупатель, заказчик, подписчик]
+  lead:
+    en: [lead, prospect, opportunity, inquiry]
+    ru: [лид, потенциальный клиент, заявка]
+  deal:
+    en: [deal, sale, sales, contract, quote]
+    ru: [сделка, продажа, продажи, договор, коммерческое предложение]
+  company:
+    en: [company, organization, business, firm, employer]
+    ru: [компания, организация, бизнес, фирма, работодатель]
+  marketing:
+    en: [marketing, campaign, ads, advertising, promotion, seo, utm]
+    ru: [маркетинг, кампания, реклама, продвижение, сео]
+  ads:
+    en: [ad, ad account, facebook ads, google ads, meta ads, tiktok ads, creative]
+    ru: [объявление, рекламный кабинет, креатив, таргет]
+  analytics:
+    en: [analytics, metrics, statistics, stats, kpi, dashboard, report, insights, google analytics]
+    ru: [аналитика, метрики, статистика, показатели, дашборд, отчет]
+  chart:
+    en: [chart, graph, plot, visualization, diagram]
+    ru: [график, диаграмма, визуализация, схема]
+  hr:
+    en: [hiring, recruiting, candidate, job, vacancy, resume, cv]
+    ru: [найм, рекрутинг, кандидат, вакансия, работа, резюме кандидата]
+  support:
+    en: [support, helpdesk, zendesk, intercom, customer service]
+    ru: [поддержка, техподдержка, хелпдеск, обращение]
+  # ------------------------------------------------------------- money
+  payment:
+    en: [payment, pay, charge, checkout, stripe, paypal, transfer money]
+    ru: [платеж, оплата, оплатить, заплатить, перевод денег, страйп]
+  invoice:
+    en: [invoice, bill, receipt, billing]
+    ru: [счет, инвойс, чек, квитанция, выставить счет]
+  bank:
+    en: [bank, bank account, card, iban]
+    ru: [банк, банковский счет, карта, карточка]
+  transaction:
+    en: [transaction, expense, income, spending, purchase history]
+    ru: [транзакция, расход, доход, траты, операция]
+  balance:
+    en: [balance, funds, wallet]
+    ru: [баланс, остаток, кошелек, средства]
+  price:
+    en: [price, cost, pricing, rate, fee, quote price]
+    ru: [цена, стоимость, тариф, расценка, комиссия]
+  subscription:
+    en: [subscription, plan, recurring, membership, renewal]
+    ru: [подписка, тарифный план, членство, продление]
+  crypto:
+    en: [crypto, bitcoin, ethereum, blockchain, coin, wallet address]
+    ru: [крипта, криптовалюта, биткоин, эфир, блокчейн, монета]
+  tax:
+    en: [tax, taxes, irs, vat, accounting]
+    ru: [налог, налоги, ндс, бухгалтерия, учет]
+  budget:
+    en: [budget, forecast, plan spending]
+    ru: [бюджет, прогноз, финплан]
+  # ------------------------------------------------------------- commerce
+  order:
+    en: [order, purchase, checkout order, fulfillment]
+    ru: [заказ, покупка, оформить заказ]
+  product:
+    en: [product, sku, catalog item, inventory, stock item]
+    ru: [товар, продукт, позиция, артикул, склад, остатки]
+  shop:
+    en: [shop, store, ecommerce, shopify, amazon, marketplace, woocommerce]
+    ru: [магазин, интернет магазин, маркетплейс, вайлдберриз, озон]
+  shipping:
+    en: [shipping, delivery, tracking, parcel, package, courier, logistics]
+    ru: [доставка, отслеживание, посылка, курьер, логистика, отправление]
+  # ------------------------------------------------------------- social
+  social:
+    en: [social, social media, post, feed, timeline]
+    ru: [соцсеть, соцсети, пост, лента]
+  twitter:
+    en: [twitter, tweet, x com, retweet]
+    ru: [твиттер, твит, ретвит]
+  instagram:
+    en: [instagram, insta, story, stories]
+    ru: [инстаграм, инста, сторис]
+  youtube:
+    en: [youtube, yt, channel video, youtube shorts]
+    ru: [ютуб, ютюб, шортс]
+  tiktok:
+    en: [tiktok, tik tok]
+    ru: [тикток, тик ток]
+  linkedin:
+    en: [linkedin]
+    ru: [линкедин, линкедын]
+  comment:
+    en: [comment, reply comment, mention, review comment, feedback]
+    ru: [комментарий, коммент, упоминание, отзыв, фидбек]
+  reaction:
+    en: [reaction, emoji, upvote, favorite, like button]
+    ru: [лайк, реакция, эмодзи, избранное]
+  follower:
+    en: [follower, following, audience, subscriber count]
+    ru: [подписчики, фолловер, аудитория]
+  # ------------------------------------------------------------- places
+  map:
+    en: [map, maps, google maps, geocode, coordinates, gps]
+    ru: [карта, карты, координаты, геокодирование, жпс]
+  location:
+    en: [location, place, address, city, country, nearby, venue]
+    ru: [место, адрес, город, страна, рядом, локация, местоположение]
+  route:
+    en: [route, directions, navigation, distance, travel time]
+    ru: [маршрут, проезд, навигация, расстояние, как доехать]
+  weather:
+    en: [weather, forecast weather, temperature, rain, climate]
+    ru: [погода, прогноз погоды, температура, дождь, климат]
+  travel:
+    en: [travel, flight, hotel, trip, airbnb, booking travel, ticket travel]
+    ru: [путешествие, перелет, рейс, отель, гостиница, поездка, билет]
+  taxi:
+    en: [taxi, ride, uber, lyft, cab]
+    ru: [такси, поездка на такси, убер, яндекс такси]
+  food:
+    en: [food, restaurant, recipe, meal, delivery food, menu, nutrition]
+    ru: [еда, ресторан, рецепт, блюдо, меню, питание]
+  # ------------------------------------------------------------- personal
+  profile:
+    en: [profile, bio, about me, personal info, preferences]
+    ru: [профиль, биография, обо мне, личные данные, предпочтения]
+  health:
+    en: [health, fitness, workout, sleep, steps, heart rate, medical]
+    ru: [здоровье, фитнес, тренировка, сон, шаги, пульс, медицина]
+  password:
+    en: [password, secret, credential, api key, token secret, vault, 1password, bitwarden, login]
+    ru: [пароль, секрет, учетные данные, ключ, токен, сейф, логин]
+  identity:
+    en: [identity, passport, id card, document photo, driver license]
+    ru: [паспорт, удостоверение, права, документы личности]
+  family:
+    en: [family, kids, children, parent, partner]
+    ru: [семья, дети, родители, партнер]
+  learning:
+    en: [learning, course, lesson, study, university, homework, exam]
+    ru: [учеба, курс, урок, обучение, университет, домашка, экзамен]
+  book:
+    en: [book, ebook, reading, kindle, library]
+    ru: [книга, электронная книга, чтение, библиотека]
+  news:
+    en: [news, headlines, rss, feed news, article news]
+    ru: [новости, заголовки, лента новостей]
+  # ------------------------------------------------------------- devices and home
+  smart_home:
+    en: [smart home, home assistant, light, thermostat, iot, device control]
+    ru: [умный дом, свет, термостат, устройство]
+  device:
+    en: [device, computer, laptop, mobile, iphone, android, mac, windows]
+    ru: [устройство, компьютер, ноутбук, телефон устройство, айфон, андроид, мак]
+  automation:
+    en: [automation, zapier, make com, n8n, ifttt, workflow, trigger]
+    ru: [автоматизация, сценарий, триггер, воркфлоу]
+  # ------------------------------------------------------------- data ops
+  data:
+    en: [data, dataset, record, records, row, entry]
+    ru: [данные, датасет, запись данных, строка, записи]
+  vector:
+    en: [embedding, vector, semantic search, rag, similarity]
+    ru: [эмбеддинг, вектор, семантический поиск, похожесть]
+  ai_model:
+    en: [ai, llm, gpt, claude, gemini, model, chatbot, prompt, completion]
+    ru: [нейросеть, ии, модель, чатбот, промпт, нейронка]
+  classify:
+    en: [classify, categorize, tag, label, sentiment, detect]
+    ru: [классифицировать, категория, тег, метка, тональность, определить]
+  ocr:
+    en: [ocr, recognize text, scan, read image text]
+    ru: [распознать текст, распознавание текста, скан, сканировать]
+  # ------------------------------------------------------------- generic actions
+  search:
+    en: [search, find, lookup, look up, query search, discover, locate]
+    ru: [поиск, найти, искать, поискать, отыскать, находить]
+  read:
+    en: [read, get, fetch, view, open, show, retrieve, load]
+    ru: [прочитать, получить, посмотреть, открыть, показать, загрузить данные, читать]
+  list:
+    en: [list, enumerate, browse list, all items]
+    ru: [список, перечислить, перечень, все]
+  update:
+    en: [update, edit, modify, change, rename, patch update, set]
+    ru: [обновить, изменить, отредактировать, поменять, переименовать, правка]
+  delete:
+    en: [delete, remove, erase, destroy, trash, archive]
+    ru: [удалить, стереть, убрать, корзина, архивировать]
+  create_item:
+    en: [add, create, make, new, insert, register, open new]
+    ru: [добавить, создать, сделать, новый, вставить, зарегистрировать, завести]
+  move:
+    en: [move, copy, duplicate, sync, transfer]
+    ru: [переместить, скопировать, дублировать, синхронизировать, перенести]
+  share:
+    en: [share, invite, permission, access, collaborator]
+    ru: [поделиться, пригласить, доступ, права доступа, расшарить]
+  schedule:
+    en: [schedule post, scheduled, plan later, cron, recurring task]
+    ru: [запланировать, отложенный, по расписанию, крон]
+  convert:
+    en: [convert, transform, format, encode, decode]
+    ru: [конвертировать, преобразовать, формат, закодировать, раскодировать]
+  run:
+    en: [run, execute, start, launch, trigger run, invoke]
+    ru: [запустить, выполнить, исполнить, стартовать]
+  cancel:
+    en: [cancel, stop, abort, pause, halt]
+    ru: [отменить, остановить, прервать, пауза]
+  approve:
+    en: [approve, confirm, accept, sign, authorize]
+    ru: [подтвердить, одобрить, принять, подписать, согласовать]
+  status:
+    en: [status, state, progress, health check, job status]
+    ru: [статус, состояние, прогресс, ход выполнения]
+  history:
+    en: [history, versions, revisions, changelog, undo, revert]
+    ru: [история, версии, ревизии, откатить, отмена изменений]
+  connect:
+    en: [connect, integration, oauth, authorize app, link account]
+    ru: [подключить, интеграция, привязать, авторизовать]
+  user:
+    en: [user, member, team member, account, owner]
+    ru: [пользователь, участник, член команды, аккаунт, владелец]
+  team:
+    en: [team, organization members, staff, colleagues]
+    ru: [команда, сотрудники, коллеги, персонал]
+  security:
+    en: [security, vulnerability, scan security, firewall, permissions audit]
+    ru: [безопасность, уязвимость, файрвол, защита]
+  backup:
+    en: [backup, snapshot, restore]
+    ru: [бэкап, резервная копия, снапшот, восстановить]
+  queue:
+    en: [queue, job, background job, async, long running]
+    ru: [очередь, фоновая задача, джоба, долгая операция]
+  translate_unit:
+    en: [currency, exchange rate, unit conversion, measure]
+    ru: [валюта, курс, курс валют, единицы измерения]
+  math:
+    en: [math, calculate, calculator, compute, formula, sum, add numbers]
+    ru: [математика, посчитать, калькулятор, вычислить, формула, сумма]
+  random:
+    en: [random, uuid, dice, shuffle]
+    ru: [случайный, рандом, перемешать]
+  echo:
+    en: [echo, repeat, mirror, return input]
+    ru: [эхо, повторить, вернуть]
+  legal:
+    en: [legal, law, terms, policy, agreement, compliance]
+    ru: [юридический, закон, условия, политика, соглашение, соответствие]
+  real_estate:
+    en: [real estate, property, apartment, rent, lease, mortgage]
+    ru: [недвижимость, квартира, аренда, ипотека, жилье]
+  car:
+    en: [car, vehicle, auto, parking, fuel]
+    ru: [машина авто, автомобиль, парковка, топливо, бензин]
+  game:
+    en: [game, gaming, steam, video game]
+    ru: [игра, игры, стим, поиграть]
+  sports:
+    en: [sports, football, soccer, basketball, league, sports match]
+    ru: [спорт, матч, футбол, баскетбол, лига]
+  stock:
+    en: [stock, stocks, shares, ticker, portfolio, investment, trading, broker]
+    ru: [акции, тикер, портфель, инвестиции, трейдинг, брокер, биржа]
+  science:
+    en: [science, research, paper, arxiv, pubmed, citation, study paper]
+    ru: [наука, исследование, научная статья, цитирование]
+  print:
+    en: [print, printer, label print]
+    ru: [печать, распечатать, принтер]
+  qr:
+    en: [qr, qr code, barcode]
+    ru: [кьюар, qr код, штрихкод]
+  archive_zip:
+    en: [zip, archive file, compress files, unzip, tar]
+    ru: [архив, зип, разархивировать, заархивировать]
