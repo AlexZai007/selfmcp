@@ -1,0 +1,237 @@
+"""Per-folder note permissions from ``<notes>/.selfmcp/permissions.yaml`` (ARCH §8.2).
+
+```yaml
+default: {read: all, write: none}
+rules:                        # longest prefix wins, field by field
+  - {path: "Inbox/",   write: append}
+  - {path: "AI/",      write: all}
+  - {path: "Private/", read: none, write: none}
+  - {path: "Health/",  sensitive: true}
+  - {path: "Work/",    write: [claude-code]}   # client families or connection labels
+```
+
+``read``: ``all | none | [who...]``; ``write``: ``all | none | append | [who...]``.
+A rule that omits a field inherits it from the next shorter matching rule, then ``default``.
+Prefixes match ignoring letter case and Unicode form, so a case-insensitive filesystem
+cannot alias a hidden folder (``private/`` is ``Private/``).
+The file is owner-only: tools cannot reach it (dot folder) and it is not tracked by git.
+An unreadable or invalid file fails closed (nothing readable, nothing writable).
+"""
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import logging
+import os
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+
+from selfmcp_core.contracts import Principal
+
+log = logging.getLogger(__name__)
+
+WriteLevel = Literal["none", "append", "all"]
+ReadSpec = Literal["all", "none"] | tuple[str, ...]
+WriteSpec = Literal["all", "none", "append"] | tuple[str, ...]
+
+DEFAULT_TEMPLATE = """\
+# SelfMCP note permissions (owner only; edit here or in the panel).
+# Longest matching prefix wins, field by field. read: all|none|[who]; write:
+# all|none|append|[who], where "who" is a client family (claude-code, claude-web,
+# codex, other) or a connection label. sensitive: reads taint the session (M2).
+default: {read: all, write: none}
+rules:
+  - {path: "AI/", write: all}
+  - {path: "Inbox/", write: append}
+  - {path: "Private/", read: none, write: none}
+"""
+
+
+class PermissionsError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Rule:
+    prefix: str  # normalized folder or file path without trailing "/", "" = root
+    read: ReadSpec | None = None
+    write: WriteSpec | None = None
+    sensitive: bool | None = None
+
+    @property
+    def key(self) -> str:
+        return path_key(self.prefix)
+
+    def matches(self, path: str) -> bool:
+        if self.prefix == "":
+            return True
+        k, p = self.key, path_key(path)
+        return p == k or p.startswith(k + "/")
+
+
+@functools.lru_cache(maxsize=8192)
+def path_key(path: str) -> str:
+    """Comparison form of a path: NFC + casefold (portable across filesystems)."""
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+@dataclass(frozen=True)
+class Access:
+    read: bool
+    write: WriteLevel
+    sensitive: bool
+
+
+def _who(p: Principal) -> set[str]:
+    return {p.client_family, p.client_label}
+
+
+class Permissions:
+    def __init__(self, default: Rule, rules: list[Rule], fingerprint: str = "") -> None:
+        self.default = default
+        # Longest prefix first, so the first rule that sets a field wins.
+        self.rules = sorted(rules, key=lambda r: len(r.prefix), reverse=True)
+        self.fingerprint = fingerprint
+
+    @classmethod
+    def deny_all(cls, reason: str = "") -> Permissions:
+        return cls(Rule("", read="none", write="none", sensitive=False), [],
+                   fingerprint="deny-all:" + reason)
+
+    @classmethod
+    def parse(cls, text: str) -> Permissions:
+        try:
+            doc = yaml.safe_load(text) or {}
+        except yaml.YAMLError as exc:
+            raise PermissionsError(f"invalid YAML: {exc}") from exc
+        if not isinstance(doc, dict):
+            raise PermissionsError("top level must be a mapping")
+        unknown = set(doc) - {"default", "rules"}
+        if unknown:
+            raise PermissionsError(f"unknown keys: {sorted(unknown)}")
+        d = _rule("", doc.get("default") or {})
+        default = Rule("", read=d.read or "all", write=d.write or "none",
+                       sensitive=bool(d.sensitive))
+        raw_rules = doc.get("rules") or []
+        if not isinstance(raw_rules, list):
+            raise PermissionsError("rules must be a list")
+        rules: list[Rule] = []
+        for item in raw_rules:
+            if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+                raise PermissionsError("each rule needs a string 'path'")
+            prefix = _norm_prefix(item["path"])
+            rules.append(_rule(prefix, {k: v for k, v in item.items() if k != "path"}))
+        fp = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        return cls(default, rules, fingerprint=fp)
+
+    # ---- queries
+    def _field(self, path: str, name: str) -> Any:
+        for r in self.rules:
+            value = getattr(r, name)
+            if value is not None and r.matches(path):
+                return value
+        return getattr(self.default, name)
+
+    def access(self, path: str, principal: Principal) -> Access:
+        read_spec: ReadSpec = self._field(path, "read")
+        write_spec: WriteSpec = self._field(path, "write")
+        who = _who(principal)
+        read = read_spec == "all" or (isinstance(read_spec, tuple) and bool(who & set(read_spec)))
+        write: WriteLevel
+        if isinstance(write_spec, tuple):
+            write = "all" if who & set(write_spec) else "none"
+        else:
+            write = write_spec
+        if not read:
+            write = "none"  # never write blind into a folder the caller cannot see
+        return Access(read=read, write=write, sensitive=bool(self._field(path, "sensitive")))
+
+    def readable_for_someone(self, path: str) -> bool:
+        """False when nobody can read ``path`` (excluded from the search index)."""
+        return bool(self._field(path, "read") != "none")
+
+    def folder_visible(self, folder: str, principal: Principal) -> bool:
+        """A folder is listed if readable itself or if a deeper rule grants read inside."""
+        if self.access(folder, principal).read:
+            return True
+        fkey = path_key(folder)
+        inside = [r for r in self.rules
+                  if folder == "" or r.key.startswith(fkey + "/")]
+        return any(self.access(r.prefix, principal).read for r in inside if r.key != fkey)
+
+    def writable_prefixes(self, principal: Principal) -> list[str]:
+        """Human hint for denials: folders where this caller may write."""
+        out = []
+        for r in sorted(self.rules, key=lambda r: r.prefix):
+            a = self.access(r.prefix, principal)
+            if a.write != "none":
+                out.append(f"{r.prefix}/ ({a.write})" if r.prefix else f"/ ({a.write})")
+        return out
+
+
+def _norm_prefix(raw: str) -> str:
+    p = unicodedata.normalize("NFC", raw).strip().strip("/")
+    if p in ("", "*"):
+        return ""
+    if any(part in ("", ".", "..") for part in p.split("/")):
+        raise PermissionsError(f"invalid rule path: {raw!r}")
+    return p
+
+
+def _rule(prefix: str, spec: Any) -> Rule:
+    if not isinstance(spec, dict):
+        raise PermissionsError("rule must be a mapping")
+    unknown = set(spec) - {"read", "write", "sensitive"}
+    if unknown:
+        raise PermissionsError(f"unknown rule keys: {sorted(unknown)}")
+    return Rule(prefix,
+                read=_spec(spec.get("read"), ("all", "none"), "read"),  # type: ignore[arg-type]
+                write=_spec(spec.get("write"), ("all", "none", "append"), "write"),  # type: ignore[arg-type]
+                sensitive=None if spec.get("sensitive") is None else bool(spec["sensitive"]))
+
+
+def _spec(value: Any, words: tuple[str, ...], name: str) -> str | tuple[str, ...] | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and value in words:
+        return value
+    if isinstance(value, list) and all(isinstance(v, str) and v for v in value):
+        return tuple(value)
+    raise PermissionsError(f"{name} must be one of {words} or a list of names")
+
+
+class PermissionsFile:
+    """Loads the YAML file, reloading when it changes; creates the default if missing."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._stamp: tuple[int, int] | None = None
+        self._current: Permissions | None = None
+
+    def ensure_exists(self) -> None:
+        if not self.path.exists():
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(DEFAULT_TEMPLATE, encoding="utf-8")
+
+    def get(self) -> Permissions:
+        try:
+            st = os.stat(self.path)
+        except FileNotFoundError:
+            self._stamp, self._current = None, Permissions.deny_all("missing")
+            log.warning("notes permissions file missing; denying all note access")
+            return self._current
+        stamp = (st.st_mtime_ns, st.st_size)
+        if self._current is not None and stamp == self._stamp:
+            return self._current
+        try:
+            perms = Permissions.parse(self.path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, PermissionsError) as exc:
+            log.error("notes permissions file invalid; denying all note access: %s", exc)
+            perms = Permissions.deny_all("invalid")
+        self._stamp, self._current = stamp, perms
+        return perms
