@@ -1,6 +1,6 @@
 # 0017 — Connector model (design of ADR 0003)
 
-Date: 2026-12-03. Status: accepted as design (ARCHITECTURE v3 §4); an independent critique runs first in M2 (PLAN M2 WS-C8). Touches ARCH §1, §2, §3.2–3.5, §4, §7.1, §7.3, §10, §12, §13.5, §16, §22 D8.
+Date: 2026-12-03. Status: accepted as design (ARCHITECTURE v3 §4); an independent critique runs first in M2 (PLAN M2 WS-C8). Amended by [ADR 0020](0020-critique-v3-resolution.md). Touches ARCH §1, §2, §3.2–3.5, §4, §7.1, §7.3, §10, §12, §13.5, §16, §22 D8.
 
 ## Context
 ADR 0003 (owner) makes every service a connector and removes service-specific code from core, but leaves the mechanics open: manifest shape, compatibility with the MCP Registry, how interactive logins work across clients, how service connectors emit events, and where secrets produced at login go. Facts checked on 2026-12-03: the latest `server.json` schema is 2025-12-11 (ARCH F17); the 2026-07-28 spec forbids secrets in form-mode elicitation and delivers elicitation through `InputRequiredResult` (F18); Claude Code declares form + URL elicitation, Codex and claude.ai support is unverified (F19).

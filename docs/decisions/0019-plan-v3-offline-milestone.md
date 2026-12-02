@@ -1,6 +1,6 @@
 # 0019 — PLAN v3: an offline milestone next, owner-blocked items split out
 
-Date: 2026-12-03. Status: accepted. Touches PLAN.md (milestone order, Status), ARCH §18.
+Date: 2026-12-03. Status: accepted. Amended by [ADR 0020](0020-critique-v3-resolution.md). Touches PLAN.md (milestone order, Status), ARCH §18.
 
 ## Context
 M1 is integrated and green locally (ADR 0016) but its exit needs things only the owner can provide: a GitHub push for CI, a rented VPS and real clients for WS-V, model runs on the owner's accounts for eval, a Codex install. ADR 0003/0004 also change M2–M4 scope. The next milestone should be buildable overnight by agents with no money, accounts or pushes.

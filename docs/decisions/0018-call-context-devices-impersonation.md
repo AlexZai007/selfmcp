@@ -1,6 +1,6 @@
 # 0018 — Call context, devices and anti-impersonation (design of ADR 0004)
 
-Date: 2026-12-03. Status: accepted as design (ARCHITECTURE v3 §5.5–5.7, §8.5, §9). Touches contracts `auth.py`, `dispatch.py`, `calllog.py`; notes permissions; overview.
+Date: 2026-12-03. Status: accepted as design (ARCHITECTURE v3 §5.5–5.7, §8.5, §9). Amended by [ADR 0020](0020-critique-v3-resolution.md). Touches contracts `auth.py`, `dispatch.py`, `calllog.py`; notes permissions; overview.
 
 ## Context
 ADR 0004 (owner) requires principal + device + client on every call, registered devices with facts, applicability of notes and skills, and hard rules against impersonation. M1 kept `device_id` on `Principal` and `CallRecord`, but: there is no `principal_id`; the client family of a DCR client with loopback redirects is guessed from its self-chosen `client_name`; notes permission rules match `client_family` **and** `client_label` (which defaults to the client-chosen name), so an unverified client calling itself "Claude Code" matches `write: [claude-code]` rules once the owner consents to it; `overview` says only "registered device". The MCP spec also says servers MUST NOT rely on client-provided identification (ARCH F20).
