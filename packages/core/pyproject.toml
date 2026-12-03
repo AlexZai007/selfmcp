@@ -11,6 +11,11 @@ dependencies = [
     "asyncpg>=0.30",
     "alembic>=1.16",
     "psycopg[binary,pool]>=3.2",
+    # M2a WS-C1 (connectors/: manifest YAML, server.json import, JSON Schema export,
+    # `requires_core` specifiers). Pure Python, shared with the installer.
+    "pyyaml>=6.0",
+    "jsonschema>=4.23",
+    "packaging>=24.0",
 ]
 
 [build-system]

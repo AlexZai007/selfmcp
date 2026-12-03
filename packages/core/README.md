@@ -4,7 +4,8 @@ Shared foundation used by every other package. Owned by WS0; others request chan
 
 - `settings.py` — `Settings` (pydantic-settings, `SELFMCP_*` env). Module-specific knobs go in
   the module's own `BaseSettings` with `env_prefix="SELFMCP_<MODULE>_"`.
-- `contracts/` — Protocols + dataclasses (PLAN M1 Interfaces): the parallel-build seam.
+- `contracts/` — Protocols + dataclasses (PLAN M1 Interfaces, M2a WS-C0): the parallel-build seam.
+- `connectors/` — (M2a WS-C1) manifest model, trust, `server.json` import, offline inference.
 - `db/` — async engine, ORM models, Alembic chain (expand-only).
 - `scrub.py` — single scrub layer for every persisted/logged string.
 - `events.py` — `LocalEventBus` (one process), `PgEventBus` (LISTEN/NOTIFY across workers).

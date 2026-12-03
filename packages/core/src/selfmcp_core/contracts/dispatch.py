@@ -7,8 +7,9 @@ from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from selfmcp_core.contracts.auth import Principal
+from selfmcp_core.contracts.devices import DeviceView
 from selfmcp_core.contracts.tools import ToolProvider, ToolResult
-from selfmcp_core.contracts.types import CallStatus
+from selfmcp_core.contracts.types import AnyProviderKind, CallStatus
 
 Via = Literal["direct", "call_tool", "direct_unlisted"]
 Tier = Literal["pinned", "catalog", "service", "full"]
@@ -23,8 +24,15 @@ class CallContext:
     tier: Tier
     # Auto-fixes applied by the front's normalizer (WS1); the dispatcher logs them.
     normalize_fixes: list[str] = field(default_factory=list)
+    # v3 (ARCH §5.5): snapshot of the credential's device record + facts for this call.
+    # Hints only (IMP-3); None for legacy tokens ("device unknown").
+    device: DeviceView | None = None
 
     # ADR 0004: who + which device + which client, each as its own field.
+    @property
+    def principal_id(self) -> str:
+        return self.principal.principal_id
+
     @property
     def device_id(self) -> UUID | None:
         return self.principal.device_id
@@ -57,13 +65,17 @@ class Dispatcher(Protocol):
 class UpstreamHealth:
     upstream_id: str
     namespace: str
-    kind: Literal["builtin", "remote", "runner"]
+    kind: AnyProviderKind  # "remote"/"runner" until WS-C6 lands F7
     state: Literal["ok", "degraded", "down", "disabled"]
     tools: int = 0
     last_error: str | None = None  # always scrubbed
 
 
 class UpstreamRegistry(Protocol):
+    """M1 registry of live providers. From M2a, installs go through
+    ``contracts.connectors.ConnectorRegistry.install``; ``add_remote`` stays as an alias that
+    builds a remote manifest (fix F7)."""
+
     async def add_remote(self, namespace: str, url: str,
                          headers_secret_refs: dict[str, str]) -> str: ...
     def providers(self) -> list[ToolProvider]: ...

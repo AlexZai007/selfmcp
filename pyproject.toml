@@ -9,19 +9,35 @@ dependencies = [
     "selfmcp-server",
     "selfmcp-installer",
     "selfmcp-eval",
+    "selfmcp-connector-sdk",
+    "selfmcp-orchestrator",
+    "selfmcp-bridge",
+    "selfmcp-egress-proxy",
 ]
 
 [tool.uv]
 package = false
+default-groups = ["dev", "connectors"]
 
 [tool.uv.workspace]
-members = ["packages/core", "packages/server", "packages/installer", "packages/eval"]
+members = [
+    "packages/core", "packages/server", "packages/installer", "packages/eval",
+    "packages/connector-sdk", "packages/orchestrator", "packages/bridge",
+    "packages/egress-proxy",
+]
+# Connectors carry their own pyproject + uv.lock (manifest `source.lock`, ARCH §4.4) and are
+# built in the install container, so they are not workspace members.
+exclude = ["connectors/*", "connectors/_fixtures/*", "connectors/_templates/*"]
 
 [tool.uv.sources]
 selfmcp-core = { workspace = true }
 selfmcp-server = { workspace = true }
 selfmcp-installer = { workspace = true }
 selfmcp-eval = { workspace = true }
+selfmcp-connector-sdk = { workspace = true }
+selfmcp-orchestrator = { workspace = true }
+selfmcp-bridge = { workspace = true }
+selfmcp-egress-proxy = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -33,6 +49,13 @@ dev = [
     "pip-licenses>=5.0",
     "pre-commit>=4.0",
     "types-PyYAML",
+]
+# Runtime deps of first-party/fixture connectors, so `uv run pytest connectors` works from
+# the root env (each connector still pins them in its own uv.lock). WS-C4 mail: IMAP/SMTP.
+connectors = [
+    "mcp>=2.3,<3",
+    "aioimaplib>=2.0",
+    "aiosmtplib>=4.0",
 ]
 
 # ---------------------------------------------------------------- ruff
@@ -50,7 +73,9 @@ ignore = ["S101", "RUF001", "RUF002", "RUF003"]
 "**/testing/**" = ["S"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["selfmcp_core", "selfmcp_server", "selfmcp_installer", "selfmcp_eval"]
+known-first-party = ["selfmcp_core", "selfmcp_server", "selfmcp_installer", "selfmcp_eval",
+                     "selfmcp_connector_sdk", "selfmcp_orchestrator", "selfmcp_bridge",
+                     "selfmcp_egress_proxy"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
@@ -60,6 +85,10 @@ mypy_path = [
     "packages/server/src",
     "packages/installer/src",
     "packages/eval/src",
+    "packages/connector-sdk/src",
+    "packages/orchestrator/src",
+    "packages/bridge/src",
+    "packages/egress-proxy/src",
 ]
 explicit_package_bases = true
 exclude = ['/tests/', '/migrations/versions/']
@@ -68,7 +97,8 @@ warn_unused_ignores = false
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*", "procrastinate.*", "asyncssh.*", "pyotp.*", "snowballstemmer.*", "jsonschema.*"]
+module = ["asyncpg.*", "procrastinate.*", "asyncssh.*", "pyotp.*", "snowballstemmer.*", "jsonschema.*",
+          "aioimaplib.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
@@ -76,12 +106,20 @@ ignore_missing_imports = true
 addopts = "-ra --import-mode=importlib --strict-markers"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["packages", "tests"]
+testpaths = ["packages", "tests", "connectors"]
 markers = [
     "integration: needs Postgres (deploy/compose.test.yaml); skipped unless SELFMCP_TEST_DATABASE_URL is set",
     "perf: performance budget tests",
     "m1: milestone M1 integrated tests",
     "m2: milestone M2 integrated tests",
+    "m2a: milestone M2a (identity + connector core) tests",
+    "m2b: milestone M2b (Telegram, notify, relay, export) tests",
+    "connectors: connector lifecycle / fixture connector tests",
+    "runners: orchestrator, bridge and runner container tests (Docker)",
+    "registries: needs the local package registries (compose.test.yaml --profile registries)",
+    "mail: mail connector tests (GreenMail)",
+    "devices: devices + identity tests",
+    "security: impersonation / isolation tests (IMP-*)",
     "front: MCP front integration",
     "gateway: gateway integration",
     "auth: auth integration",

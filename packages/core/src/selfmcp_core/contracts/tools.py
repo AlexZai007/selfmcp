@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from selfmcp_core.contracts.types import Effect
+from selfmcp_core.contracts.types import AnyProviderKind, Effect, SourceKind, Trust
 
 if TYPE_CHECKING:
     from selfmcp_core.contracts.dispatch import CallContext
@@ -41,13 +41,39 @@ ToolsChangedCallback = Callable[[], Awaitable[None]]
 
 @runtime_checkable
 class ToolProvider(Protocol):
-    id: str
-    namespace: str
-    kind: Literal["builtin", "remote", "runner"]
+    """A source of tools. ``id`` is the upstream (= instance) id.
+
+    v3 (fix F7): ``kind`` is ``builtin`` or ``connector``; the M1 values ``remote``/``runner``
+    are still accepted until WS-C6 moves the gateway over. Read-only members, so an
+    implementation may declare a narrower literal.
+    """
+
+    @property
+    def id(self) -> str: ...
+    @property
+    def namespace(self) -> str: ...
+    @property
+    def kind(self) -> AnyProviderKind: ...
 
     async def list_tools(self) -> list[ToolDef]: ...
     async def call(self, name: str, args: dict[str, Any], ctx: CallContext) -> ToolResult: ...
     def on_tools_changed(self, cb: ToolsChangedCallback) -> None: ...
+
+
+@runtime_checkable
+class ConnectorToolProvider(ToolProvider, Protocol):
+    """A provider backed by a connector instance (ARCH §4.2a)."""
+
+    @property
+    def kind(self) -> Literal["connector"]: ...
+    @property
+    def source_kind(self) -> SourceKind: ...
+    @property
+    def connector_id(self) -> str: ...
+    @property
+    def trust(self) -> Trust: ...
+    @property
+    def title(self) -> str: ...  # instance title, shown on search hits and drafts
 
 
 @dataclass(frozen=True)

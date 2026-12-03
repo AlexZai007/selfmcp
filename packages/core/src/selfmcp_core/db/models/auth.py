@@ -70,6 +70,9 @@ class ClientConnection(Base):
     interactive: Mapped[bool] = mapped_column(Boolean, server_default="true")
     eval_run_id: Mapped[str | None] = mapped_column(Text)
     device_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # ADR 0004
+    # v3 (fix F8). No FK on device_id: M1 rows predate the device table (expand-only).
+    principal_id: Mapped[str] = mapped_column(Text, server_default="owner")
+    client_verified: Mapped[bool] = mapped_column(Boolean, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

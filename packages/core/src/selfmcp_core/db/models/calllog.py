@@ -5,7 +5,17 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Identity, Index, Integer, LargeBinary, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Identity,
+    Index,
+    Integer,
+    LargeBinary,
+    Text,
+    func,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -46,3 +56,5 @@ class ToolCall(Base):
     eval_run_id: Mapped[str | None] = mapped_column(Text)
     principal_kind: Mapped[str] = mapped_column(Text, server_default="owner")
     device_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # ADR 0004
+    principal_id: Mapped[str | None] = mapped_column(Text)  # v3 (F8); NULL = M1 row
+    client_verified: Mapped[bool] = mapped_column(Boolean, server_default="false")

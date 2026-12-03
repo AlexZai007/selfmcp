@@ -41,12 +41,30 @@ from selfmcp_core.contracts import (
     UpstreamHealth,
     VaultLocked,
 )
+from selfmcp_core.contracts.auth import guest_principal_id
+from selfmcp_core.contracts.devices import DeviceView
 from selfmcp_core.contracts.dispatch import Tier, Via
 from selfmcp_core.contracts.tools import ToolsChangedCallback
+from selfmcp_core.contracts.types import AnyProviderKind, PrincipalKind
 from selfmcp_core.events import LocalEventBus
 from selfmcp_core.ids import draft_id as new_draft_id
 from selfmcp_core.ids import job_id as new_job_id
 from selfmcp_core.scrub import Scrubber
+from selfmcp_core.testing.connector_fakes import (
+    DictSecretSink,
+    FakeConnectorEvents,
+    FakeConnectorProvider,
+    FakeConnectorRegistry,
+    FakeManifest,
+    fake_manifest,
+    fake_trust,
+)
+from selfmcp_core.testing.device_fakes import (
+    FakeApplicability,
+    FakeDeviceRegistry,
+    clean_facts,
+    device_view,
+)
 
 SERVICE_TOOLS = ("overview", "search_tools", "get_tool", "call_tool", "connect", "status",
                  "get_skill")
@@ -64,7 +82,19 @@ def principal(
     eval_run_id: str | None = None,
     connection_id: uuid.UUID | None = None,
     device_id: uuid.UUID | None = None,
+    kind: PrincipalKind = "owner",
+    guest_id: uuid.UUID | None = None,
+    client_verified: bool = False,
+    space_id: uuid.UUID | None = None,
+    link_id: uuid.UUID | None = None,
 ) -> Principal:
+    """Owner by default. ``kind="guest"`` builds ``guest:<guest_id or random uuid>`` with a
+    space and link id (ADR 0020 #33: guest cases run against fakes from M2a)."""
+    pid = "owner"
+    if kind == "guest":
+        pid = guest_principal_id(guest_id or uuid.uuid4())
+        space_id = space_id or uuid.uuid4()
+        link_id = link_id or uuid.uuid4()
     return Principal(
         connection_id=connection_id or uuid.uuid4(),
         client_family=family,
@@ -74,7 +104,19 @@ def principal(
         token_kind=token_kind,
         eval_run_id=eval_run_id,
         device_id=device_id,
+        kind=kind,
+        principal_id=pid,
+        client_verified=client_verified,
+        space_id=space_id,
+        link_id=link_id,
     )
+
+
+def guest(*, scopes: frozenset[str] = frozenset({"notes:read"}), **kw: Any) -> Principal:
+    """Shorthand for ``principal(kind="guest", family="other", ...)``."""
+    kw.setdefault("family", "other")
+    kw.setdefault("label", "guest-agent")
+    return principal(kind="guest", scopes=scopes, **kw)
 
 
 def call_context(
@@ -84,9 +126,13 @@ def call_context(
     protocol_version: str = "2026-07-28",
     via: Via = "call_tool",
     tier: Tier = "catalog",
+    device: DeviceView | None = None,
 ) -> CallContext:
-    return CallContext(principal=p or principal(), call_id=call_id,
-                       protocol_version=protocol_version, via=via, tier=tier)
+    p = p or principal(device_id=device.id if device is not None else None)
+    if device is not None and p.device_id != device.id:
+        raise ValueError("device snapshot must belong to the principal's device_id")
+    return CallContext(principal=p, call_id=call_id, protocol_version=protocol_version,
+                       via=via, tier=tier, device=device)
 
 
 def tool_def(name: str, description: str = "", *, effect: Any = "read",
@@ -109,7 +155,7 @@ class StaticToolProvider:
 
     def __init__(self, namespace: str, tools: list[ToolDef], *,
                  handlers: dict[str, Callable[..., Awaitable[ToolResult]]] | None = None,
-                 kind: Literal["builtin", "remote", "runner"] = "builtin",
+                 kind: AnyProviderKind = "builtin",
                  provider_id: str | None = None) -> None:
         self.id = provider_id or f"u_{namespace}"
         self.namespace = namespace
@@ -208,11 +254,17 @@ class FakeCatalogStore:
         e = self.entries.get(exposed_name)
         return e if e is not None and e.status == "active" else None
 
-    async def resolve(self, raw_name: str) -> Resolution:
+    async def resolve(self, raw_name: str, *, principal: Principal | None = None
+                      ) -> Resolution:
         active = await self.active()
+        exact = {e.exposed_name: e for e in active}
+        if raw_name in exact:
+            return Resolution(exact[raw_name], "exact", [])
+        if principal is not None:  # repairs only over what the principal may see
+            allow = principal.upstream_allow
+            active = [e for e in active if not e.name.startswith("__") and (
+                allow is None or e.upstream_id in allow or e.namespace in allow)]
         by_exposed = {e.exposed_name: e for e in active}
-        if raw_name in by_exposed:
-            return Resolution(by_exposed[raw_name], "exact", [])
         native = [e for e in active if e.name == raw_name]
         if len(native) == 1:
             return Resolution(native[0], "native", [])
@@ -520,6 +572,12 @@ class FakeServices:
     calllog: FakeCallLog
     secrets: DictSecretResolver
     profile: StaticProfile
+    # M2a (WS-C0)
+    devices: FakeDeviceRegistry = field(default_factory=FakeDeviceRegistry)
+    applicability: FakeApplicability = field(default_factory=FakeApplicability)
+    connectors: FakeConnectorRegistry = field(default_factory=FakeConnectorRegistry)
+    connector_events: FakeConnectorEvents = field(default_factory=FakeConnectorEvents)
+    secret_sink: DictSecretSink = field(default_factory=DictSecretSink)
 
     @classmethod
     def build(cls) -> FakeServices:
@@ -527,14 +585,20 @@ class FakeServices:
         catalog = FakeCatalogStore(events)
         outbox = AutoOutbox()
         upstreams = FakeUpstreamRegistry()
+        connectors = FakeConnectorRegistry()
         return cls(events=events, catalog=catalog, tiering=FakeTiering(catalog),
                    outbox=outbox, dispatcher=FakeDispatcher(catalog, outbox=outbox),
                    upstreams=upstreams, calllog=FakeCallLog(), secrets=DictSecretResolver(),
-                   profile=StaticProfile())
+                   profile=StaticProfile(), connectors=connectors,
+                   connector_events=FakeConnectorEvents(connectors),
+                   secret_sink=DictSecretSink(connectors))
 
 
 __all__ = [
-    "SERVICE_TOOLS", "AutoOutbox", "DictSecretResolver", "FakeCallLog", "FakeCatalogStore",
-    "FakeDispatcher", "FakeServices", "FakeTiering", "FakeUpstreamRegistry", "InMemoryEventBus",
-    "StaticProfile", "StaticToolProvider", "call_context", "def_hash", "principal", "tool_def",
+    "SERVICE_TOOLS", "AutoOutbox", "DictSecretResolver", "DictSecretSink", "FakeApplicability",
+    "FakeCallLog", "FakeCatalogStore", "FakeConnectorEvents", "FakeConnectorProvider",
+    "FakeConnectorRegistry", "FakeDeviceRegistry", "FakeDispatcher", "FakeManifest",
+    "FakeServices", "FakeTiering", "FakeUpstreamRegistry", "InMemoryEventBus", "StaticProfile",
+    "StaticToolProvider", "call_context", "clean_facts", "def_hash", "device_view",
+    "fake_manifest", "fake_trust", "guest", "principal", "tool_def",
 ]

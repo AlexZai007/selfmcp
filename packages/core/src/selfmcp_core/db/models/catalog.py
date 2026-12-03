@@ -25,11 +25,21 @@ from selfmcp_core.db.types import Vector
 
 
 class Upstream(Base):
+    """One row per connector **instance** (ARCH §4.2a); "upstream" stays the internal word."""
+
     __tablename__ = "upstream"
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     ns: Mapped[str] = mapped_column(Text, unique=True)  # <= 12 chars, owner-editable
-    kind: Mapped[str] = mapped_column(Text)  # builtin|remote|runner
+    kind: Mapped[str] = mapped_column(Text)  # builtin|connector (M1 rows: remote|runner)
+    # v3 (ADR 0020 #5). NULL for builtins and M1 rows not yet re-installed via a manifest.
+    connector_id: Mapped[str | None] = mapped_column(Text, ForeignKey("connector.id"),
+                                                     index=True)
+    title: Mapped[str | None] = mapped_column(Text)  # instance title on hits and drafts
+    run_mode: Mapped[str | None] = mapped_column(Text)  # on_demand|service
+    notify_enabled: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    notify_previews: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    account_label: Mapped[str | None] = mapped_column(Text)  # "connected as", from setup
     catalog_id: Mapped[str | None] = mapped_column(Text)  # curated catalog entry (M3)
     config_json: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
     secret_slots: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")

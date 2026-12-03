@@ -35,6 +35,9 @@ class CallRecord:  # mirrors the tool_call table
     eval_run_id: str | None = None
     principal_kind: str = "owner"  # owner|guest (M7)
     device_id: UUID | None = None  # ADR 0004
+    # v3 (fix F8, ARCH §5.5): "owner" | "guest:<uuid>"; None only for M1-era rows.
+    principal_id: str | None = None
+    client_verified: bool = False
 
 
 class CallLog(Protocol):
