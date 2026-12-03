@@ -1,0 +1,28 @@
+# connectors (WS-C3)
+
+Purpose: connector lifecycle in the server: install, instances, states, pinning, update
+proposals, review, `__setup`, events and rules (ARCH §4, ADR 0017, 0020, 0027).
+
+Interface:
+- `register(ctx)` (after `auth`): builds a `ConnectorModule` (`get_module(ctx)`), adds
+  `GET/POST /c/<instance>/setup`, the builtin `events_recent` provider and the
+  `selfmcp connector paste|review|approve|list|updates|update-show|approve-update|
+  retry-install|remove` CLI.
+- `registry.ConnectorService`: `ConnectorRegistry` (trust from origin only, single vs
+  multiple, service budget, install queue 3, `propose_update`/`decide_update`, `remove`).
+- `provider.ConnectorInstanceProvider`: `ConnectorToolProvider`; hides `__*` tools, effects
+  and hints by trust, setup link (owner) / "unavailable" (others) when not serving.
+- `setup.SetupDriver` + `routes.py`: framed page, block list, `help_hosts`, sensitive
+  steps only for `interactive`, fresh-item secret outputs, answers scrubbed, never stored.
+- `elicitation.gate_call`: link or URL-mode `InputRequiredResult` + signed `requestState`.
+- `events.EventCollector` (`ConnectorEvents`), `NotificationRules`, `bridge.BridgeGateway`
+  (long-poll + `secret_update` re-validation), `review.ReviewBackend` (offline paste).
+- `front.ConnectorFront` = slot `connectors`: `connect` (offline model-channel paste ->
+  draft, setup link, never echoes input) and `cold_start_hints` (F6, F12).
+- Ports to WS-C1/WS-C2 in `ports.py`; stores: memory or Postgres (`store.py`).
+- Settings `SELFMCP_CONNECTORS_{STORE,SERVICE_BUDGET_MB,RELEASE_DIGESTS_FILE,...}`.
+
+Test:
+- `uv run pytest packages/server/tests/connectors -q` (uses WS-C4 fixtures in-process)
+- with DB: `SELFMCP_TEST_DATABASE_URL=postgresql://selfmcp:selfmcp@127.0.0.1:55432/selfmcp
+  uv run pytest packages/server/tests/connectors -q`

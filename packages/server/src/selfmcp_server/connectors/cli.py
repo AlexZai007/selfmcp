@@ -1,0 +1,168 @@
+"""``selfmcp connector ...``: owner-side review in M2a (panel screens arrive in M3).
+
+Shell access on the server is the owner, so these commands are owner-channel actions.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import uuid
+from collections.abc import Callable, Mapping
+from contextlib import AbstractAsyncContextManager
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+
+from selfmcp_core.contracts.connectors import ConnectorError, UpdateProposal
+from selfmcp_server.connectors.elicitation import setup_url
+from selfmcp_server.connectors.module import ConnectorModule
+from selfmcp_server.connectors.registry import ReviewChoices
+
+Source = Callable[[], AbstractAsyncContextManager[ConnectorModule]]
+
+
+def _out(obj: Any) -> None:
+    typer.echo(json.dumps(obj, indent=2, sort_keys=True, default=str))
+
+
+REVIEWED_KEYS = ("title", "network", "effects", "tool_hints", "secrets", "run", "auth",
+                 "events", "config", "help_hosts")
+
+
+def update_view(u: UpdateProposal, current: Mapping[str, Any], *, full: bool) -> dict[str, Any]:
+    """What an update changes, for the owner (ARCH §4.4, ADR 0020 #7)."""
+    man = u.diff.get("manifest") if isinstance(u.diff.get("manifest"), Mapping) else None
+    changed = list(man.get("changed_keys") or []) if man else []
+    view: dict[str, Any] = {"id": str(u.id), "connector": u.connector_id,
+                            "from": u.from_digest, "to": u.to_digest,
+                            "artifact_changed": u.from_digest != u.to_digest,
+                            "manifest_changed_keys": changed}
+    if man and isinstance(man.get("new"), Mapping):
+        new = man["new"]
+        keys = [k for k in changed if full or k in REVIEWED_KEYS]
+        view["changes"] = {k: {"old": current.get(k), "new": new.get(k)} for k in keys}
+        old_egress = (current.get("network") or {}).get("egress") \
+            if isinstance(current.get("network"), Mapping) else None
+        new_egress = (new.get("network") or {}).get("egress") \
+            if isinstance(new.get("network"), Mapping) else None
+        if old_egress != new_egress:
+            view["egress_change"] = {"old": old_egress, "new": new_egress}
+    return view
+
+
+def build_connector_cli(source: Source) -> typer.Typer:
+    app = typer.Typer(no_args_is_help=True, help="Connectors: paste, review, approve, setup.")
+
+    def run(fn: Callable[[ConnectorModule], Any]) -> Any:
+        async def go() -> Any:
+            async with source() as mod:
+                return await fn(mod)
+        try:
+            return asyncio.run(go())
+        except ConnectorError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(1) from exc
+
+    def review_of(mod: ConnectorModule) -> Any:
+        if mod.review is None:
+            raise ConnectorError("inference is not available in this build (WS-C1 missing)")
+        return mod.review
+
+    @app.command("paste")
+    def paste(text: Annotated[str | None, typer.Argument(help="URL, command, JSON")] = None,
+              file: Annotated[Path | None, typer.Option(help="Read the text from a file")]
+              = None) -> None:
+        """Owner paste: offline inference -> stored drafts (secrets go to new items)."""
+        body = file.read_text(encoding="utf-8") if file else (text or sys.stdin.read())
+        origin = f"config file {file.name}" if file else "panel paste"
+
+        async def go(mod: ConnectorModule) -> None:
+            drafts = await review_of(mod).paste(body, channel="owner", origin_label=origin)
+            _out([review_of(mod).summary(d) for d in drafts])
+        run(go)
+
+    @app.command("review")
+    def review(draft: str) -> None:
+        """Open the review: runs the network probes (owner only) and prints the summary."""
+        async def go(mod: ConnectorModule) -> None:
+            d = await review_of(mod).review(draft, owner=True)
+            _out(review_of(mod).summary(d))
+        run(go)
+
+    @app.command("approve")
+    def approve(draft: str,
+                ns: Annotated[str | None, typer.Option(help="Namespace, <= 12 chars")] = None,
+                accept_effects: Annotated[bool, typer.Option(
+                    help="Take the declared effects of a non-curated source")] = False,
+                enable_hints: Annotated[bool, typer.Option(
+                    help="Turn on tool hints proposed by a non-curated source")] = False,
+                ) -> None:
+        """Install a reviewed draft."""
+        async def go(mod: ConnectorModule) -> None:
+            inst = await review_of(mod).approve(
+                draft, namespace=ns,
+                choices=ReviewChoices(accept_effects=accept_effects, enable_hints=enable_hints))
+            _out({"instance": inst.id, "state": inst.state, "trust": inst.trust,
+                  "setup_url": setup_url(mod.base_url, inst.id)
+                  if inst.state in ("needs_config", "authenticating") else None})
+        run(go)
+
+    @app.command("list")
+    def list_() -> None:
+        async def go(mod: ConnectorModule) -> None:
+            _out([{"instance": i.id, "connector": i.connector_id, "ns": i.ns,
+                   "title": i.title, "state": i.state, "trust": i.trust,
+                   "account": i.account_label, "last_error": i.last_error}
+                  for i in await mod.registry.instances()])
+        run(go)
+
+    @app.command("updates")
+    def updates() -> None:
+        """Pending update proposals with what each one changes."""
+        async def go(mod: ConnectorModule) -> None:
+            out = []
+            for u in await mod.registry.store.updates(status="pending"):
+                conn = await mod.registry.connector(u.connector_id)
+                out.append(update_view(u, conn.manifest_json if conn else {}, full=False))
+            _out(out)
+        run(go)
+
+    @app.command("update-show")
+    def update_show(update_id: str) -> None:
+        """Old and new values of every reviewed key (egress, effects, hints, secrets, run,
+        auth, title) plus the artifact digests. Read this before approve-update."""
+        async def go(mod: ConnectorModule) -> None:
+            u = await mod.registry.store.get_update(uuid.UUID(update_id))
+            if u is None:
+                raise ConnectorError("no update proposal with that id")
+            conn = await mod.registry.connector(u.connector_id)
+            _out(update_view(u, conn.manifest_json if conn else {}, full=True))
+        run(go)
+
+    @app.command("retry-install")
+    def retry_install(instance: str) -> None:
+        """Build a held instance again (failed install or artifact differing from the pin)."""
+        async def go(mod: ConnectorModule) -> None:
+            inst = await mod.registry.retry_install(instance)
+            _out({"instance": inst.id, "state": inst.state, "last_error": inst.last_error})
+        run(go)
+
+    @app.command("approve-update")
+    def approve_update(update_id: str, reject: bool = False) -> None:
+        async def go(mod: ConnectorModule) -> None:
+            p = await mod.registry.decide_update(uuid.UUID(update_id), approve=not reject)
+            _out({"id": str(p.id), "status": p.status})
+        run(go)
+
+    @app.command("remove")
+    def remove(instance: str) -> None:
+        """Stop, copy volumes to server trash (verified), unbind secrets."""
+        async def go(mod: ConnectorModule) -> None:
+            await mod.registry.remove(instance)
+            _out({"instance": instance, "state": "removed"})
+        run(go)
+
+    return app
