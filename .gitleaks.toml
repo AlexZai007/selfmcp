@@ -10,4 +10,11 @@ description = "Lockfiles and vendored third-party SQL"
 paths = [
   '''uv\.lock$''',
   '''packages/core/src/selfmcp_core/db/migrations/sql/.*\.sql$''',
+  # Synthetic secret-shaped test values (never real, built for redaction tests).
+  '''packages/server/tests/connectors/test_review\.py$''',
+  '''packages/server/tests/connectors/test_setup\.py$''',
+  '''packages/core/tests/connectors/test_parts\.py$''',
+]
+regexes = [
+  '''(?i)planted''',
 ]
