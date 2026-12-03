@@ -1,0 +1,9 @@
+{
+  "name": "selfmcp-probe-npm",
+  "version": "0.0.0",
+  "description": "Synthetic package for runner tests: its postinstall must not run unless approved.",
+  "main": "server.js",
+  "scripts": {
+    "postinstall": "node -e \"require('fs').writeFileSync('POSTINSTALL_RAN', '1')\""
+  }
+}

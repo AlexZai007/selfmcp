@@ -1,0 +1,25 @@
+[project]
+name = "selfmcp-orchestrator"
+version = "0.1.0.dev0"
+description = "SelfMCP orchestrator: allow-listed HTTP API over the Docker Engine for connector installs and runners."
+requires-python = ">=3.12,<3.14"
+license = "AGPL-3.0-only"
+# Docker Engine API is spoken directly over the Unix socket with httpx (pinned API 1.45,
+# Engine >= 26 for volume subpath; ARCH R33): no docker SDK, no aiohttp (ADR 0022).
+dependencies = [
+    "starlette>=0.48",
+    "uvicorn>=0.35",
+    "httpx>=0.28",
+    "pydantic>=2.12",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+selfmcp-orchestrator = "selfmcp_orchestrator:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/selfmcp_orchestrator"]

@@ -1,0 +1,19 @@
+[project]
+name = "selfmcp-bridge"
+version = "0.1.0.dev0"
+description = "SelfMCP runner bridge: stdio <-> Streamable HTTP over a Unix socket, /emit, /events."
+requires-python = ">=3.12,<3.14"
+license = "AGPL-3.0-only"
+# Standard library only: it runs in runner-python and runner-node images and must stay
+# under the 15 MB RSS budget (ADR 0020 #34); see ADR 0022.
+dependencies = []
+
+[project.scripts]
+selfmcp-bridge = "selfmcp_bridge:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/selfmcp_bridge"]

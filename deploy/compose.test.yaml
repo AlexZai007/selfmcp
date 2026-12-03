@@ -20,3 +20,52 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # ---- profile "registries" (M2a WS-C2): local package sources, no accounts, no internet
+  # at test time. Images pinned by digest (pulling them once needs internet).
+  #   docker compose -f deploy/compose.test.yaml --profile registries up -d
+  # Host ports (127.0.0.1): verdaccio 4873, pypiserver 18080, OCI registry 15500, git 18000.
+  # The orchestrator's egress proxy joins network `selfmcp-registries` (10.215.88.0/24).
+  verdaccio:
+    profiles: [registries]
+    image: verdaccio/verdaccio@sha256:44af8dec4b8bfb9b940263f56ee5f371484515e4397eea56ab9c942500ab9dfa  # 6.1.6
+    entrypoint: ["/bin/sh", "-c"]
+    # Test-only config: anonymous publish, no uplinks (nothing is fetched from npmjs).
+    command:
+      - |
+        printf '%s\n' 'storage: /tmp/verdaccio-storage' 'uplinks: {}' \
+          'packages:' "  '**': {access: \$$all, publish: \$$all, unpublish: \$$all}" \
+          'log: {type: stdout, format: pretty, level: warn}' > /tmp/config.yaml
+        exec verdaccio --config /tmp/config.yaml --listen 0.0.0.0:4873
+    ports: ["127.0.0.1:4873:4873"]
+    networks: [registries]
+  pypiserver:
+    profiles: [registries]
+    image: pypiserver/pypiserver@sha256:286ce50e4a53b3fbc880d944d6a5e010ca6ccb1fe2ecad669b9f00a349107b20  # v2.3.2
+    command: ["run", "-a", ".", "-P", ".", "--port", "8080", "/data/packages"]
+    tmpfs: ["/data/packages:uid=9898,gid=9898"]
+    ports: ["127.0.0.1:18080:8080"]
+    networks: [registries]
+  oci-registry:
+    profiles: [registries]
+    image: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373  # 2.8.3
+    ports: ["127.0.0.1:15500:5000"]
+    networks: [registries]
+  gitsrv:
+    # Bare repositories over git's "dumb" HTTP protocol (tests write them into the volume).
+    profiles: [registries]
+    image: python@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322  # 3.12-alpine3.22
+    command: ["python", "-m", "http.server", "8000", "--directory", "/srv/git"]
+    volumes: ["git:/srv/git"]
+    ports: ["127.0.0.1:18000:8000"]
+    networks: [registries]
+
+networks:
+  registries:
+    name: selfmcp-registries
+    ipam:
+      config: [{subnet: 10.215.88.0/24}]
+
+volumes:
+  git:
+    name: selfmcp-registries-git

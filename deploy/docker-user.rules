@@ -1,0 +1,98 @@
+#!/bin/sh
+# SelfMCP runner firewall (ARCHITECTURE §4.8, ADR 0020 #7, ADR 0029).
+#
+#   docker-user.rules apply  [STATE_DIR]   rebuild chains SELFMCP-ALLOW and SELFMCP-INPUT
+#   docker-user.rules remove               drop both chains and their jumps
+#   DRY_RUN=1 docker-user.rules apply DIR  print the iptables commands (and acks) instead
+#
+# The orchestrator never runs iptables: with SELFMCP_ORCH_FIREWALL=host it writes one file
+# per allow runner and per install (default dir /run/selfmcp-fw), e.g.
+#   subnet 10.214.0.16/28
+#   serial 3f9a0c1d2e4b5a69
+#   accept 203.0.113.0/24
+# and a host unit (path watch on STATE_DIR + docker restart) runs `apply`. Idempotent.
+# After the chains are in place, `apply` writes each file's serial to <name>.applied; the
+# orchestrator starts a runner only once its ack is there.
+# SELFMCP-ALLOW (in DOCKER-USER, i.e. FORWARD), allow pool (SELFMCP_ALLOW_POOL, 10.214/16):
+#   established -> on; DNS (53/udp+tcp) -> drop; runner <-> its own subnet (the egress
+#   proxy) -> on; listed CIDRs (any protocol) -> on; everything else -> drop.
+# A runner or install whose file is missing reaches nothing, not even the proxy.
+# SELFMCP-INPUT (in INPUT): packets from both runner pools (allow + SELFMCP_PUBLIC_POOL,
+# 10.213/16) to the host itself (gateway IPs, the public IP, sshd, any listener) are
+# dropped; replies to connections the host opened stay on. FORWARD rules never see them.
+# The public pool's forward rules stay in deploy/host/selfmcp-docker-user.sh (private
+# ranges, metadata, host IP dropped).
+# IPv6: runner networks are created without IPv6 in alpha, so v6 `accept` lines are
+# ignored with a warning (ADR 0029).
+set -eu
+CMD="${1:-apply}"
+DIR="${2:-${SELFMCP_FW_STATE_DIR:-/run/selfmcp-fw}}"
+POOL="${SELFMCP_ALLOW_POOL:-10.214.0.0/16}"
+PUBLIC_POOL="${SELFMCP_PUBLIC_POOL:-10.213.0.0/16}"
+CHAIN=SELFMCP-ALLOW
+INPUT_CHAIN=SELFMCP-INPUT
+
+ipt() {
+  if [ "${DRY_RUN:-0}" = "1" ]; then echo "iptables -w $*"; else iptables -w "$@"; fi
+}
+
+case "$CMD" in
+  apply)
+    ipt -N "$INPUT_CHAIN" 2>/dev/null || ipt -F "$INPUT_CHAIN"
+    ipt -A "$INPUT_CHAIN" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    ipt -A "$INPUT_CHAIN" -s "$POOL" -j DROP
+    ipt -A "$INPUT_CHAIN" -s "$PUBLIC_POOL" -j DROP
+    ipt -C INPUT -j "$INPUT_CHAIN" 2>/dev/null || ipt -I INPUT 1 -j "$INPUT_CHAIN"
+
+    ipt -N "$CHAIN" 2>/dev/null || ipt -F "$CHAIN"
+    ipt -A "$CHAIN" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    ipt -A "$CHAIN" -s "$POOL" -p udp --dport 53 -j DROP
+    ipt -A "$CHAIN" -s "$POOL" -p tcp --dport 53 -j DROP
+    ACKS=""
+    for f in "$DIR"/*.rules; do
+      [ -e "$f" ] || continue
+      subnet=""
+      serial=""
+      while read -r kind value; do
+        case "$kind" in
+          subnet)
+            case "$value" in
+              */*) subnet="$value"; ipt -A "$CHAIN" -s "$subnet" -d "$subnet" -j RETURN ;;
+            esac ;;
+          serial)
+            case "$value" in
+              *[!0-9a-f]*|"") echo "skip bad serial in $f" >&2 ;;
+              *) serial="$value" ;;
+            esac ;;
+          accept)
+            if [ -z "$subnet" ]; then echo "skip $f: accept before subnet" >&2; break; fi
+            case "$value" in
+              *:*) echo "warning: $f: IPv6 $value ignored (no IPv6 runner networks)" >&2 ;;
+              */*) ipt -A "$CHAIN" -s "$subnet" -d "$value" -j RETURN ;;
+              *) echo "skip bad line in $f: $value" >&2 ;;
+            esac ;;
+        esac
+      done < "$f"
+      if [ -n "$subnet" ] && [ -n "$serial" ]; then
+        ACKS="$ACKS ${f%.rules}.applied=$serial"
+      fi
+    done
+    ipt -A "$CHAIN" -s "$POOL" -j DROP
+    ipt -C DOCKER-USER -j "$CHAIN" 2>/dev/null || ipt -I DOCKER-USER 1 -j "$CHAIN"
+    # acks only after the chains are complete and hooked in
+    for a in $ACKS; do
+      if [ "${DRY_RUN:-0}" = "1" ]; then echo "ack ${a##*/}"; else
+        printf '%s\n' "${a#*=}" > "${a%%=*}.tmp" && mv -f "${a%%=*}.tmp" "${a%%=*}"
+      fi
+    done
+    ;;
+  remove)
+    ipt -D DOCKER-USER -j "$CHAIN" 2>/dev/null || true
+    ipt -F "$CHAIN" 2>/dev/null || true
+    ipt -X "$CHAIN" 2>/dev/null || true
+    ipt -D INPUT -j "$INPUT_CHAIN" 2>/dev/null || true
+    ipt -F "$INPUT_CHAIN" 2>/dev/null || true
+    ipt -X "$INPUT_CHAIN" 2>/dev/null || true
+    ;;
+  *) echo "usage: $0 apply [DIR] | remove" >&2; exit 2 ;;
+esac

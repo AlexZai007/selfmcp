@@ -1,0 +1,114 @@
+"""Manifest -> RunSpec mapping, and the app-side bridge client against a real bridge."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import pytest
+
+from selfmcp_bridge import Bridge, Config
+from selfmcp_orchestrator.bridge_client import BridgeClient, BridgeError
+from selfmcp_orchestrator.mapping import MappingError, run_spec
+
+MAIL = {
+    "id": "mail", "transport": "stdio",
+    "source": {"kind": "local", "build": "python"},
+    "entrypoint": {"command": "python", "args": ["-m", "selfmcp_mail", "--host",
+                                                 "{config.imap_host}"]},
+    "secrets": [{"name": "password", "inject": "env", "env": "MAIL_PASSWORD"},
+                {"name": "token", "inject": "env", "env": "MAIL_TOKEN", "output": True}],
+    "run": {"mode": "service", "limits": {"memory_mb": 64, "cpus": 0.25, "pids": 64}},
+    "volumes": [{"name": "cache", "path": "/var/lib/connector", "size_mb": 50}],
+    "network": {"egress": "allow", "hosts": ["{config.imap_host}:993", "203.0.113.0/24"]},
+    "events": [{"type": "mail.received"}],
+}
+
+
+def test_manifest_to_run_spec():
+    s = run_spec(MAIL, instance="mail_work", artifact="ab" * 12,
+                 config={"imap_host": "imap.example.com"}, secrets={"password": "pw-1234"})
+    assert s.command == ("python", "-m", "selfmcp_mail", "--host", "imap.example.com")
+    assert s.secret_env == {"MAIL_PASSWORD": "pw-1234"}
+    assert s.network.hosts == ("imap.example.com:993",)
+    assert s.network.cidrs == ("203.0.113.0/24",)
+    assert s.event_types == ("mail.received",) and s.output_slots == ("token",)
+    assert s.mode == "service" and s.limits.memory_mb == 64
+
+
+def test_mapping_errors():
+    with pytest.raises(MappingError):
+        run_spec(MAIL, instance="m", artifact="ab" * 12, config={})
+    with pytest.raises(MappingError):
+        run_spec({**MAIL, "transport": "streamable-http"}, instance="m", artifact="ab" * 12,
+                 config={"imap_host": "h.example.com"})
+
+
+FAKE = str(Path(__file__).parents[2] / "bridge" / "tests" / "fake_stdio_mcp.py")
+
+
+async def test_bridge_client_roundtrip():
+    d = tempfile.mkdtemp(prefix="sc", dir="/tmp")
+    os.makedirs(f"{d}/inst")
+    cfg = Config(socket_path=f"{d}/inst/bridge.sock", app_token="tok-" * 8, loopback_port=0,
+                 connector_token="c", child_uid=None, bridge_uid=None, call_timeout_s=5,
+                 argv=[sys.executable, FAKE])
+    b = Bridge(cfg)
+    t = threading.Thread(target=b.run, daemon=True)
+    t.start()
+    try:
+        assert await asyncio.to_thread(b.ready.wait, 5)
+        bc = BridgeClient(d)
+        res = await bc.call_tool("inst/bridge.sock", cfg.app_token, "echo", {"text": "x"})
+        assert res["result"]["content"][0]["text"] == "x"
+        page = await bc.events("inst/bridge.sock", cfg.app_token, wait_s=0)
+        assert page["events"] == []
+        with pytest.raises(BridgeError) as e:
+            await bc.health("inst/bridge.sock", "wrong")
+        assert e.value.status == 401
+        with pytest.raises(BridgeError):
+            await bc.health("../escape/bridge.sock", cfg.app_token)
+    finally:
+        if b.proc:
+            b.proc.kill()
+        await asyncio.to_thread(t.join, 5)
+        shutil.rmtree(d, ignore_errors=True)
+
+
+REPO = Path(__file__).resolve().parents[3]
+MANIFESTS = sorted(p for p in (REPO / "connectors").rglob("selfmcp.connector.yaml")
+                   if "node_modules" not in p.parts and "variants" not in p.parts)
+MAIL_CONFIG = {"provider": "custom", "email": "owner@example.org", "username": "",
+               "imap_host": "imap.example.org", "smtp_host": "smtp.example.org",
+               "imap_port": 993, "smtp_port": 587}
+
+
+@pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.parent.name)
+def test_every_repo_connector_maps_to_a_run_spec(path):
+    """WS-C1/WS-C4 ids (`fx-echo`, `mail`) are valid here (blocker: was [a-z0-9_])."""
+    import yaml
+
+    m = yaml.safe_load(path.read_text())
+    props = ((m.get("config") or {}).get("properties") or {})
+    config = {k: v.get("default", "") for k, v in props.items()}
+    if m["id"] == "mail":
+        config.update(MAIL_CONFIG)
+    oci = (m.get("source") or {}).get("kind") == "oci"
+    s = run_spec(m, instance="u_ab12cd", artifact=None if oci else "ab" * 12, config=config,
+                 image="registry.test:5000/x@sha256:" + "0" * 64 if oci else None)
+    assert s.connector == m["id"]
+    if m["id"] == "mail":
+        assert s.network.egress == "allow" and s.network.cidrs == ()
+        assert s.network.hosts == ("imap.example.org", "smtp.example.org")  # any port
+
+
+def test_connector_rule_matches_core():
+    core = pytest.importorskip("selfmcp_core.connectors._text")
+    from selfmcp_orchestrator.models import CONNECTOR_RE
+
+    assert CONNECTOR_RE.pattern == core.CONNECTOR_ID.pattern
