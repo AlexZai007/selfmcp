@@ -23,7 +23,12 @@ from selfmcp_core.connectors.manifest import (
     parse_manifest,
 )
 from selfmcp_core.connectors.secretscan import is_secret, secret_name, secret_value_reason
-from selfmcp_core.connectors.serverjson import ServerJsonImport, from_server_json
+from selfmcp_core.connectors.serverjson import (
+    ServerJsonExport,
+    ServerJsonImport,
+    from_server_json,
+    to_server_json,
+)
 from selfmcp_core.connectors.supersedes import SupersedeMatch, SupersedesIndex
 from selfmcp_core.connectors.trust import (
     EMPTY_RELEASE,
@@ -49,6 +54,7 @@ __all__ = [
     "Proposal",
     "ReleaseDigests",
     "SecretFinding",
+    "ServerJsonExport",
     "ServerJsonImport",
     "SupersedeMatch",
     "SupersedesIndex",
@@ -67,4 +73,5 @@ __all__ = [
     "parse_manifest",
     "secret_name",
     "secret_value_reason",
+    "to_server_json",
 ]
