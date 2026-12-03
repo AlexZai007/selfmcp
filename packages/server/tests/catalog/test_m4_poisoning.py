@@ -201,7 +201,24 @@ async def test_changed_description_hides_the_tool_until_released(store):
     assert d.previous_def_hash and d.previous_def_hash != d.def_hash
     await _sync(store, "u_wx", "wx", [v2])  # unchanged re-list keeps it held
     assert await store.get("wx__forecast") is None
-    assert await store.release_tool("wx__forecast", actor="owner")
+    # the store itself refuses a release without an approval for this row + definition
+    # (any owner factor for ``changed``), not only the panel confirm page
+    target = release_target("wx__forecast", d.def_hash)
+    stale = release_target("wx__forecast", d.previous_def_hash)
+    for wrong in (None, _passkey(stale, "totp"), _passkey(release_target("wx__x", "0"))):
+        with pytest.raises(ReleaseNeedsApproval):
+            await store.release_tool("wx__forecast", actor="owner", approval=wrong)
+    assert await store.get("wx__forecast") is None
+    released: list[HeldTool] = []
+
+    async def on_release(h: HeldTool) -> None:
+        released.append(h)
+
+    store.on_release = on_release
+    assert await store.release_tool("wx__forecast", actor="owner",
+                                    approval=_passkey(target, "totp"))
+    assert released == [HeldTool("u_wx", "wx__forecast", "changed", "definition changed",
+                                 d.def_hash)]  # closes exactly this hold's notice
     assert (await store.get("wx__forecast")).description.endswith("radar maps.")
 
 

@@ -85,3 +85,24 @@ fake VPS cannot run `initdb`. Nothing was pruned: freeing that space deletes sha
 and caches and is the owner's decision. Until then, `make ci-local` is red on its
 integration step and the fake VPS e2e has not run on this tree, so **no M4 item is marked
 done**, and "no regression" is proven for the native and Linux unit suites only.
+
+## Review fixes (2026-12-04, M4 final review)
+
+- **`catalog.hold` notices are closed and keyed per hold (major).** A release now calls
+  the store's `on_release` callback, which marks the tool's pending `catalog.hold`
+  notices `answered` (matched on the tool, so notices filed under the old key close too).
+  The `dedupe_key` is `catalog.hold:<exposed_name>:<status>:<def_hash[:16]>`
+  (`catalog.core.hold_notice_key`; `HeldTool` carries `def_hash`), so a later hold of the
+  same tool, e.g. quarantined after a poisoning, files a fresh notice instead of reusing
+  one that still says "definition changed".
+- **`changed` holds need an approval at the store (minor).** `check_release` requires an
+  `ApprovalToken` covering `connector.update` on `release_target(name, def_hash)` for
+  every hold; `quarantined` still accepts a passkey only, `changed` any owner factor. The
+  panel confirm flow already produced such a token, so it is unchanged.
+- **`permission` RejectCode (`contracts/notes_git.py`)** is marked reserved: not emitted
+  yet, kept so adding the check later is not a breaking contract change.
+
+Tests: `panel/test_catalog_hold.py` (release closes the notice; a re-hold as
+`quarantined` leaves exactly one pending notice with that status),
+`catalog/test_m4_poisoning.py` (memory + Postgres: a `changed` release without, or with a
+stale/foreign, token is refused; `on_release` gets exactly the released hold).

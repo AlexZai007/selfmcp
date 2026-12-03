@@ -9,8 +9,9 @@ Interface: slot `catalog` = `PgCatalogStore` (`MemoryCatalogStore` with `SELFMCP
 both `CatalogBase` (`core.py`): `sync_upstream` -> `CatalogDiff` (bumps the version, map,
 `catalog_changed`); `search`, `resolve` (F1), `get`, `active`, `capability_map`, pins.
 Non-builtin upstreams (`kind=None` = guarded): a poisoning hit -> `quarantined`, a changed
-`def_hash` -> `changed`; hidden until `release_tool()` (quarantined: passkey token);
-`held()`, `hold_detail()`, `rescan()`, `on_hold` (outside the lock). Never re-released by sync.
+`def_hash` -> `changed`; hidden until `release_tool()` (approval token for the row +
+definition; quarantined: passkey only); `held()`, `hold_detail()`, `rescan()`, `on_hold` /
+`on_release` (outside the lock; file / close the Inbox notice). Never re-released by sync.
 M4 files: `poisoning.py` (rules; corpus `/catalog/poisoning/corpus.yaml`), `curated.py`
 (`FileCuratedCatalog` over `/catalog/connectors`, `python -m ...curated check|resolve`),
 `registry.py` (`import_snapshot`, offline/HTTP sources, `PgRegistrySnapshots`),

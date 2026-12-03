@@ -3,8 +3,10 @@ tool from its ``catalog.hold`` Inbox notice, and the bulk effects review form.
 
 A release always goes through the confirm page, which shows the core-written reason and
 the held description (upstream text, boxed as untrusted) next to the one accepted before.
-A ``quarantined`` tool needs a passkey (ARCH §4.4 "until approved"); the catalog store
-checks the token, the confirm page consumes it.
+Every release needs an approval bound to the tool and its held definition; a
+``quarantined`` tool needs a passkey (ARCH §4.4 "until approved"). The catalog store
+checks the token (for ``changed`` holds too), the confirm page consumes it, and the store
+closes the hold's ``catalog.hold`` notice on success.
 """
 
 from __future__ import annotations

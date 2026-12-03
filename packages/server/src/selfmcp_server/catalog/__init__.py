@@ -7,7 +7,14 @@ from typing import TYPE_CHECKING
 
 from selfmcp_core import ids
 from selfmcp_core.contracts.inbox import InboxItem
-from selfmcp_server.catalog.core import CatalogBase, CatalogSettings, HeldTool, HoldCallback
+from selfmcp_server.catalog.core import (
+    CatalogBase,
+    CatalogSettings,
+    HeldTool,
+    HoldCallback,
+    ReleaseCallback,
+    hold_notice_key,
+)
 from selfmcp_server.catalog.memory import MemoryCatalogStore
 from selfmcp_server.catalog.store import PgCatalogStore
 
@@ -29,7 +36,8 @@ async def sync_provider(store: CatalogBase, provider: ToolProvider) -> None:
 
 def _hold_notices(ctx: AppContext) -> HoldCallback:
     """Held tools (quarantined / changed definition) become one Inbox notice each; the
-    body carries ids and the core-written reason code only, never upstream text."""
+    body carries ids and the core-written reason code only, never upstream text. The key
+    names the hold (tool, status, definition): a new hold always files a fresh notice."""
 
     async def on_hold(held: list[HeldTool]) -> None:
         inbox = ctx.services.inbox
@@ -41,9 +49,26 @@ def _hold_notices(ctx: AppContext) -> HoldCallback:
                 id=ids.inbox_notice_id(), kind="notice", topic="catalog.hold",
                 status="pending", created_at=now, upstream_id=h.upstream_id,
                 body={"tool": h.exposed_name, "status": h.status, "reason": h.reason[:80]},
-                dedupe_key=f"catalog.hold:{h.exposed_name}"))
+                dedupe_key=hold_notice_key(h.exposed_name, h.status, h.def_hash)))
 
     return on_hold
+
+
+def _close_hold_notices(ctx: AppContext) -> ReleaseCallback:
+    """A released tool's pending ``catalog.hold`` notices are closed (``answered``): the
+    owner decided, and a later hold must not find an old notice still open. Matched on
+    the tool, not the key, so notices filed under an older key format close too."""
+
+    async def on_release(released: HeldTool) -> None:
+        inbox = ctx.services.inbox
+        if inbox is None:
+            return
+        limit = max(50, await inbox.count_pending())
+        for item in await inbox.list(status="pending", kinds=["notice"], limit=limit):
+            if item.topic == "catalog.hold" and item.body.get("tool") == released.exposed_name:
+                await inbox.resolve(item.id, "answered", via="inbox:panel")
+
+    return on_release
 
 
 def register(ctx: AppContext) -> None:
@@ -60,6 +85,7 @@ def register(ctx: AppContext) -> None:
                                events=lambda: ctx.services.events, require_thesaurus=required)
     ctx.provide("catalog", store)
     store.on_hold = _hold_notices(ctx)
+    store.on_release = _close_hold_notices(ctx)
     if not ctx.settings.use_fakes:
         # ``catalog_annotate`` (M4, ADR 0052): words only, never over curated data
         from selfmcp_server.catalog.annotate import AnnotateProvider, PgAnnotations

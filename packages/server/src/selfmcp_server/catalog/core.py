@@ -148,13 +148,24 @@ class HeldTool:
     exposed_name: str
     status: str  # quarantined | changed
     reason: str
+    def_hash: str = ""  # the held definition (the notice is per hold, not per tool)
 
 
 HoldCallback = Callable[[list[HeldTool]], Awaitable[None]]
+# called after a successful ``release_tool`` with the hold that ended (closes its notice)
+ReleaseCallback = Callable[[HeldTool], Awaitable[None]]
 
-# Releasing a ``quarantined`` tool raises trust over a scan hit: it needs a passkey approval
-# for exactly this row and definition (ARCH §4.4 "until approved"). ``changed`` holds are
-# released by the owner from the panel session alone (nothing was flagged).
+
+def hold_notice_key(exposed_name: str, status: str, def_hash: str) -> str:
+    """``dedupe_key`` of a ``catalog.hold`` notice: one per hold (tool, status, definition),
+    so a later hold of the same tool never reuses an older notice with stale wording."""
+    return f"catalog.hold:{exposed_name}:{status}:{def_hash[:16]}"
+
+
+# Releasing a held tool always needs an approval for exactly this row and definition
+# (``RELEASE_ACTION`` on ``release_target``), checked here at the store, not only by the
+# panel confirm page. A ``quarantined`` tool raises trust over a scan hit, so only a
+# passkey counts (ARCH §4.4 "until approved"); a ``changed`` one takes any owner factor.
 RELEASE_ACTION = "connector.update"
 
 
@@ -163,22 +174,23 @@ def release_target(exposed_name: str, def_hash: str) -> str:
 
 
 class ReleaseNeedsApproval(PermissionError):
-    """A quarantined tool was released without a passkey approval for it: nothing changed."""
+    """A held tool was released without a fitting approval for it: nothing changed."""
 
-    def __init__(self, target: str) -> None:
-        super().__init__("releasing a quarantined tool needs a passkey approval")
+    def __init__(self, target: str, *, passkey: bool = False) -> None:
+        super().__init__("releasing a quarantined tool needs a passkey approval" if passkey
+                         else "releasing a held tool needs an owner approval")
         self.target = target
 
 
 def check_release(status: str, exposed_name: str, def_hash: str, approval: Any) -> None:
-    if status != "quarantined":
-        return
     from selfmcp_core.contracts.approvals import ApprovalToken
 
     target = release_target(exposed_name, def_hash)
-    if not isinstance(approval, ApprovalToken) or approval.method != "passkey" \
-            or not approval.covers(RELEASE_ACTION, target):  # type: ignore[arg-type]
-        raise ReleaseNeedsApproval(target)
+    passkey = status == "quarantined"
+    if not isinstance(approval, ApprovalToken) \
+            or not approval.covers(RELEASE_ACTION, target) \
+            or (passkey and approval.method != "passkey"):
+        raise ReleaseNeedsApproval(target, passkey=passkey)
 
 
 @dataclass(frozen=True)
@@ -228,7 +240,8 @@ def plan_sync(upstream_id: str, namespace: str, tools: Iterable[ToolDef],
         if f.status != "active" and changed and exposed in prev:
             f.held_previous = prev[exposed]
         if f.status != "active":
-            plan.held.append(HeldTool(upstream_id, exposed, f.status, f.hold_reason or ""))
+            plan.held.append(HeldTool(upstream_id, exposed, f.status, f.hold_reason or "",
+                                       f.def_hash))
 
     tool_by_name: dict[str, ToolDef] = {}
     for t in tools:
@@ -313,6 +326,7 @@ class CatalogBase:
 
         self.scanner: Scanner | None = PoisonScanner()
         self.on_hold: HoldCallback | None = None
+        self.on_release: ReleaseCallback | None = None  # closes the hold's Inbox notice
 
     # ---- to implement
     async def snapshot(self) -> Snapshot:
@@ -341,9 +355,10 @@ class CatalogBase:
     async def release_tool(self, exposed_name: str, *, actor: str,
                            approval: Any | None = None) -> bool:
         """Owner released a ``quarantined``/``changed`` tool: it becomes ``active`` with
-        the definition it was held with. False when there is no such held tool. A
-        ``quarantined`` one needs a passkey ``approval`` for ``release_target`` (else
-        ``ReleaseNeedsApproval``); the caller (panel confirm) consumes it."""
+        the definition it was held with. False when there is no such held tool. Every
+        release needs an ``approval`` for ``release_target`` (a passkey one for
+        ``quarantined``; else ``ReleaseNeedsApproval``); the caller (panel confirm)
+        consumes it. On success ``on_release`` closes the hold's Inbox notice."""
         raise NotImplementedError
 
     async def hold_detail(self, exposed_name: str) -> HoldDetail | None:
@@ -365,6 +380,13 @@ class CatalogBase:
                 await self.on_hold(held)
             except Exception:
                 log.exception("catalog hold notice failed")
+
+    async def _report_released(self, released: HeldTool) -> None:
+        if self.on_release is not None:
+            try:
+                await self.on_release(released)
+            except Exception:
+                log.exception("catalog hold notice close failed")
 
     # ---- helpers
     def _index(self, snap: Snapshot) -> SearchIndex:

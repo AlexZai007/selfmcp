@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +17,12 @@ import pytest
 
 from selfmcp_core.clock import FrozenClock
 from selfmcp_core.contracts import ToolResult
+from selfmcp_core.contracts.approvals import ApprovalTarget, ApprovalToken
 from selfmcp_core.contracts.tools import ToolDef
 from selfmcp_core.settings import Settings
 from selfmcp_core.testing.fakes import StaticToolProvider, call_context, principal, tool_def
 from selfmcp_server.auth.crypto import ServerKey
+from selfmcp_server.catalog.core import RELEASE_ACTION, release_target
 from selfmcp_server.catalog.defhash import def_hash
 from selfmcp_server.catalog.memory import MemoryCatalogStore
 from selfmcp_server.connectors.provider import ConnectorInstanceProvider
@@ -99,7 +102,11 @@ async def test_catalog_keeps_the_hint_and_never_lowers_it() -> None:
     # the held row and after the release
     [held] = await store.held()
     assert held.status == "changed" and held.sensitive_output
-    assert await store.release_tool("mail__read", actor="owner")
+    target = release_target("mail__read", held.def_hash)
+    now = datetime.now(UTC)
+    token = ApprovalToken("ch_1", RELEASE_ACTION, ApprovalTarget.of(target), "totp",
+                          b"n" * 16, now, now + timedelta(minutes=5))
+    assert await store.release_tool("mail__read", actor="owner", approval=token)
     assert (await store.get("mail__read")).sensitive_output  # type: ignore[union-attr]
     await store.sync_upstream("u_other", "other", [plain])
     assert not (await store.get("other__read")).sensitive_output  # type: ignore[union-attr]

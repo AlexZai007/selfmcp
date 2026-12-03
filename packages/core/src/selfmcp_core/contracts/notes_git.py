@@ -29,7 +29,9 @@ RejectCode = Literal[
     "bad_path",          # path validator (ARCH §8.2): .., dot-components, reserved names
     "too_large",
     "symlink",           # mode 120000 / gitlinks 160000
-    "permission",        # write: none / Private/ etc. for the owner token is still none
+    # Reserved, not emitted yet: write: none / Private/ etc. for the owner token is still
+    # none. Kept in the contract so adding the check later is not a breaking change.
+    "permission",
 ]
 
 

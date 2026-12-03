@@ -198,19 +198,23 @@ class PgCatalogStore(CatalogBase):
         async with self._lock, self.sessions() as s:
             async with s.begin():
                 row = (await s.execute(text(
-                    "SELECT id, status, def_hash FROM tool_catalog WHERE exposed_name = :n "
+                    "SELECT id, upstream_id, status, def_hash, hold_reason FROM tool_catalog "
+                    "WHERE exposed_name = :n "
                     "AND status IN ('quarantined', 'changed') FOR UPDATE"),
                     {"n": exposed_name})).one_or_none()
                 if row is None:
                     return False
                 check_release(row.status, exposed_name, row.def_hash, approval)
+                released = HeldTool(row.upstream_id, exposed_name, row.status,
+                                    row.hold_reason or "", row.def_hash or "")
                 await s.execute(text(
                     "UPDATE tool_catalog SET status = 'active', hold_reason = NULL, "
                     "held_previous = NULL, updated_at = now() WHERE id = :id"), {"id": row.id})
                 version = await self._bump(s, remap=True)
             self.invalidate()
             await self._publish(version)
-            return True
+        await self._report_released(released)
+        return True
 
     async def hold_detail(self, exposed_name: str) -> HoldDetail | None:
         async with self.sessions() as s:
@@ -233,9 +237,9 @@ class PgCatalogStore(CatalogBase):
             async with s.begin():
                 rows = (await s.execute(text(
                     "SELECT t.id, t.upstream_id, t.name, t.exposed_name, t.description, "
-                    "t.schema_json, t.annotations, t.status, u.kind FROM tool_catalog t "
-                    "JOIN upstream u ON u.id = t.upstream_id WHERE t.status = 'active' "
-                    "ORDER BY t.id FOR UPDATE OF t"))).all()
+                    "t.schema_json, t.annotations, t.status, t.def_hash, u.kind "
+                    "FROM tool_catalog t JOIN upstream u ON u.id = t.upstream_id "
+                    "WHERE t.status = 'active' ORDER BY t.id FOR UPDATE OF t"))).all()
                 names: dict[str, set[str]] = {}
                 for r in rows:
                     names.setdefault(r.upstream_id, set()).add(r.name)
@@ -257,7 +261,8 @@ class PgCatalogStore(CatalogBase):
                         "UPDATE tool_catalog SET status = 'quarantined', hold_reason = :r, "
                         "pinned_auto = false, updated_at = now() WHERE id = :id"),
                         {"r": reason, "id": r.id})
-                    held.append(HeldTool(r.upstream_id, r.exposed_name, "quarantined", reason))
+                    held.append(HeldTool(r.upstream_id, r.exposed_name, "quarantined", reason,
+                                            r.def_hash or ""))
                 version = await self._bump(s, remap=True) if held else None
             if version is not None:
                 self.invalidate()

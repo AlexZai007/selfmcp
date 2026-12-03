@@ -100,11 +100,15 @@ class MemoryCatalogStore(CatalogBase):
                    and e.status in HELD_STATUSES]
             if not hit:
                 return False
-            check_release(hit[0].status, exposed_name, hit[0].def_hash, approval)
-            hit[0].status = "active"
-            self._holds.pop(hit[0].id, None)
+            e = hit[0]
+            check_release(e.status, exposed_name, e.def_hash, approval)
+            released = HeldTool(e.upstream_id, exposed_name, e.status,
+                                self._holds.get(e.id, ("", None))[0], e.def_hash)
+            e.status = "active"
+            self._holds.pop(e.id, None)
             await self._bump()
-            return True
+        await self._report_released(released)
+        return True
 
     async def hold_detail(self, exposed_name: str) -> HoldDetail | None:
         for e in self._rows.values():
@@ -133,7 +137,8 @@ class MemoryCatalogStore(CatalogBase):
                 if reason:
                     e.status = "quarantined"  # type: ignore[assignment]
                     self._holds[e.id] = (reason, None)
-                    held.append(HeldTool(e.upstream_id, e.exposed_name, "quarantined", reason))
+                    held.append(HeldTool(e.upstream_id, e.exposed_name, "quarantined", reason,
+                                        e.def_hash))
             if held:
                 await self._bump()
         await self._report_held(held)
