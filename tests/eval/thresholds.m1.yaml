@@ -14,7 +14,13 @@ checks:
      note: "long-job scenario passes (2 of 3 runs)"}
   - {metric: context_tax_tokens, report_only: true}
   - {metric: first_turn_input_tokens_median, report_only: true}
-  - {metric: discovery_vs_baseline_pp, report_only: true}
+# F4 (PLAN "M1 open findings"): A3 and A4 can fail M1. A3 needs the baseline arm in the
+# same run (--arm both). A4 is checked on every compact-mode group and names no client:
+# a run with no compact-mode group (e.g. claude-code only, full mode) has no A4 data and
+# fails, so M1 cannot pass without measuring A4 (ADR 0024 #4).
+  - {metric: discovery_vs_baseline_pp, min: -10, required: true,
+     note: "A3: hub discovery at most 10 pp below the no-hub baseline (needs --arm both)"}
   - {metric: hops_median, report_only: true}
-  - {metric: live_update_rate, report_only: true}
+  - {metric: live_update_rate, mode: compact, min: 1.0, required: true,
+     note: "A4: tool list change picked up without reconnect (compact)"}
   - {metric: profile_uptake, report_only: true}

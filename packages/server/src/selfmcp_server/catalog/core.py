@@ -33,6 +33,7 @@ from selfmcp_server.catalog.search import SearchIndex, Weights, schema_inline
 from selfmcp_server.catalog.synonyms import Thesaurus, load_thesaurus
 from selfmcp_server.catalog.tags import derive_tags, schema_texts
 from selfmcp_server.tiering.names import exposed_name as make_exposed_name
+from selfmcp_server.tiering.visibility import can_see
 
 log = logging.getLogger(__name__)
 
@@ -277,13 +278,22 @@ class CatalogBase:
     async def scores(self) -> dict[str, float]:
         return dict((await self.snapshot()).scores)
 
-    async def resolve(self, raw_name: str) -> Resolution:
+    async def resolve(self, raw_name: str, *, principal: Principal | None = None
+                      ) -> Resolution:
+        """Exact name first (over every active tool, so the caller can answer
+        ``insufficient_scope`` for a hidden exact name); with ``principal``, every repair
+        step after that runs over the tools it may see only (F1), so a typo never lands on
+        a hidden tool when a visible one matches."""
         active = (await self.snapshot()).active()
         by_exposed = {e.exposed_name: e for e in active}
         name = normalize_raw_name(raw_name)
-        for cand in (raw_name, name):
-            if cand in by_exposed:
-                return Resolution(by_exposed[cand], "exact" if cand == raw_name else "suffix", [])
+        if raw_name in by_exposed:
+            return Resolution(by_exposed[raw_name], "exact", [])
+        if principal is not None:
+            active = [e for e in active if can_see(principal, e)]
+            by_exposed = {e.exposed_name: e for e in active}
+        if name in by_exposed:
+            return Resolution(by_exposed[name], "suffix", [])
         lower = {k.lower(): v for k, v in by_exposed.items()}
         if name.lower() in lower:
             return Resolution(lower[name.lower()], "fuzzy", [])
@@ -308,7 +318,8 @@ class CatalogBase:
         if not cands:
             cands = native[:3] or suffix[:3]
         if not cands:
-            hits = await self.search(name.replace("__", " ").replace("_", " "), limit=3)
+            hits = await self.search(name.replace("__", " ").replace("_", " "), limit=3,
+                                     principal=principal)
             cands = [h.entry for h in hits]
         return Resolution(None, "none", cands)
 
@@ -321,8 +332,10 @@ class CatalogBase:
             u = upstream.strip().lower().replace("-", "_")
             namespaces = {e.namespace for e in snap.active()
                           if u in (e.namespace.lower().replace("-", "_"), e.upstream_id.lower())}
+        # F1: hits are what this principal may call (scopes + upstream allow-list).
+        allow = None if principal is None else (lambda e: can_see(principal, e))
         ranked = self._index(snap).search(query, namespaces=namespaces, limit=limit,
-                                          usage=snap.scores)
+                                          usage=snap.scores, allow=allow)
         direct: set[str] = set()
         if principal is not None and self.direct_names is not None:
             direct = await self.direct_names(principal)

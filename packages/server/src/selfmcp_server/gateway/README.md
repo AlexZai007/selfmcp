@@ -12,6 +12,9 @@ Interface (slots provided by `register(ctx)`): `dispatcher` (`GatewayDispatcher`
   or the upstream it is named after (`<ns>/...`), for args and header secrets alike.
 - `upstream_remote.py` — SDK `Client`, dual era, circuit breaker, list_changed watcher.
 - `jobs.py` — 25 s soft deadline, then `running` + `job_id`; result stored in `job`.
+- WS-C6 (ADR 0024): hidden tools never named in hints (F1); `$secret` needs `vault:use`
+  (F2); `check_process_model` refuses `SELFMCP_WEB_WORKERS>1`; jobs cancelled at shutdown
+  and pre-boot `running` jobs read as `interrupted` (F3).
 - `store.py` — `upstream`/`job` rows (Postgres) or in-memory.
 Settings: `SELFMCP_GATEWAY_*` (`settings.py`); M1 secrets file `<data_dir>/secrets/dev.env`.
 CLI: `selfmcp upstream add-remote --ns fx --url URL [--header NAME=secret:REF]

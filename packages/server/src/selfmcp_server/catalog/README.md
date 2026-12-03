@@ -7,8 +7,9 @@ Interface: slot `catalog` = `PgCatalogStore` (`MemoryCatalogStore` with `SELFMCP
 both `CatalogBase` (`core.py`):
 - `sync_upstream(upstream_id, ns, tools, kind=)` -> `CatalogDiff`; bumps `catalog_state.version`,
   regenerates the map and publishes `catalog_changed` only when something changed.
-- `search(query, upstream=, limit=, principal=)`, `resolve(raw)` (exact -> prefix/dotted ->
-  case -> native -> fuzzy, else candidates), `get`, `active`, `capability_map`, `version`.
+- `search(query, upstream=, limit=, principal=)`, `resolve(raw, principal=)` (exact ->
+  prefix/dotted -> case -> native -> fuzzy, else candidates; repairs only onto tools the
+  principal may see, F1), `get`, `active`, `capability_map`, `version`.
 - `apply_pins`, `set_manual_pin`, `scores` (used by tiering).
 Files: `synonyms.py` + `/catalog/synonyms.yaml` (concept thesaurus, RU/EN, >=500 pairs),
 `tags.py` (stemming, tags = vocabulary labels only), `search.py` (in-process index),

@@ -77,7 +77,10 @@ def register(ctx: AppContext) -> None:
     engine = Tiering(catalog, settings=settings, calllog=lambda: ctx.services.calllog,
                      profile=lambda: ctx.services.profile,
                      secrets=lambda: ctx.services.secrets, canary=ctx.settings.canary,
-                     clock=ctx.clock)
+                     clock=ctx.clock,
+                     # cold_start_pin hints from the connector registry once it fills a
+                     # ``connectors`` slot (WS-C3); absent -> built-in cold start only.
+                     hints=lambda: getattr(ctx.services, "connectors", None))
     ctx.provide("tiering", engine)
     ctx.add_cli(_cli(ctx, engine), "pins")
     if settings.schedule and not ctx.settings.use_fakes and ctx.settings.env != "test":

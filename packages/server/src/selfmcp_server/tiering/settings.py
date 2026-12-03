@@ -5,7 +5,9 @@ from __future__ import annotations
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-COLD_START = ("notes_search", "notes_read", "notes_write", "tg_search", "mail_search")
+# Built-in tools only. Connector tools join through manifest ``cold_start_pin`` hints
+# (tiering/coldstart.py); core never names a connector tool (fix F6, ADR 0020 #1).
+COLD_START = ("notes_search", "notes_read", "notes_write")
 
 
 class TieringSettings(BaseSettings):
@@ -26,4 +28,4 @@ class TieringSettings(BaseSettings):
     cold_start: list[str] = Field(default_factory=lambda: list(COLD_START))
     schedule: bool = True  # nightly recompute as a procrastinate periodic task
     cron: str = "0 4 * * *"
-    view_ttl_s: float = 5.0  # per (mode, family, version) view cache
+    view_ttl_s: float = 5.0  # per (mode, family, version, visibility) view cache

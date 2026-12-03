@@ -11,18 +11,22 @@ from typing import Any
 from selfmcp_core.clock import Clock, system_clock
 from selfmcp_core.contracts import (
     CallLog,
+    CatalogEntry,
     ClientFamily,
+    Mode,
     PinChange,
     Principal,
     ProfileSource,
     SecretResolver,
     ToolView,
 )
-from selfmcp_server.catalog.core import CatalogBase
+from selfmcp_server.catalog.core import CatalogBase, Snapshot
 from selfmcp_server.mcp_front.instructions import render_instructions
 from selfmcp_server.mcp_front.service_tools import service_tool_defs
 from selfmcp_server.tiering import modes, pins
+from selfmcp_server.tiering.coldstart import ColdStartHint, cold_start_names
 from selfmcp_server.tiering.settings import TieringSettings
+from selfmcp_server.tiering.visibility import view_key, visible
 
 log = logging.getLogger(__name__)
 
@@ -38,43 +42,62 @@ class Tiering:
     def __init__(self, catalog: CatalogBase, *, settings: TieringSettings | None = None,
                  calllog: Getter | None = None, profile: Getter | None = None,
                  secrets: Getter | None = None, canary: str | None = None,
-                 clock: Clock = system_clock) -> None:
+                 clock: Clock = system_clock, hints: Getter | None = None) -> None:
         self.catalog = catalog
         self.settings = settings or TieringSettings()
         self._calllog = calllog or (lambda: None)
         self._profile = profile or (lambda: None)
         self._secrets = secrets or (lambda: None)
+        self._hints = hints or (lambda: None)  # ColdStartHintSource (connector registry)
         self.canary = canary
         self.clock = clock
-        self._cache: dict[tuple[str, str, int], tuple[float, ToolView, set[str]]] = {}
+        # key: (mode, family, catalog version, visibility key) -> (t, view, direct, map)
+        self._cache: dict[tuple[str, str, int, str],
+                          tuple[float, ToolView, set[str], str]] = {}
+        self._maps: dict[tuple[int, str], str] = {}
         catalog.direct_names = self.direct_names
 
-    # ---- view
-    async def _build(self, mode: str, family: ClientFamily) -> tuple[ToolView, set[str]]:
-        snap = await self.catalog.snapshot()
-        chosen = modes.select("full" if mode == "full" else "compact", snap.active(),
-                              snap.scores, self.settings)
-        tools = service_tool_defs(snap.capability_map)
-        tools += [modes.render(e, "full" if mode == "full" else "compact") for e in chosen]
-        instructions = await self.instructions(family, snap.capability_map,
-                                               len({e.namespace for e in snap.active()}))
-        return (ToolView(tools=tools, instructions=instructions, version=snap.version),
-                {e.exposed_name for e in chosen})
+    # ---- view (fix F1: every view is filtered by what the principal may call)
+    def _visible_map(self, snap: Snapshot, principal: Principal,
+                     entries: list[CatalogEntry]) -> str:
+        if len(entries) == len(snap.active()):
+            return snap.capability_map
+        key = (snap.version, view_key(principal))
+        cached = self._maps.get(key)
+        if cached is None:
+            if len(self._maps) > 64:
+                self._maps.clear()
+            cached = self._maps[key] = self.catalog.render_capability_map(entries)
+        return cached
 
-    async def _cached(self, principal: Principal,
-                      family: ClientFamily | None = None) -> tuple[ToolView, set[str]]:
+    async def _build(self, principal: Principal, family: ClientFamily,
+                     ) -> tuple[ToolView, set[str], str]:
+        snap = await self.catalog.snapshot()
+        mode: Mode = "full" if principal.mode == "full" else "compact"
+        entries = visible(principal, snap.active())
+        cap_map = self._visible_map(snap, principal, entries)
+        chosen = modes.select(mode, entries, snap.scores, self.settings)
+        tools = service_tool_defs(cap_map)
+        tools += [modes.render(e, mode) for e in chosen]
+        instructions = await self.instructions(family, cap_map,
+                                               len({e.namespace for e in entries}))
+        return (ToolView(tools=tools, instructions=instructions, version=snap.version),
+                {e.exposed_name for e in chosen}, cap_map)
+
+    async def _cached(self, principal: Principal, family: ClientFamily | None = None,
+                      ) -> tuple[ToolView, set[str], str]:
         fam: ClientFamily = family or principal.client_family
         version = (await self.catalog.snapshot()).version
-        key = (principal.mode, fam, version)
+        key = (principal.mode, fam, version, view_key(principal))
         hit = self._cache.get(key)
         now = time.monotonic()
         if hit is not None and now - hit[0] < self.settings.view_ttl_s:
-            return hit[1], hit[2]
-        view, direct = await self._build(principal.mode, fam)
+            return hit[1], hit[2], hit[3]
+        view, direct, cap_map = await self._build(principal, fam)
         if len(self._cache) > 64:
             self._cache.clear()
-        self._cache[key] = (now, view, direct)
-        return view, direct
+        self._cache[key] = (now, view, direct, cap_map)
+        return view, direct, cap_map
 
     async def view(self, principal: Principal) -> ToolView:
         return (await self._cached(principal))[0]
@@ -85,6 +108,13 @@ class Tiering:
 
     async def direct_names(self, principal: Principal) -> set[str]:
         return set((await self._cached(principal))[1])
+
+    async def capability_map_for(self, principal: Principal) -> str:
+        """Capability map over the tools this principal may call (overview, F1)."""
+        return (await self._cached(principal))[2]
+
+    async def visible_entries(self, principal: Principal) -> list[CatalogEntry]:
+        return visible(principal, (await self.catalog.snapshot()).active())
 
     async def instructions(self, family: ClientFamily, capability_map: str,
                            n_services: int) -> str:
@@ -109,7 +139,8 @@ class Tiering:
         snap = await self.catalog.snapshot()
         active = snap.active()
         scores = pins.compute_scores(usage, now, s)
-        new_auto = pins.choose_auto_pins(active, scores, usage, now, s)
+        cold = cold_start_names(s.cold_start, await self._cold_start_hints(), active)
+        new_auto = pins.choose_auto_pins(active, scores, usage, now, s, cold_start=cold)
         current = {e.exposed_name for e in active if e.pinned_auto and not e.pinned_manual}
         change = PinChange(pinned=sorted(new_auto - current),
                            unpinned=sorted(current - new_auto), version=snap.version)
@@ -122,9 +153,21 @@ class Tiering:
         change.version = await self.catalog.apply_pins(new_auto, scores, now)
         change.published = True
         self._cache.clear()
+        self._maps.clear()
         log.info("pins published", extra={"fields": {"count": len(new_auto),
                                                      "version": change.version}})
         return change
+
+    async def _cold_start_hints(self) -> list[ColdStartHint]:
+        source = self._hints()
+        fn = getattr(source, "cold_start_hints", None)
+        if fn is None:
+            return []
+        try:
+            return list(await fn())
+        except Exception:  # hints only add pins; a broken source never blocks recompute
+            log.exception("cold start hints failed")
+            return []
 
     async def recompute_now(self) -> PinChange:
         return await self.recompute_pins(self.clock.now())

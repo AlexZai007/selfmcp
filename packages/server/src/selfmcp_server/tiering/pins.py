@@ -4,8 +4,9 @@
                of 0.5 ** (age_days / 3)  +  2.0 if any call in the last 24 h
     pinned   = manual pins + top(score >= 1.0, K - |manual|)
     demote   : an auto pin with no call in 7 days is dropped
-    cold start (no history at all): notes_search, notes_read, notes_write, tg_search,
-               mail_search - those that exist
+    cold start (no history at all): the built-in notes tools + connector tools whose
+               manifest asks for it (first_party/curated only, max 2 per instance;
+               ``coldstart.py``) - those that exist
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ def last_calls(usage: dict[str, list[datetime]]) -> dict[str, datetime]:
 
 def choose_auto_pins(active: Iterable[CatalogEntry], scores: dict[str, float],
                      usage: dict[str, list[datetime]], now: datetime,
-                     s: TieringSettings) -> set[str]:
+                     s: TieringSettings, cold_start: list[str] | None = None) -> set[str]:
     entries = list(active)
     names = {e.exposed_name for e in entries}
     manual = {e.exposed_name for e in entries if e.pinned_manual}
@@ -51,7 +52,8 @@ def choose_auto_pins(active: Iterable[CatalogEntry], scores: dict[str, float],
     room = max(min(s.pin_k, s.pin_max) - len(manual), 0)
     usage = {n: ts for n, ts in usage.items() if n in names and ts}
     if not usage:  # cold start: no history in the window (fresh install or idle 14 days)
-        return set([n for n in s.cold_start if n in names and n not in manual][:room])
+        order = s.cold_start if cold_start is None else cold_start
+        return set([n for n in order if n in names and n not in manual][:room])
     last = last_calls(usage)
     fresh = now - timedelta(days=s.demote_days)
     keep = {n for n in current if n in names and last.get(n, datetime.min.replace(

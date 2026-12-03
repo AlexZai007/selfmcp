@@ -15,7 +15,8 @@ import json
 import logging
 import math
 import re
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import jsonschema
@@ -201,6 +202,12 @@ def unknown_tool_result(raw_name: str, resolution: Resolution) -> ToolResult:
         "error": "unknown_tool", "name": raw_name,
         "candidates": [{"name": c.exposed_name, "schema_inline": schema_inline(c.input_schema)}
                        for c in cands]})
+
+
+def only_visible(resolution: Resolution,
+                 keep: Callable[[CatalogEntry], bool]) -> Resolution:
+    """Drop candidates the caller may not call, so hints never name hidden tools (F1)."""
+    return replace(resolution, candidates=[c for c in resolution.candidates if keep(c)])
 
 
 def fix_kind_for(resolution: Resolution) -> list[str]:

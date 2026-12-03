@@ -323,16 +323,16 @@ class SdkFront:
         self._require(ctx)
         return types.ListResourcesResult.model_validate({"resources": [{
             "uri": CATALOG_URI, "name": "catalog", "mimeType": "text/markdown",
-            "description": "SelfMCP: every tool of every connected service, one line each."}]})
+            "description": "SelfMCP: the tools this connection may call, one line each."}]})
 
     async def _read_resource(self, ctx: ServerRequestContext[Any, Any],
                              params: types.ReadResourceRequestParams
                              ) -> types.ReadResourceResult:
-        self._require(ctx)
+        principal = self._require(ctx)
         if str(params.uri) != CATALOG_URI:
             from mcp.shared.exceptions import MCPError
 
             raise MCPError(code=types.INVALID_PARAMS, message="unknown resource")
-        text = await self.front.catalog_markdown()
+        text = await self.front.catalog_markdown(principal)  # F1: filtered view
         return types.ReadResourceResult.model_validate({"contents": [{
             "uri": CATALOG_URI, "mimeType": "text/markdown", "text": text}]})

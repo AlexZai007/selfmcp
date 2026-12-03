@@ -7,7 +7,7 @@ COMPOSE_TEST := docker compose -f deploy/compose.test.yaml
 TEST_DB_URL ?= postgresql://selfmcp:selfmcp@127.0.0.1:55432/selfmcp
 
 .PHONY: help sync lint fmt typecheck test test-unit test-db db-up db-down db-upgrade db-check \
-        licenses secrets-scan ci
+        licenses secrets-scan ci ci-local
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | sort
@@ -53,5 +53,8 @@ secrets-scan: ## gitleaks over the working tree (needs gitleaks on PATH)
 	$(UV) run python tools/denylist_check.py --all
 
 ci: lint typecheck test-db db-check licenses ## What CI runs on Linux
+
+ci-local: ## F5: lint+mypy+licences+static+db check+unit incl. DB (native + python:3.12 Linux)+integration; logs in build/ci-local/
+	UV=$(UV) TEST_DB_URL=$(TEST_DB_URL) bash tools/ci_local.sh
 
 -include mk/*.mk

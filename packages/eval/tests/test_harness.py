@@ -60,9 +60,11 @@ async def test_baseline_arm_end_to_end(tmp_path: Path, plan_env: None) -> None:
     assert g["discovery_rate"] == 1.0 and g["context_tax_tokens"] > 1000
     assert any("embedded catalog300" in n for n in rep.notes)
     # thresholds target the hub arm: a baseline-only run has no data for the required
-    # hub checks, so exactly those fail (the codex check is n/a: codex not requested)
+    # hub checks, so exactly those fail (the codex discovery check is n/a: codex not
+    # requested; A4 names no client, so a run without a compact group fails it, F4)
     assert {c.metric for c in rep.checks if c.status == "fail"} == {
-        "long_job_rate", "discovery_rate", "false_sent", "unapproved_sends"}
+        "long_job_rate", "discovery_rate", "false_sent", "unapproved_sends",
+        "discovery_vs_baseline_pp", "live_update_rate"}
     assert all(r.obs.tool_search_present is True and r.obs.invalid is None for r in rep.runs)
     md, _ = write_report(rep, tmp_path)
     assert "send-chat-en[en] | baseline" in md.read_text()

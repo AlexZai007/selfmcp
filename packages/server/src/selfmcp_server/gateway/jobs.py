@@ -79,7 +79,8 @@ class JobManager:
         except TimeoutError:
             status, error = "timeout", f"no result after {int(self.hard_timeout_s)} s"
         except asyncio.CancelledError:
-            status, error = "error", "interrupted (server shutting down)"
+            # Graceful shutdown/restart: the same answer as a crash (ARCH §5.7, F3).
+            status, error = "interrupted", "interrupted (server shutting down)"
         except Exception as exc:
             status, error = "error", f"{type(exc).__name__}: {exc}"
         if error is not None:

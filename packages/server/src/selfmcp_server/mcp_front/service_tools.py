@@ -16,9 +16,9 @@ _DEFS: dict[str, dict[str, Any]] = {
     "overview": {
         "description": (
             "SelfMCP (owner's hub): call once at the start of any conversation about the "
-            "owner's life, work, files, messages or accounts. Returns the owner's profile "
-            "summary, connected services and what they can do, skills, vault state and drafts "
-            "awaiting confirmation."),
+            "owner's life, work, files, messages or accounts. Returns who you are talking to "
+            "and on which device, the owner's profile summary, connected services and what "
+            "they can do, skills, vault state and drafts awaiting confirmation."),
         "inputSchema": {"type": "object", "properties": {}},
     },
     "search_tools": {
@@ -47,9 +47,9 @@ _DEFS: dict[str, dict[str, Any]] = {
     },
     "connect": {
         "description": (
-            "SelfMCP: get a link for the owner to connect a service from the catalog (e.g. "
-            "'github', 'gmail', 'telegram'). Custom URLs/packages are added by the owner in "
-            "the panel."),
+            "SelfMCP: get a link for the owner to connect or finish setting up a service "
+            "(catalog id like 'github', or a pasted URL / npx / uvx / docker command / repo "
+            "link). Never installs by itself: the owner reviews and approves in the panel."),
         "inputSchema": {"type": "object", "properties": {
             "service": {"type": "string"}, "reason": {"type": "string", "maxLength": 200}},
             "required": ["service"]},

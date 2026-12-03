@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -108,7 +108,9 @@ class SearchIndex:
         return out
 
     def search(self, query: str, *, namespaces: set[str] | None = None, limit: int = 8,
-               usage: dict[str, float] | None = None) -> list[tuple[CatalogEntry, float]]:
+               usage: dict[str, float] | None = None,
+               allow: Callable[[CatalogEntry], bool] | None = None,
+               ) -> list[tuple[CatalogEntry, float]]:
         q = self._query_keys(query)
         if not q:
             return []
@@ -116,6 +118,8 @@ class SearchIndex:
         scored: list[tuple[CatalogEntry, float]] = []
         for d in self.docs:
             if namespaces is not None and d.entry.namespace not in namespaces:
+                continue
+            if allow is not None and not allow(d.entry):
                 continue
             total = 0.0
             matched = 0

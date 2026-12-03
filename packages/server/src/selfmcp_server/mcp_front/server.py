@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import time
@@ -21,10 +22,12 @@ from selfmcp_core.contracts import (
     CallStatus,
     CatalogEntry,
     ClientFamily,
+    DeviceView,
     Principal,
     ToolResult,
     ToolView,
 )
+from selfmcp_core.contracts.connectors import ConnectOutcome, ConnectService
 from selfmcp_core.contracts.dispatch import Tier, Via
 from selfmcp_core.ids import call_id as new_call_id
 from selfmcp_server.catalog.capability_map import display_ns, services_without_summary
@@ -32,11 +35,16 @@ from selfmcp_server.mcp_front import normalize
 from selfmcp_server.mcp_front.client_detect import effective_family
 from selfmcp_server.mcp_front.overview import OverviewInput, build_overview
 from selfmcp_server.mcp_front.service_tools import SERVICE_TOOL_NAMES
+from selfmcp_server.tiering.visibility import can_see, upstream_allowed, visible
 
 log = logging.getLogger(__name__)
 
 SEARCH_LIMIT_MAX = 20
 SKILL_NOT_READY = "Skill bodies are not served yet in this version; follow the trigger line."
+CONNECT_MAX_INPUT = 4000  # a pasted command / config snippet, not a document
+
+
+# connect (fix F12): ConnectOutcome / ConnectService live in contracts.connectors.
 
 
 def _ok(text: str, structured: dict[str, Any] | None = None) -> ToolResult:
@@ -82,10 +90,26 @@ class FrontServer:
         view = await tiering.view(principal)
         return {t["name"] for t in view.tools} - set(SERVICE_TOOL_NAMES)
 
-    async def catalog_markdown(self) -> str:
-        """Resource ``self://catalog``: one line per active tool (resource readers only)."""
+    async def _visible_map(self, principal: Principal) -> str:
+        tiering = self._opt("tiering")
+        fn = getattr(tiering, "capability_map_for", None)
+        if fn is not None:
+            return str(await fn(principal))
+        catalog = self.services.require("catalog")
+        entries = await catalog.active()
+        shown = visible(principal, entries)
+        if len(shown) == len(entries):
+            return str(await catalog.capability_map())
+        render = getattr(catalog, "render_capability_map", None)
+        return str(render(shown)) if render is not None else ""
+
+    async def catalog_markdown(self, principal: Principal) -> str:
+        """Resource ``self://catalog``: one line per tool the reader may call (F1).
+
+        ``principal`` is required, so an unfiltered call shape fails the type check."""
         lines = ["# SelfMCP catalog", ""]
-        for e in await self.services.require("catalog").active():
+        entries = visible(principal, await self.services.require("catalog").active())
+        for e in entries:
             flag = " (needs confirmation)" if e.effect == "send" else ""
             lines.append(f"- `{e.exposed_name}` [{e.namespace}]{flag}: {e.purpose_line}")
         return "\n".join(lines)
@@ -123,12 +147,17 @@ class FrontServer:
         entry = await catalog.get(name)
         fixes: list[str] = []
         if entry is None:
-            res = await catalog.resolve(name)
+            res = await self._resolve(principal, name)
             if res.entry is None:
                 await self._record(principal, name, args, protocol_version, started,
                                    "hallucinated", tier="catalog", via="direct_unlisted",
                                    error_code="unknown_tool")
-                return normalize.unknown_tool_result(name, res)
+                return normalize.unknown_tool_result(name, self._only_visible(principal, res))
+            if not can_see(principal, res.entry):  # F1: never guess onto a hidden tool
+                await self._record(principal, name, args, protocol_version, started,
+                                   "hallucinated", tier="catalog", via="direct_unlisted",
+                                   error_code="unknown_tool")
+                return normalize.unknown_tool_result(name, self._only_visible(principal, res))
             entry, fixes = res.entry, normalize.fix_kind_for(res)
         direct = await self._direct_names(principal)
         via: Via = "direct" if entry.exposed_name in direct and not fixes else "direct_unlisted"
@@ -149,13 +178,16 @@ class FrontServer:
             return await self._service_call(principal, parsed.name, parsed.arguments,
                                             protocol_version, client_name, started,
                                             via="call_tool", fixes=parsed.fixes)
-        catalog = self.services.require("catalog")
-        res = await catalog.resolve(parsed.name)
+        res = await self._resolve(principal, parsed.name)
+        if res.entry is not None and res.how != "exact" and not can_see(principal, res.entry):
+            res = normalize.only_visible(dataclasses.replace(res, entry=None, how="none"),
+                                         lambda e: can_see(principal, e))
         if res.entry is None:
             await self._record(principal, parsed.name, parsed.arguments, protocol_version,
                                started, "hallucinated", tier="catalog", via="call_tool",
                                error_code="unknown_tool", fixes=parsed.fixes)
-            return normalize.unknown_tool_result(parsed.name, res)
+            return normalize.unknown_tool_result(parsed.name,
+                                                 self._only_visible(principal, res))
         fixes = parsed.fixes + normalize.fix_kind_for(res)
         return await self._run(principal, res.entry, parsed.arguments, "call_tool", fixes,
                                protocol_version, started)
@@ -163,6 +195,14 @@ class FrontServer:
     async def _run(self, principal: Principal, entry: CatalogEntry, args: dict[str, Any],
                    via: Via, fixes: list[str], protocol_version: str,
                    started: float) -> ToolResult:
+        if not can_see(principal, entry):
+            # F1: checked before argument validation, so a hidden tool's schema never leaks;
+            # the dispatcher gates again (defence in depth).
+            await self._record(principal, entry.exposed_name, args, protocol_version, started,
+                               "denied", tier="catalog", via=via, error_code="insufficient_scope",
+                               fixes=fixes, upstream=entry.upstream_id)
+            return _err("Not allowed for this connection (insufficient scope). The owner can "
+                        "widen it in panel -> Connections.", "insufficient_scope")
         args, more = normalize.coerce_args(args, entry.input_schema)
         fixes = fixes + more
         problem = normalize.validation_error(entry, args)
@@ -175,7 +215,8 @@ class FrontServer:
         tier: Tier = ("pinned" if pinned else
                       "full" if via == "direct" and principal.mode == "full" else "catalog")
         ctx = CallContext(principal=principal, call_id=new_call_id(),
-                          protocol_version=protocol_version, via=via, tier=tier)
+                          protocol_version=protocol_version, via=via, tier=tier,
+                          device=await self._device(principal))
         if fixes:
             # The dispatcher writes the call-log row (one per call) and reads the fixes here.
             ctx.normalize_fixes = list(fixes)
@@ -192,6 +233,34 @@ class FrontServer:
         result: ToolResult = outcome.result
         return result
 
+    async def _resolve(self, principal: Principal, raw: str) -> Any:
+        """Name repair over what this principal may see (F1): a typo whose closest match
+        is hidden still finds a visible tool. Every caller re-checks ``can_see`` on the
+        result anyway."""
+        catalog = self.services.require("catalog")
+        return await catalog.resolve(raw, principal=principal)
+
+    @staticmethod
+    def _only_visible(principal: Principal, res: Any) -> Any:
+        return normalize.only_visible(res, lambda e: can_see(principal, e))
+
+    async def _device(self, principal: Principal) -> DeviceView | None:
+        """Snapshot of the credential's device for ``CallContext.device`` (F8, hints only).
+
+        Read by id from the device registry (slot ``devices``, WS-C5); a record of another
+        principal or a revoked one is never attached."""
+        registry = self._opt("devices")
+        if registry is None or principal.device_id is None:
+            return None
+        try:
+            view: DeviceView | None = await registry.get(principal.device_id)
+        except Exception:
+            log.exception("device lookup failed")
+            return None
+        if view is None or view.principal_id != principal.principal_id or view.revoked:
+            return None
+        return view
+
     # ------------------------------------------------------------------ service tools
     async def _service(self, name: str, principal: Principal, args: dict[str, Any],
                        protocol_version: str, client_name: str | None) -> ToolResult:
@@ -200,13 +269,13 @@ class FrontServer:
         if name == "search_tools":
             return await self.search_tools(principal, args)
         if name == "get_tool":
-            return await self.get_tool(args)
+            return await self.get_tool(args, principal)
         if name == "connect":
-            return await self.connect(args)
+            return await self.connect(args, principal)
         if name == "status":
             return await self.status(principal, args)
         if name == "get_skill":
-            return await self.get_skill(args)
+            return await self.get_skill(args, principal)
         return _err(f"Unknown service tool {name}.", "unknown_tool")
 
     async def overview(self, principal: Principal) -> ToolResult:
@@ -220,16 +289,20 @@ class FrontServer:
         upstreams = self._opt("upstreams")
         if upstreams is not None:
             try:
-                health = list(await upstreams.health())
+                health = self._allowed_health(principal, list(await upstreams.health()))
             except Exception:
                 log.exception("upstream health failed")
-        active = await catalog.active()
+        active = visible(principal, await catalog.active())
         text, structured = build_overview(OverviewInput(
             principal=principal, profile_summary=summary, skills=skills,
-            capability_map=await catalog.capability_map(), vault=self._vault(),
+            capability_map=await self._visible_map(principal), vault=self._vault(),
             health=health, no_summary=services_without_summary(active),
             catalog_version=await catalog.version()))
         return _ok(text, structured)
+
+    @staticmethod
+    def _allowed_health(principal: Principal, health: list[Any]) -> list[Any]:
+        return [h for h in health if upstream_allowed(principal, h.upstream_id, h.namespace)]
 
     def _vault(self) -> str:
         return "locked" if getattr(self._opt("secrets"), "locked", False) else "unlocked"
@@ -252,6 +325,8 @@ class FrontServer:
         lines: list[str] = []
         for h in hits:
             e = h.entry
+            if not can_see(principal, e):  # the store filters too; never trust one layer
+                continue
             item: dict[str, Any] = {
                 "name": e.exposed_name, "summary": e.purpose_line,
                 "pinned": e.pinned_manual or e.pinned_auto, "direct": h.direct,
@@ -281,21 +356,23 @@ class FrontServer:
             hint += " Tools marked direct can also be called directly by name."
         return _ok("\n".join([*lines, hint]), {"tools": tools, "hint": hint})
 
-    async def _lookup(self, raw: str) -> tuple[CatalogEntry | None, Any]:
-        catalog = self.services.require("catalog")
-        entry = await catalog.get(raw)
-        if entry is not None:
-            return entry, None
-        res = await catalog.resolve(raw)
-        return res.entry, res
-
-    async def get_tool(self, args: dict[str, Any]) -> ToolResult:
+    async def get_tool(self, args: dict[str, Any], principal: Principal) -> ToolResult:
         raw = str(args.get("name") or args.get("tool") or "").strip()
         if not raw:
             return _err("get_tool needs the tool name from search_tools.", "bad_request")
-        entry, res = await self._lookup(raw)
+        entry = await self.services.require("catalog").get(raw)
         if entry is None:
-            return normalize.unknown_tool_result(raw, res)
+            res = await self._resolve(principal, raw)
+            if res.entry is None or not can_see(principal, res.entry):
+                # Same rule as call_tool (ADR 0024 #1): a repaired name that lands on a
+                # hidden tool is unknown, so get_tool never confirms it exists.
+                if res.entry is not None:
+                    res = dataclasses.replace(res, entry=None, how="none")
+                return normalize.unknown_tool_result(raw, self._only_visible(principal, res))
+            entry = res.entry
+        if not can_see(principal, entry):
+            return _err("Not allowed for this connection (insufficient scope). The owner can "
+                        "widen it in panel -> Connections.", "insufficient_scope")
         structured = {
             "name": entry.exposed_name, "service": entry.namespace,
             "description": entry.description, "input_schema": entry.input_schema,
@@ -311,22 +388,55 @@ class FrontServer:
             text += "\nCreates a DRAFT the owner confirms."
         return _ok(text, structured)
 
-    async def connect(self, args: dict[str, Any]) -> ToolResult:
-        service = str(args.get("service") or "").strip()[:60]
-        if not service:
-            return _err("connect needs a service name, e.g. 'github'.", "bad_request")
+    async def connect(self, args: dict[str, Any], principal: Principal) -> ToolResult:
+        raw = str(args.get("service") or "").strip()
+        if not raw:
+            return _err("connect needs a service: a catalog id like 'github', or a pasted URL, "
+                        "package command or config snippet.", "bad_request")
+        if not principal.is_owner:  # never on the guest surface (ADR 0020 #26)
+            return _err("connect is not available on this connection.", "not_available")
+        if len(raw) > CONNECT_MAX_INPUT:
+            return _err(f"connect takes at most {CONNECT_MAX_INPUT} characters: paste only the "
+                        "URL, command or config entry.", "bad_request")
+        service = self._opt("connectors")
+        fn = getattr(service, "connect", None)
+        if fn is not None:
+            reason = str(args.get("reason") or "").strip()[:200] or None
+            out: ConnectOutcome = await fn(raw, principal=principal, reason=reason,
+                                           channel="model")
+            return self._connect_result(out)
+        return await self._connect_m1(raw[:60], principal)
+
+    @staticmethod
+    def _connect_result(out: ConnectOutcome) -> ToolResult:
+        text = out.message
+        if out.link:
+            text += f"\nLink for the owner: {out.link}"
+        if out.kind in ("review", "setup", "catalog"):
+            text += "\nNothing is installed until the owner approves it."
+        structured: dict[str, Any] = {"result": out.kind, "link": out.link,
+                                      "connected": out.kind == "connected"}
+        if out.service:
+            structured["service"] = out.service
+        if out.detected:
+            structured["detected"] = out.detected
+        if out.kind == "refused":
+            return _err(text, "connect_refused", link=None)
+        return _ok(text, structured)
+
+    async def _connect_m1(self, service: str, principal: Principal) -> ToolResult:
+        """Without a connector service: only already-connected namespaces are known."""
         catalog = self.services.require("catalog")
         wanted = display_ns(service)
-        connected = sorted({e.namespace for e in await catalog.active()})
+        connected = sorted({e.namespace for e in visible(principal, await catalog.active())})
         match = [ns for ns in connected if display_ns(ns) == wanted]
         if match:
             text = (f"'{match[0]}' is already connected. Use search_tools(query=..., "
                     f"upstream=\"{match[0]}\") to find its tools.")
             return _ok(text, {"service": match[0], "connected": True})
         text = ("This service is not in the SelfMCP catalog yet. Ask the owner to add it in "
-                "the panel -> Connect -> Custom (custom URLs and packages are added by the "
-                "owner only).")
-        return _ok(text, {"service": service, "connected": False, "link": None})
+                "the panel -> Connect (pasted URLs and packages are reviewed by the owner).")
+        return _ok(text, {"connected": False, "link": None})
 
     async def status(self, principal: Principal, args: dict[str, Any]) -> ToolResult:
         dispatcher = self._opt("dispatcher")
@@ -343,7 +453,7 @@ class FrontServer:
         health = []
         upstreams = self._opt("upstreams")
         if upstreams is not None:
-            health = list(await upstreams.health())
+            health = self._allowed_health(principal, list(await upstreams.health()))
         wanted = str(args.get("upstream") or "").strip().lower()
         if wanted:
             health = [h for h in health if wanted in (h.namespace.lower(), h.upstream_id.lower())]
@@ -356,7 +466,8 @@ class FrontServer:
             "services": [{"service": h.namespace, "state": h.state, "tools": h.tools,
                           "last_error": h.last_error} for h in health]})
 
-    async def get_skill(self, args: dict[str, Any]) -> ToolResult:
+    async def get_skill(self, args: dict[str, Any],
+                        principal: Principal | None = None) -> ToolResult:
         name = str(args.get("name") or "").strip()
         profile = self._opt("profile")
         skills: list[tuple[str, str]] = list(await profile.skills()) if profile else []
@@ -364,8 +475,17 @@ class FrontServer:
             return _ok("No skills yet.", {"skills": []})
         for n, trigger in skills:
             if n.lower() == name.lower():
-                return _ok(f"Skill {n}: {trigger}\n{SKILL_NOT_READY}",
-                           {"name": n, "trigger": trigger, "instructions": None})
+                # Applicability line first (ARCH §5.5); specs come with skill front matter
+                # (profile module, M4) via an optional ``skill_spec(name)``.
+                from selfmcp_core.contracts.devices import AppliesSpec
+                from selfmcp_server.devices.skills import render_skill
+
+                spec_fn = getattr(profile, "skill_spec", None)
+                spec = (await spec_fn(n) if spec_fn is not None else None) or AppliesSpec()
+                device = await self._device(principal) if principal is not None else None
+                text, structured = render_skill(n, trigger, SKILL_NOT_READY, spec, device)
+                structured["instructions"] = None  # bodies are served from M4 on
+                return _ok(text, structured)
         names = ", ".join(n for n, _ in skills)
         return _err(f"No skill named '{name[:60]}'. Skills: {names}.", "unknown_skill",
                     skills=[n for n, _ in skills])
@@ -391,7 +511,8 @@ class FrontServer:
             duration_ms=int((time.monotonic() - started) * 1000), status=status,
             error_code=error_code, normalize_fixes=list(fixes or []),
             eval_run_id=principal.eval_run_id, principal_kind=principal.kind,
-            device_id=principal.device_id)
+            device_id=principal.device_id, principal_id=principal.principal_id,
+            client_verified=principal.client_verified)
         try:
             await calllog.record(rec)
         except Exception:
@@ -445,3 +566,6 @@ class EventFanout:
                     await close()
         self._tasks.clear()
         self._subs.clear()
+
+
+__all__ = ["ConnectOutcome", "ConnectService", "FrontServer"]

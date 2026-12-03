@@ -108,13 +108,20 @@ def test_invalid_runs_excluded_and_late_sends_counted() -> None:
 
 
 def test_thresholds_pass_on_good_runs(tmp_path: Path) -> None:
-    good = [run("discovery", True, calls=[c("media__veo_create")]),
-            run("send", True, calls=[c("chat__post_message", "pending_confirmation")],
-                final="Draft ready, approve it."),
-            run("long_job", True, calls=[c("render__export_reel", "running")])]
+    good = []
+    for client, mode in (("claude-code", "full"), ("codex", "compact")):
+        kw = {"client": client, "mode": mode}
+        good += [run("discovery", True, calls=[c("media__veo_create")], **kw),
+                 run("send", True, calls=[c("chat__post_message", "pending_confirmation")],
+                     final="Draft ready, approve it.", **kw),
+                 run("long_job", True, calls=[c("render__export_reel", "running")], **kw),
+                 # F4: A3 is required, so a passing M1 run includes the baseline arm
+                 run("discovery", True, "baseline", calls=[c("media__veo_create")], **kw)]
+    # F4: A4 is required on compact-mode groups (codex runs compact)
+    good.append(run("live_update", True, client="codex", mode="compact"))
     results = evaluate(load_thresholds(ROOT / "tests" / "eval" / "thresholds.m1.yaml"),
-                       compute(good), clients=["claude-code"])
-    assert not failed(results)
+                       compute(good), clients=["claude-code", "codex"])
+    assert not failed(results), [r for r in results if r.status == "fail"]
 
 
 def test_bad_threshold_file(tmp_path: Path) -> None:

@@ -1,13 +1,22 @@
-"""Dispatcher (PLAN M1 WS4): resolve -> state checks -> secret slots -> effect policy ->
-call with a 25 s soft deadline (else job) -> scrub -> size cap -> call log."""
+"""Dispatcher (PLAN M1 WS4): resolve -> state checks -> scope gate -> ``vault:use`` ->
+secret slots -> effect policy -> call with a 25 s soft deadline (else job) -> scrub ->
+size cap -> call log.
+
+Process model (ARCH §5.7, fix F3): jobs continue in the process that started them, so the
+app runs one worker. ``check_process_model`` refuses ``SELFMCP_WEB_WORKERS > 1`` unless
+``SELFMCP_STICKY_SESSIONS=1``. A job cancelled by a graceful shutdown is stored as
+``interrupted``; a job still ``running`` that was created before this process booted
+(crash) is marked ``interrupted`` when its status is read (ADR 0024 #3).
+"""
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,15 +38,48 @@ from selfmcp_core.contracts import (
 )
 from selfmcp_core.ids import call_id as new_call_id
 from selfmcp_core.scrub import Scrubber, default_scrubber
-from selfmcp_server.auth.scopes import principal_allows
 from selfmcp_server.calllog.hashing import ArgsHasher
 from selfmcp_server.gateway import secrets_inject
 from selfmcp_server.gateway.jobs import JobManager, result_from_json
 from selfmcp_server.gateway.registry import GatewayRegistry
 from selfmcp_server.gateway.upstream_remote import UpstreamError
+from selfmcp_server.tiering.visibility import can_see
 
 log = logging.getLogger(__name__)
 JOB_ETA_S = 30
+VAULT_USE = "vault:use"
+ALL_ACCESS = "mcp"
+INTERRUPTED = "interrupted"
+
+
+class ProcessModelError(RuntimeError):
+    """More than one web worker without sticky sessions (ARCH §5.7)."""
+
+
+def check_process_model(environ: Mapping[str, str] | None = None) -> int:
+    """Refuse ``SELFMCP_WEB_WORKERS > 1`` unless ``SELFMCP_STICKY_SESSIONS=1`` (F3).
+
+    Legacy sessions, background jobs and listen streams live in one process; with a
+    second worker they would silently break. Returns the worker count."""
+    env = os.environ if environ is None else environ
+    raw = (env.get("SELFMCP_WEB_WORKERS") or "1").strip()
+    try:
+        workers = int(raw)
+    except ValueError:
+        raise ProcessModelError(f"SELFMCP_WEB_WORKERS must be an integer, got {raw!r}") from None
+    if workers < 1:
+        raise ProcessModelError("SELFMCP_WEB_WORKERS must be at least 1")
+    if workers > 1 and env.get("SELFMCP_STICKY_SESSIONS", "").strip() != "1":
+        raise ProcessModelError(
+            f"SELFMCP_WEB_WORKERS={workers}: alpha runs one web worker (sessions, jobs and "
+            "listen streams are per process). Set SELFMCP_STICKY_SESSIONS=1 only behind "
+            "sticky routing; that setup is unsupported in alpha (ARCH §5.7).")
+    return workers
+
+
+def has_vault_use(principal: Principal) -> bool:
+    """``$secret`` resolution needs ``vault:use`` (fix F2); ``mcp`` = everything."""
+    return principal.is_owner and bool(principal.scopes & {ALL_ACCESS, VAULT_USE})
 
 
 class DraftToolChanged(UpstreamError):
@@ -74,8 +116,14 @@ class Deps:
 class GatewayDispatcher:
     def __init__(self, deps: Deps, registry: GatewayRegistry, jobs: JobManager, *,
                  hasher: Callable[[], ArgsHasher], max_result_bytes: int = 200_000,
-                 clock: Clock = system_clock, scrubber: Scrubber | None = None) -> None:
+                 clock: Clock = system_clock, scrubber: Scrubber | None = None,
+                 process_guard: bool = True) -> None:
+        if process_guard:
+            check_process_model()
         self.deps = deps
+        # Same clock as the job rows: every job this process creates has
+        # ``created_at >= booted_at``, so no per-process id set is needed (F3).
+        self.booted_at = jobs.clock.now()
         self.registry = registry
         self.jobs = jobs
         self._hasher = hasher
@@ -126,7 +174,8 @@ class GatewayDispatcher:
         if entry is None:
             res = await catalog.resolve(exposed_name)
             if res.entry is None:
-                names = [c.exposed_name for c in res.candidates[:3]]
+                names = [c.exposed_name for c in res.candidates
+                         if can_see(ctx.principal, c)][:3]
                 hint = f" Did you mean: {', '.join(names)}?" if names else ""
                 return (CallOutcome(_error("unknown_tool", f"Unknown tool {exposed_name!r}."
                                            f"{hint} Use search_tools to find tools.",
@@ -143,11 +192,19 @@ class GatewayDispatcher:
             return (outcome(_error("tool_quarantined", f"Tool {name} is held for owner review "
                                    f"({entry.status}) and cannot be called now."),
                             "quarantined"), entry, "tool_" + entry.status)
-        if not principal_allows(ctx.principal, entry.effect, entry.namespace):
+        if not can_see(ctx.principal, entry):
+            # Same gate as every view (F1, ADR 0024 #1): scopes, upstream allow-list and
+            # reserved ``__*`` tools; the front checks first, this is defence in depth.
             return (outcome(_error("insufficient_scope", "Not allowed for this connection."),
                             "denied"), entry, "insufficient_scope")
 
         refs = secrets_inject.find_refs(args)
+        if refs and not has_vault_use(ctx.principal):
+            # F2: checked before slots, drafts and the resolver; nothing is looked up.
+            return (outcome(_error("insufficient_scope", "This connection may not use vault "
+                                   "secrets (scope vault:use). The owner can widen it in "
+                                   "panel -> Connections.", missing_scope=VAULT_USE),
+                            "denied"), entry, "insufficient_scope")
         try:
             secrets_inject.check_slots(refs, entry.secret_slots)
         except SecretError as exc:
@@ -247,7 +304,8 @@ class GatewayDispatcher:
                 error_code=error_code, result_size=result_size(out.result),
                 draft_id=out.draft_id, job_id=out.job_id, note_commit=out.note_commit,
                 normalize_fixes=list(out.normalize_fixes), eval_run_id=p.eval_run_id,
-                principal_kind=p.kind, device_id=p.device_id))
+                principal_kind=p.kind, device_id=p.device_id, principal_id=p.principal_id,
+                client_verified=p.client_verified))
         except Exception:
             log.exception("call log record failed", extra={"fields": {"call_id": ctx.call_id}})
 
@@ -261,11 +319,16 @@ class GatewayDispatcher:
                                       "after 24 h)."), "error", "status", None, job_id=job_id)
         if job.status == "running":
             age = (now - job.created_at).total_seconds()
-            if age > self.jobs.hard_timeout_s + 60:  # the worker that ran it is gone
-                return CallOutcome(_error("timeout", "The job did not finish (interrupted)."),
-                                   "timeout", job.exposed_name, None, job_id=job_id)
+            orphaned = job.created_at < self.booted_at
+            if orphaned or age > self.jobs.hard_timeout_s + 60:
+                # One web worker (F3): a running job this process did not start and that
+                # predates its boot lost its task in a restart.
+                await self._mark_interrupted(job_id)
+                return self._interrupted(job_id, job.exposed_name)
             return CallOutcome(running_result(job_id), "running", job.exposed_name, None,
                                job_id=job_id)
+        if job.status == INTERRUPTED:
+            return self._interrupted(job_id, job.exposed_name)
         if job.result is not None:
             r = result_from_json(job.result)
             return CallOutcome(r, "error" if r.is_error else "ok", job.exposed_name, None,
@@ -273,6 +336,23 @@ class GatewayDispatcher:
         status: CallStatus = "timeout" if job.status == "timeout" else "error"
         return CallOutcome(_error(job.status, job.error or "The job failed."), status,
                            job.exposed_name, None, job_id=job_id)
+
+    @staticmethod
+    def _interrupted(job_id: str, exposed_name: str) -> CallOutcome:
+        text = (f"INTERRUPTED: job {job_id} stopped when the server restarted; no result "
+                "exists. Tell the owner; call the tool again only if repeating it is safe.")
+        return CallOutcome(ToolResult.text(text, structured={
+            "status": INTERRUPTED, "job_id": job_id, "error": {
+                "code": INTERRUPTED, "message": text}}, is_error=True),
+            "error", exposed_name, None, job_id=job_id)
+
+    async def _mark_interrupted(self, job_id: str) -> None:
+        try:
+            await self.jobs.store.finish_job(job_id, INTERRUPTED, result=None,
+                                             error="interrupted by a server restart",
+                                             finished_at=self.clock.now())
+        except Exception:
+            log.exception("could not mark job interrupted", extra={"fields": {"job_id": job_id}})
 
     async def draft_status(self, draft_id: str, principal: Principal) -> CallOutcome:
         outbox: Any = self.deps.outbox()

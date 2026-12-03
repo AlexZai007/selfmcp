@@ -7,10 +7,18 @@ rules:                        # longest prefix wins, field by field
   - {path: "AI/",      write: all}
   - {path: "Private/", read: none, write: none}
   - {path: "Health/",  sensitive: true}
-  - {path: "Work/",    write: [claude-code]}   # client families or connection labels
+  - {path: "Work/",    write: [claude-code]}   # verified client families (see below)
 ```
 
 ``read``: ``all | none | [who...]``; ``write``: ``all | none | append | [who...]``.
+``who`` (permission subjects, ARCH §5.6 IMP-2, ADR 0020 #28/#41) is one of:
+- a client family (``claude-code``, ``claude-web``, ``codex``): matches only an owner
+  principal whose family is **verified** (CIMD, claude.ai redirect, owner-issued token or
+  an owner "trust as" act); a self-chosen DCR name never matches;
+- ``connection:<uuid>``: one client connection;
+- a principal id: ``owner`` or ``guest:<uuid>``.
+Connection labels are display data and never match. ``device:...``, ``other`` and any
+other word are rejected when the file loads (devices are not subjects in alpha).
 A rule that omits a field inherits it from the next shorter matching rule, then ``default``.
 Prefixes match ignoring letter case and Unicode form, so a case-insensitive filesystem
 cannot alias a hidden folder (``private/`` is ``Private/``).
@@ -25,6 +33,7 @@ import hashlib
 import logging
 import os
 import unicodedata
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -42,8 +51,9 @@ WriteSpec = Literal["all", "none", "append"] | tuple[str, ...]
 DEFAULT_TEMPLATE = """\
 # SelfMCP note permissions (owner only; edit here or in the panel).
 # Longest matching prefix wins, field by field. read: all|none|[who]; write:
-# all|none|append|[who], where "who" is a client family (claude-code, claude-web,
-# codex, other) or a connection label. sensitive: reads taint the session (M2).
+# all|none|append|[who], where "who" is a verified client family (claude-code,
+# claude-web, codex), connection:<id>, owner or guest:<id>. Labels and devices are
+# never subjects. sensitive: reads taint the session (M2).
 default: {read: all, write: none}
 rules:
   - {path: "AI/", write: all}
@@ -87,8 +97,36 @@ class Access:
     sensitive: bool
 
 
+SUBJECT_FAMILIES = frozenset({"claude-code", "claude-web", "codex"})
+CONNECTION_PREFIX = "connection:"
+GUEST_PREFIX = "guest:"
+
+
 def _who(p: Principal) -> set[str]:
-    return {p.client_family, p.client_label}
+    """Subjects a principal matches. Never the label, never a device (IMP-2)."""
+    who = {p.principal_id, f"{CONNECTION_PREFIX}{p.connection_id}"}
+    family = p.verified_family
+    if p.is_owner and family is not None and family in SUBJECT_FAMILIES:
+        who.add(family)
+    return who
+
+
+def check_subject(raw: str) -> str:
+    """Validate one ``who`` entry; returns its comparison form or raises."""
+    s = raw.strip()
+    if s in SUBJECT_FAMILIES or s == "owner":
+        return s
+    for prefix in (CONNECTION_PREFIX, GUEST_PREFIX):
+        if s.startswith(prefix):
+            try:
+                return prefix + str(uuid.UUID(s[len(prefix):]))
+            except ValueError:
+                raise PermissionsError(f"invalid {prefix[:-1]} id in {raw!r}") from None
+    if s.startswith("device:"):
+        raise PermissionsError(f"devices are not permission subjects: {raw!r}")
+    raise PermissionsError(
+        f"unknown subject {raw!r}: use claude-code, claude-web, codex, owner, "
+        "connection:<id> or guest:<id> (labels never match)")
 
 
 class Permissions:
@@ -201,7 +239,7 @@ def _spec(value: Any, words: tuple[str, ...], name: str) -> str | tuple[str, ...
     if isinstance(value, str) and value in words:
         return value
     if isinstance(value, list) and all(isinstance(v, str) and v for v in value):
-        return tuple(value)
+        return tuple(check_subject(v) for v in value)
     raise PermissionsError(f"{name} must be one of {words} or a list of names")
 
 

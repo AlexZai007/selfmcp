@@ -14,7 +14,7 @@ from selfmcp_server.modules.notes.permissions import (
 from .conftest import PERMS
 
 CC = principal(family="claude-code", label="laptop")
-CODEX = principal(family="codex", label="desk")
+CODEX = principal(family="codex", label="desk", client_verified=True)
 
 
 def test_longest_prefix_field_by_field():
