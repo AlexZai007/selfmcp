@@ -14,6 +14,9 @@ paths = [
   '''packages/server/tests/connectors/test_review\.py$''',
   '''packages/server/tests/connectors/test_setup\.py$''',
   '''packages/core/tests/connectors/test_parts\.py$''',
+  '''connectors/telegram/tests/conftest\.py$''',
+  '''tests/integration/runners/test_telegram_runner\.py$''',
+  '''tests/integration/connectors/test_telegram_m2b\.py$''',
 ]
 regexes = [
   '''(?i)planted''',
