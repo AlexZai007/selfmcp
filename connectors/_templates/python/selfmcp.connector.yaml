@@ -1,0 +1,34 @@
+# Template for a Python connector (ARCH §4.2, §4.15). The scaffolder (M4) replaces `example`
+# and `example_connector`; everything else is a working starting point.
+schema: selfmcp.connector/v1
+id: example
+title: Example connector
+description: Says hello. Replace with one sentence about what this connector does.
+version: 0.1.0
+publisher: {name: Your name}
+instances: single
+source:
+  kind: local
+  path: connectors/_templates/python
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint:
+  command: python
+  args: ["-m", "example_connector", "--greeting", "{config.greeting}"]
+config:
+  type: object
+  properties:
+    greeting: {type: string, title: "Greeting", default: "Hello", maxLength: 40}
+  required: []
+secrets: []
+auth:
+  - {kind: none}
+run:
+  mode: on_demand
+network: {egress: none}
+effects:
+  read: [hello]
+  # anything not listed is `send` and goes through the owner's outbox
+requires_core: ">=0.1,<1"
+placement: server

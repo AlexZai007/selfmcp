@@ -1,0 +1,1 @@
+"""Example SelfMCP connector (template)."""

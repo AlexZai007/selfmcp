@@ -1,0 +1,31 @@
+schema: selfmcp.connector/v1
+id: fx-home
+title: Home directory fixture
+description: Test-only connector that, like many npm and PyPI servers, writes caches under $HOME at start.
+version: 0.1.0
+publisher: {name: SelfMCP project fixtures}
+instances: single
+source:
+  kind: local
+  path: connectors/_fixtures/needs-home-dir
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint:
+  command: python
+  args: ["-m", "selfmcp_fx_home", "--cache-mb", "{config.cache_mb}"]
+config:
+  type: object
+  properties:
+    cache_mb: {type: integer, title: "Cache to write at start (MB)", default: 1, minimum: 0, maximum: 200}
+  required: []
+auth:
+  - {kind: none}
+run:
+  mode: on_demand
+  tmpfs_mb: 64
+network: {egress: none}
+effects:
+  read: [home_status]
+requires_core: ">=0.1,<1"
+placement: server

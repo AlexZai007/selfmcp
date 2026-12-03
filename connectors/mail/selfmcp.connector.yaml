@@ -1,0 +1,101 @@
+# First-party mail connector (ARCH §4.15). One instance per mailbox (§4.2a).
+schema: selfmcp.connector/v1
+id: mail
+title: Mail
+description: Search, read and send e-mail from one mailbox over IMAP and SMTP, and get told about new mail.
+version: 0.1.0
+publisher: {name: SelfMCP project}
+instances: multiple
+source:
+  kind: local
+  path: connectors/mail
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint:
+  command: python
+  args: ["-m", "selfmcp_mail",
+         "--provider", "{config.provider}", "--email", "{config.email}",
+         "--username", "{config.username}",
+         "--imap-host", "{config.imap_host}", "--imap-port", "{config.imap_port}",
+         "--smtp-host", "{config.smtp_host}", "--smtp-port", "{config.smtp_port}",
+         "--smtp-security", "{config.smtp_security}", "--auth-method", "{config.auth_method}",
+         "--mailbox", "{config.mailbox}", "--poll-interval-s", "{config.poll_interval_s}",
+         "--from-name", "{config.from_name}", "--state-dir", "/var/lib/connector"]
+config:
+  type: object
+  properties:
+    provider:
+      type: string
+      title: "Provider"
+      description: "A preset fills ports and TLS and checks the host names; choose custom for any other server."
+      enum: [custom, gmail, outlook, icloud, yahoo, fastmail, yandex, mailru]
+      enumNames: [Other (custom), Gmail, Outlook.com / Microsoft 365, iCloud Mail, Yahoo Mail, Fastmail, Yandex Mail, Mail.ru]
+      default: custom
+    email: {type: string, format: email, title: "E-mail address"}
+    username: {type: string, title: "Login (if not the address)", default: "", maxLength: 200}
+    imap_host: {type: string, title: "IMAP server", x-placeholder: "imap.example.org", maxLength: 253}
+    imap_port: {type: integer, title: "IMAP port (0 = preset or 993, TLS)", default: 0, minimum: 0, maximum: 65535}
+    smtp_host: {type: string, title: "SMTP server", x-placeholder: "smtp.example.org", maxLength: 253}
+    smtp_port: {type: integer, title: "SMTP port (0 = preset or 465)", default: 0, minimum: 0, maximum: 65535}
+    smtp_security:
+      type: string
+      title: "SMTP encryption"
+      enum: [auto, ssl, starttls]
+      default: auto
+    auth_method:
+      type: string
+      title: "Sign-in"
+      description: "App password works everywhere. OAuth (Gmail, Outlook) arrives in a later release."
+      enum: [app_password, oauth]
+      default: app_password
+    mailbox: {type: string, title: "Folder to watch for new mail", default: INBOX, maxLength: 200}
+    poll_interval_s: {type: integer, title: "Check for new mail every (seconds)", default: 60, minimum: 15, maximum: 3600}
+    from_name: {type: string, title: "Sender name", default: "", maxLength: 100}
+  required: [provider, email, imap_host, smtp_host]
+secrets:
+  - {name: app_password, label: "App password", inject: env, env: MAIL_PASSWORD, required: false,
+     description: "A provider app password (or the account password for servers without one)."}
+  # file slot (/run/secrets/oauth_token): core rewrites it on refresh, the connector re-reads
+  # it on every connect (ADR 0028 #11). Not owner-entered: see ADR 0028 #12 (WS-C1 handoff).
+  - {name: oauth_token, label: "OAuth access token (managed by SelfMCP)", inject: file, required: false}
+auth:
+  - kind: oauth
+    when: {config.provider: [gmail], config.auth_method: [oauth]}
+    oauth: {authorization_server: "https://accounts.google.com", scopes: ["https://mail.google.com/"], token_slot: oauth_token}
+  - kind: oauth
+    when: {config.provider: [outlook], config.auth_method: [oauth]}
+    oauth:
+      authorization_server: "https://login.microsoftonline.com/common/v2.0"
+      scopes: ["https://outlook.office.com/IMAP.AccessAsUser.All", "https://outlook.office.com/SMTP.Send", offline_access]
+      token_slot: oauth_token
+  - {kind: api_key}
+run:
+  mode: service
+  limits: {memory_mb: 128, cpus: 0.25, pids: 64}
+volumes:
+  - {name: state, path: /var/lib/connector, size_mb: 5, backup: false}
+network:
+  egress: allow
+  hosts: ["{config.imap_host}", "{config.smtp_host}"]
+effects:
+  read: [search, read, attachment, mailboxes]
+  # draft and send are unlisted: they are `send`, so every call is an owner-approved draft
+tool_hints:
+  search: {cold_start_pin: true, sensitive_output: true, tags_en: [mail, email, inbox, letters], tags_ru: [почта, письма, имейл, входящие]}
+  read: {sensitive_output: true}
+  attachment: {sensitive_output: true, long_running: true}
+events:
+  - type: mail.received
+    sensitive: true
+    schema:
+      type: object
+      properties:
+        mailbox: {type: string, maxLength: 200}
+        uid: {type: integer}
+        from: {type: string, maxLength: 200}
+        subject: {type: string, maxLength: 200}
+        preview: {type: string, maxLength: 280}
+account_kind: mailbox
+requires_core: ">=0.1,<1"
+placement: server

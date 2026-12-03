@@ -1,0 +1,49 @@
+schema: selfmcp.connector/v1
+id: fx-burst
+title: Event burst fixture
+description: Test-only service connector that emits declared events on request, fast and large.
+version: 0.1.0
+publisher: {name: SelfMCP project fixtures}
+instances: multiple
+source:
+  kind: local
+  path: connectors/_fixtures/event-burst
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint:
+  command: python
+  args: ["-m", "selfmcp_fx_burst", "--autostart-count", "{config.autostart_count}",
+         "--autostart-size", "{config.autostart_size}", "--autostart-rate", "{config.autostart_rate}"]
+config:
+  type: object
+  properties:
+    autostart_count: {type: integer, title: "Events to emit at start", default: 0, minimum: 0, maximum: 1000000}
+    autostart_size: {type: integer, title: "Padding bytes per event", default: 64, minimum: 0, maximum: 16000}
+    autostart_rate: {type: integer, title: "Events per second (0 = as fast as possible)", default: 0, minimum: 0}
+  required: []
+auth:
+  - {kind: none}
+run:
+  mode: service
+  limits: {memory_mb: 64, cpus: 0.25, pids: 32}
+network: {egress: none}
+effects:
+  read: [emitted]
+  write: [burst]
+events:
+  - type: burst.tick
+    sensitive: false
+    schema:
+      type: object
+      properties:
+        n: {type: integer}
+        pad: {type: string, maxLength: 16000}
+  - type: burst.note
+    sensitive: true
+    schema:
+      type: object
+      properties:
+        preview: {type: string, maxLength: 280}
+requires_core: ">=0.1,<1"
+placement: server

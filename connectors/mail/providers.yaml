@@ -1,0 +1,63 @@
+# Mail provider presets (ARCH §4.15). Public server settings only; no accounts.
+# The connector uses a preset to fill ports and SMTP TLS mode left at "auto"/0, to check
+# that the typed hosts belong to the chosen provider, and to say whether the provider
+# offers OAuth (flow in M3) or needs an app password.
+#
+# Hosts stay in the instance config (`imap_host`, `smtp_host`) because egress is declared
+# as `{config.imap_host}` / `{config.smtp_host}`: each instance can reach only its own
+# mail servers, and changing a host is an egress change the owner reviews (ARCH §4.8).
+#
+# Fields: imap {host, port}; smtp {host, port, security: ssl | starttls};
+# host_suffixes: typed hosts must end with one of these; oauth: provider supports
+# XOAUTH2; app_password: provider needs an app password when 2-step login is on.
+schema: selfmcp.mail-providers/v1
+providers:
+  gmail:
+    title: Gmail
+    imap: {host: imap.gmail.com, port: 993}
+    smtp: {host: smtp.gmail.com, port: 465, security: ssl}
+    host_suffixes: [.gmail.com]
+    oauth: true
+    app_password: true
+  outlook:
+    title: Outlook.com / Microsoft 365
+    imap: {host: outlook.office365.com, port: 993}
+    smtp: {host: smtp.office365.com, port: 587, security: starttls}
+    host_suffixes: [.office365.com, .outlook.com]
+    oauth: true
+    app_password: false
+  icloud:
+    title: iCloud Mail
+    imap: {host: imap.mail.me.com, port: 993}
+    smtp: {host: smtp.mail.me.com, port: 587, security: starttls}
+    host_suffixes: [.mail.me.com]
+    oauth: false
+    app_password: true
+  yahoo:
+    title: Yahoo Mail
+    imap: {host: imap.mail.yahoo.com, port: 993}
+    smtp: {host: smtp.mail.yahoo.com, port: 465, security: ssl}
+    host_suffixes: [.mail.yahoo.com]
+    oauth: false
+    app_password: true
+  fastmail:
+    title: Fastmail
+    imap: {host: imap.fastmail.com, port: 993}
+    smtp: {host: smtp.fastmail.com, port: 465, security: ssl}
+    host_suffixes: [.fastmail.com]
+    oauth: false
+    app_password: true
+  yandex:
+    title: Yandex Mail
+    imap: {host: imap.yandex.com, port: 993}
+    smtp: {host: smtp.yandex.com, port: 465, security: ssl}
+    host_suffixes: [.yandex.com, .yandex.ru]
+    oauth: false
+    app_password: true
+  mailru:
+    title: Mail.ru
+    imap: {host: imap.mail.ru, port: 993}
+    smtp: {host: smtp.mail.ru, port: 465, security: ssl}
+    host_suffixes: [.mail.ru]
+    oauth: false
+    app_password: true

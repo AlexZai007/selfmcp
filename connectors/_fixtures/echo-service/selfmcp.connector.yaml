@@ -1,0 +1,40 @@
+schema: selfmcp.connector/v1
+id: fx-echo
+title: Echo fixture
+description: Test-only connector. Echoes text, adds numbers, counts calls in a volume.
+version: 0.1.0
+publisher: {name: SelfMCP project fixtures}
+instances: multiple
+source:
+  kind: local
+  path: connectors/_fixtures/echo-service
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint:
+  command: python
+  args: ["-m", "selfmcp_fx_echo", "--greeting", "{config.greeting}", "--state-dir", "/var/lib/connector"]
+config:
+  type: object
+  properties:
+    greeting: {type: string, title: "Greeting", default: "hello", maxLength: 40}
+  required: []
+secrets:
+  - {name: token, label: "Test token (optional)", inject: env, env: FX_ECHO_TOKEN, required: false}
+auth:
+  - {kind: none}
+run:
+  mode: on_demand
+  limits: {memory_mb: 96, cpus: 0.25, pids: 32}
+  idle_stop_min: 1
+volumes:
+  - {name: state, path: /var/lib/connector, size_mb: 5, backup: false}
+network: {egress: none}
+effects:
+  read: [echo, add, slow, greet, token_fingerprint, counter_get]
+  write: [counter_increment]
+  # note_send is deliberately unlisted: unlisted tools are `send`
+tool_hints:
+  slow: {long_running: true}
+requires_core: ">=0.1,<1"
+placement: server

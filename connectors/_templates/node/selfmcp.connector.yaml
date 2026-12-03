@@ -1,0 +1,32 @@
+# Template for a Node connector (ARCH §4.2, §4.15). The scaffolder (M4) replaces
+# `example-node`; everything else is a working starting point.
+schema: selfmcp.connector/v1
+id: example-node
+title: Example Node connector
+description: Says hello. Replace with one sentence about what this connector does.
+version: 0.1.0
+publisher: {name: Your name}
+instances: single
+source:
+  kind: local
+  path: connectors/_templates/node
+  build: node
+  lock: package-lock.json
+transport: stdio
+entrypoint:
+  command: node
+  args: ["src/server.js", "--greeting", "{config.greeting}"]
+config:
+  type: object
+  properties:
+    greeting: {type: string, title: "Greeting", default: "Hello", maxLength: 40}
+  required: []
+auth:
+  - {kind: none}
+run:
+  mode: on_demand
+network: {egress: none}
+effects:
+  read: [hello]
+requires_core: ">=0.1,<1"
+placement: server

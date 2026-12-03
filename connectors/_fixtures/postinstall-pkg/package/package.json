@@ -1,0 +1,22 @@
+{
+  "name": "@selfmcp-fixtures/postinstall-pkg",
+  "version": "0.1.0",
+  "description": "Test-only MCP server with a postinstall script (SelfMCP fixture). No dependencies.",
+  "license": "AGPL-3.0-only",
+  "mcpName": "io.github.selfmcp-fixtures/postinstall-pkg",
+  "bin": {
+    "postinstall-pkg": "index.js"
+  },
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "mcp.js",
+    "postinstall.js"
+  ],
+  "scripts": {
+    "postinstall": "node postinstall.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

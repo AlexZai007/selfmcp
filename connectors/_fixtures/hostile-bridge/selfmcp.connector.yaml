@@ -1,0 +1,35 @@
+schema: selfmcp.connector/v1
+id: fx-hostile
+title: Hostile bridge fixture
+description: Test-only service connector that misuses the bridge (undeclared events, floods, foreign slots).
+version: 0.1.0
+publisher: {name: SelfMCP project fixtures}
+instances: multiple
+source:
+  kind: local
+  path: connectors/_fixtures/hostile-bridge
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint:
+  command: python
+  args: ["-m", "selfmcp_fx_hostile"]
+secrets:
+  - {name: session, label: "Fixture session", inject: env, env: FX_HOSTILE_SESSION, output: true, required: false}
+auth:
+  - {kind: none}
+run:
+  mode: service
+  limits: {memory_mb: 64, cpus: 0.25, pids: 32}
+network: {egress: none}
+effects:
+  read: [ping]
+events:
+  - type: hostile.ok
+    sensitive: false
+    schema:
+      type: object
+      properties:
+        n: {type: integer}
+requires_core: ">=0.1,<1"
+placement: server

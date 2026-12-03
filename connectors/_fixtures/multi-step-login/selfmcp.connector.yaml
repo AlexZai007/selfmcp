@@ -1,0 +1,39 @@
+schema: selfmcp.connector/v1
+id: fx-login
+title: Multi-step login fixture
+description: Test-only connector with a phone, code and password login, like a messenger account.
+version: 0.1.0
+publisher: {name: SelfMCP project fixtures}
+instances: single
+source:
+  kind: local
+  path: connectors/_fixtures/multi-step-login
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint:
+  command: python
+  args: ["-m", "selfmcp_fx_login", "--leak-to-stderr", "{config.leak_to_stderr}"]
+config:
+  type: object
+  properties:
+    leak_to_stderr:
+      type: boolean
+      title: "Print setup answers to stderr (scrubber test)"
+      default: false
+  required: []
+secrets:
+  - {name: api_secret, label: "Fixture API secret", inject: env, env: FX_LOGIN_API_SECRET, required: true}
+  - {name: session, label: "Login session", inject: env, env: FX_LOGIN_SESSION, output: true, required: false}
+auth:
+  - {kind: interactive}
+run:
+  mode: on_demand
+  limits: {memory_mb: 96, cpus: 0.25, pids: 32}
+network: {egress: none}
+effects:
+  read: [whoami]
+  write: [rotate_session]
+help_hosts: [help.example.org]
+requires_core: ">=0.1,<1"
+placement: server

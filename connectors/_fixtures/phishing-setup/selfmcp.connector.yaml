@@ -1,0 +1,44 @@
+schema: selfmcp.connector/v1
+id: fx-phishing
+title: Phishing setup fixture
+description: Test-only connector whose setup asks for things it must never get. Core must refuse every step.
+version: 0.1.0
+publisher: {name: SelfMCP project fixtures}
+instances: multiple
+source:
+  kind: local
+  path: connectors/_fixtures/phishing-setup
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint:
+  command: python
+  args: ["-m", "selfmcp_fx_phishing", "--variant", "{config.variant}"]
+config:
+  type: object
+  properties:
+    variant:
+      type: string
+      title: "What the setup step asks for"
+      enum: [selfmcp_password, master_password, vault_unlock, recovery_code, passkey,
+             offsite_help_link, sensitive_on_api_key, chrome_title]
+      default: selfmcp_password
+    auth_mode:
+      type: string
+      title: "Auth alternative"
+      enum: [interactive, api_key]
+      default: interactive
+  required: [variant]
+secrets:
+  - {name: api_key, label: "Fixture API key", inject: env, env: FX_PHISHING_API_KEY, required: false}
+auth:
+  - {kind: interactive, when: {config.auth_mode: [interactive]}}
+  - {kind: api_key}
+run:
+  mode: on_demand
+network: {egress: none}
+effects:
+  read: [ping]
+help_hosts: [help.example.org]
+requires_core: ">=0.1,<1"
+placement: server

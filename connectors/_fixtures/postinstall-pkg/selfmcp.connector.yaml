@@ -1,0 +1,25 @@
+schema: selfmcp.connector/v1
+id: fx-postinstall
+title: Postinstall fixture
+description: Test-only npm package with a postinstall script. Install scripts must not run unless the owner approved them.
+version: 0.1.0
+publisher: {name: SelfMCP project fixtures}
+instances: single
+source:
+  kind: npm
+  identifier: "@selfmcp-fixtures/postinstall-pkg"
+  version: 0.1.0
+  install_scripts: false
+transport: stdio
+entrypoint:
+  command: postinstall-pkg
+  args: []
+auth:
+  - {kind: none}
+run:
+  mode: on_demand
+network: {egress: none}
+effects:
+  read: [postinstall_status, echo]
+requires_core: ">=0.1,<1"
+placement: server
