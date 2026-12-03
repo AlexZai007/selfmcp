@@ -31,4 +31,4 @@ def test_memory_mode_app_lifespan(tmp_path, monkeypatch):
     assert isinstance(svc.outbox, OutboxService)
     assert isinstance(svc.calllog, MemoryCallLog)
     assert svc.secrets is not None
-    assert {n for _, n in app.state.ctx.cli_groups} == {"calllog", "outbox", "upstream"}
+    assert {n for _, n in app.state.ctx.cli_groups} == {"calllog", "outbox", "upstream", "inbox"}

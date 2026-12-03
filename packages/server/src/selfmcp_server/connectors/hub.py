@@ -115,12 +115,18 @@ class ConnectorHub:
         self.sync = sync
         self.interval_s = interval_s
         self.pinned = pinned  # tests: a PinnedTransport with a fake resolver
+        # -> the gateway's ElicitRelay (upstream questions -> Inbox, ADR 0036); set by
+        # ``register``. None = upstreams cannot ask (CLI runs, tests without a gateway).
+        self.relay: Callable[[], Any] | None = None
         self._providers: dict[str, ConnectorInstanceProvider] = {}
         self._built: dict[str, str] = {}  # instance id -> config/manifest the provider has
         self._gone: set[str] = set()  # removed instances whose provider was dropped
         self._seen: dict[str, tuple[str, str, str | None]] = {}
         self._task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
+
+    def _relay(self) -> Any:
+        return self.relay() if self.relay is not None else None
 
     def providers(self) -> list[ToolProvider]:
         return list(self._providers.values())
@@ -173,7 +179,8 @@ class ConnectorHub:
                     if inst.id in self._providers:
                         self._seen.pop(inst.id, None)  # rebuilt: list it again
                     self._providers[inst.id] = ConnectorInstanceProvider(
-                        self.registry, inst, conn, inner, base_url=self.base_url)
+                        self.registry, inst, conn, inner, base_url=self.base_url,
+                        relay=self._relay)
                     self._built[inst.id] = built
                 if self._seen.get(inst.id) != sig:
                     self._seen[inst.id] = sig

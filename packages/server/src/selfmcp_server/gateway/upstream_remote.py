@@ -133,8 +133,8 @@ class RemoteUpstream:
         self._header_cache = None
 
     @asynccontextmanager
-    async def _client(self, *, read_timeout: float,
-                      message_handler: Any = None) -> AsyncIterator[Client]:
+    async def _client(self, *, read_timeout: float, message_handler: Any = None,
+                      elicitation_callback: Any = None) -> AsyncIterator[Client]:
         headers = await self._headers()
         timeout = httpx2.Timeout(self.connect_timeout_s, read=read_timeout)
         extra: dict[str, Any] = {}
@@ -145,7 +145,8 @@ class RemoteUpstream:
                             client_info=mcp_types.Implementation(name="selfmcp-gateway",
                                                                  version=__version__),
                             read_timeout_seconds=read_timeout, cache=None,
-                            message_handler=message_handler)
+                            message_handler=message_handler,
+                            elicitation_callback=elicitation_callback)
             async with client:
                 self.protocol_version = client.protocol_version
                 yield client
@@ -195,8 +196,16 @@ class RemoteUpstream:
     async def call(self, name: str, args: dict[str, Any], ctx: CallContext) -> ToolResult:
         if not self.breaker.allow():
             raise UpstreamUnavailable(f"upstream {self.namespace} is unavailable (circuit open)")
+        # Upstream questions go to the owner's Inbox (ADR 0036): with a session for this
+        # call the client declares elicitation and answers through it; without one the
+        # upstream is told the client cannot be asked, as before.
+        from selfmcp_server.gateway.elicit_relay import current_session
+
+        session = current_session.get()
         try:
-            async with self._client(read_timeout=self.call_timeout_s) as c:
+            async with self._client(
+                    read_timeout=self.call_timeout_s,
+                    elicitation_callback=session.callback if session else None) as c:
                 r = await c.call_tool(name, args)
         # A header secret that cannot be resolved (vault locked, not bound) is not an
         # upstream failure: no breaker count, and the caller maps it to vault_locked/denied.

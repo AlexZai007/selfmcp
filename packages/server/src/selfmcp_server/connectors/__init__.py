@@ -139,6 +139,13 @@ def make_register(*, settings: ConnectorsSettings | None = None,
                 return await fn(uid) if fn is not None else None
 
             hub.sync = sync
+
+            def relay() -> Any:
+                from selfmcp_server.gateway.elicit_relay import get_relay
+
+                return get_relay(ctx)
+
+            hub.relay = relay
             ctx.on_startup(_start_hub(hub, ctx))
             ctx.on_shutdown(hub.stop)
         if mod.runner is not None:

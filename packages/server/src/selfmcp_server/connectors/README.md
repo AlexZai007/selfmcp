@@ -20,6 +20,7 @@ proposals, review, `__setup`, events and rules (ARCH §4, ADR 0017, 0020, 0027).
 - `runner.RunnerOrchestrator` (lifecycle port over the orchestrator + bridge socket) and
   `hub.ConnectorHub` (instances served to the gateway; `add_remote` = F7 alias), ADR 0032;
   remotes connect through `remote_net.PinnedTransport` (SSRF guard, ADR 0033).
+- `notify/` (opt-in sinks, `notify-*` CLI, own README), `export_cli.py` (`export`), M2b.
 - Ports in `ports.py`; stores: memory or Postgres (`store.py`); settings
   `SELFMCP_CONNECTORS_{STORE,ORCHESTRATOR_URL,SOURCES_DIR,SERVICE_BUDGET_MB,...}`.
 

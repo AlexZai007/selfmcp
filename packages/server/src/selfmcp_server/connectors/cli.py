@@ -18,7 +18,9 @@ import typer
 
 from selfmcp_core.contracts.connectors import ConnectorError, UpdateProposal
 from selfmcp_server.connectors.elicitation import setup_url
+from selfmcp_server.connectors.export_cli import add_export_command
 from selfmcp_server.connectors.module import ConnectorModule
+from selfmcp_server.connectors.notify.cli import add_notify_commands
 from selfmcp_server.connectors.registry import ReviewChoices
 
 Source = Callable[[], AbstractAsyncContextManager[ConnectorModule]]
@@ -168,10 +170,19 @@ def build_connector_cli(source: Source) -> typer.Typer:
         run(go)
 
     @app.command("rule-add")
-    def rule_add(instance: str, event_type: str) -> None:
-        """Notify the owner (log sink in M2a) about one event type of one instance."""
+    def rule_add(instance: str, event_type: str,
+                 sink: Annotated[list[str] | None, typer.Option(
+                     help="Also deliver to this enabled notify sink (instance id), "
+                          "repeatable")] = None) -> None:
+        """Notify the owner about one event type of one instance: always the server log,
+        plus every ``--sink`` instance (it must be able to deliver notifications)."""
         async def go(mod: ConnectorModule) -> None:
-            rule = await mod.rules.add(instance, event_type)
+            sinks = ["log"]
+            for target in sink or []:
+                if mod.notify is None:
+                    raise ConnectorError("notify sinks are not available in this build")
+                sinks.append(await mod.notify.rule_sink(target))
+            rule = await mod.rules.add(instance, event_type, sinks=tuple(sinks))
             _out({"rule": str(rule.id), "instance": instance, "type": event_type,
                   "sinks": list(rule.sinks)})
         run(go)
@@ -231,4 +242,11 @@ def build_connector_cli(source: Source) -> typer.Typer:
             _out({"instance": instance, "state": "removed"})
         run(go)
 
+    def notify_of(mod: ConnectorModule) -> Any:
+        if mod.notify is None:
+            raise ConnectorError("notify sinks are not available in this build")
+        return mod.notify
+
+    add_notify_commands(app, lambda fn: run(lambda mod: fn(notify_of(mod))), _out)
+    add_export_command(app, run)  # ``export <id> --server-json`` (M2b WS-Export)
     return app

@@ -5,7 +5,8 @@
 # test stack up (compose.test incl. the `registries` profile), unit tests of `packages`
 # and `connectors` natively with the Postgres-backed tests required, `db upgrade` +
 # `db check`, the same unit tests in a python:3.12 Linux container (against the same
-# test DB), integration `-m "m1 or m2a"`. Every step runs even if an earlier one fails;
+# test DB), integration `-m "m1 or m2a or m2b"`, and the Telegram connector in its own
+# locked environment (mypy strict + its tests with Telethon). Every step runs even if an earlier one fails;
 # logs and a summary go to build/ci-local/. Windows is never run here (owner-blocked: B1
 # GitHub CI, B7 Windows machine) and the summary says so. Only the compose services this
 # script started are stopped at the end.
@@ -115,7 +116,7 @@ unit_linux() {
 }
 
 integration() {
-  env "${DB_ENV[@]}" $UV run pytest tests/integration -m "m1 or m2a" -q -p no:cacheprovider
+  env "${DB_ENV[@]}" $UV run pytest tests/integration -m "m1 or m2a or m2b" -q -p no:cacheprovider
 }
 
 step lint        $UV run ruff check .
@@ -127,6 +128,8 @@ step db-check    db_check
 step unit-native unit_native
 step unit-linux  unit_linux
 step integration integration
+step tg-typecheck make --no-print-directory telegram-typecheck UV="$UV"
+step tg-own      make --no-print-directory telegram-test-own UV="$UV"
 stack_down
 
 printf '%-14s not run (B1/B7: no GitHub CI run, no Windows machine)\n' "windows" \

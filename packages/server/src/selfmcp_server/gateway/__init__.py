@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from selfmcp_core.contracts import SecretResolver
+from selfmcp_server.gateway import elicit_relay
 from selfmcp_server.gateway.dispatch import Deps, GatewayDispatcher
 from selfmcp_server.gateway.jobs import JobManager
 from selfmcp_server.gateway.registry import GatewayRegistry
@@ -54,8 +55,24 @@ def build_gateway(ctx: AppContext, *, store: GatewayStore,
     jobs = JobManager(store, soft_deadline_s=mine.soft_deadline_s,
                       hard_timeout_s=mine.hard_timeout_s, ttl=timedelta(seconds=mine.job_ttl_s),
                       clock=ctx.clock)
+    def on_draft() -> Any:
+        # notify sinks live in the connectors module (ADR 0035); absent in builds without it
+        try:
+            from selfmcp_server.connectors import get_module
+
+            notify = get_module(ctx).notify
+        except (ImportError, KeyError):
+            return None
+        if notify is None:
+            return None
+
+        async def hook(draft_id: str, preview: str, instance_id: str) -> None:
+            await notify.draft_created(draft_id, preview=preview, about=instance_id)
+
+        return hook
+
     deps = Deps(catalog=lambda: svc.require("catalog"), calllog=lambda: svc.calllog,
-                secrets=secrets, outbox=lambda: svc.outbox)
+                secrets=secrets, outbox=lambda: svc.outbox, on_draft=on_draft)
     dispatcher = GatewayDispatcher(deps, registry, jobs,
                                    hasher=lambda: args_hasher(ctx.settings),
                                    max_result_bytes=mine.max_result_bytes, clock=ctx.clock)
@@ -85,6 +102,7 @@ def register(ctx: AppContext) -> None:
         ctx.provide("secrets", dev_secret_resolver(
             mine.secrets_file or ctx.settings.secrets_dir / "dev.env"))
     ctx.add_cli(build(ctx, lambda: gw.registry), "upstream")
+    elicit_relay.register(ctx)  # ``selfmcp inbox ...`` (M2b WS-Relay, ADR 0036)
 
     async def startup() -> None:
         try:
@@ -93,6 +111,7 @@ def register(ctx: AppContext) -> None:
             log.exception("gateway: registry start failed; upstreams load on first use")
 
     async def shutdown() -> None:
+        await gw.dispatcher.drain_notices()
         await gw.registry.stop()
         await gw.jobs.shutdown()
 

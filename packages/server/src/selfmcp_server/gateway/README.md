@@ -16,6 +16,8 @@ Interface (slots provided by `register(ctx)`): `dispatcher` (`GatewayDispatcher`
   (F2); `check_process_model` refuses `SELFMCP_WEB_WORKERS>1`; jobs cancelled at shutdown
   and pre-boot `running` jobs read as `interrupted` (F3).
 - `store.py` — `upstream`/`job` rows (Postgres) or in-memory.
+- `elicit_relay.py` — upstream questions go to the owner's Inbox (ADR 0036, 0039);
+  CLI `selfmcp inbox list|show|answer|decline|relay`. New drafts are reported to notify sinks.
 Settings: `SELFMCP_GATEWAY_*` (`settings.py`); M1 secrets file `<data_dir>/secrets/dev.env`.
 CLI: `selfmcp upstream add-remote --ns fx --url URL [--header NAME=secret:REF]
 [--read GLOB] [--write GLOB] [--send GLOB] [--secret-slot TOOL:/ptr]`, `upstream list|sync`.

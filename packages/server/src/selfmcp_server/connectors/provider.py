@@ -13,9 +13,9 @@ and adds what the lifecycle owns:
 from __future__ import annotations
 
 import fnmatch
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from selfmcp_core.contracts.connectors import ConnectorRecord, InstanceRecord, is_reserved_tool
 from selfmcp_core.contracts.dispatch import CallContext
@@ -50,8 +50,10 @@ class ConnectorInstanceProvider:
     kind: Literal["connector"] = "connector"
 
     def __init__(self, registry: ConnectorService, inst: InstanceRecord,
-                 conn: ConnectorRecord, inner: ToolProvider, *, base_url: str) -> None:
+                 conn: ConnectorRecord, inner: ToolProvider, *, base_url: str,
+                 relay: Callable[[], Any] | None = None) -> None:
         self.registry = registry
+        self.relay = relay  # -> gateway ``ElicitRelay`` or None (upstream questions)
         self.inner = inner
         self.base_url = base_url
         self._inst = inst
@@ -120,15 +122,29 @@ class ConnectorInstanceProvider:
             if await self.registry.hold(inst.id) is not None:
                 return held_result(inst)
             return setup_link_result(inst, self.base_url)
-        return await self.inner.call(name, args, ctx)
+        relay = self.relay() if self.relay is not None else None
+        if relay is None:
+            return await self.inner.call(name, args, ctx)
+        # Upstream-initiated questions go to the owner's Inbox, never to the model
+        # (ARCH §4.6, ADR 0036). ``self`` is the instance view: id, title, derived trust.
+        from selfmcp_server.gateway.elicit_relay import current_session
+
+        session = relay.session(self, name, args, ctx)
+        token = current_session.set(session)
+        try:
+            result = await self.inner.call(name, args, ctx)
+        except BaseException:
+            await session.settle()  # answers handed to a failed call wait for the retry
+            raise
+        finally:
+            current_session.reset(token)
+        return cast(ToolResult, await session.finish(result))
 
     def on_tools_changed(self, cb: ToolsChangedCallback) -> None:
         self.inner.on_tools_changed(cb)
 
 
 if TYPE_CHECKING:  # static conformance (mypy)
-    from typing import cast
-
     from selfmcp_core.contracts.tools import ConnectorToolProvider
 
     _p: ConnectorToolProvider = cast(ConnectorInstanceProvider, None)

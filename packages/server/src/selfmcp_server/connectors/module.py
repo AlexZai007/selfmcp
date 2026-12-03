@@ -20,6 +20,8 @@ from selfmcp_server.connectors.bridge import BridgeGateway
 from selfmcp_server.connectors.elicitation import RequestStateCodec, Signer
 from selfmcp_server.connectors.events import EventCollector, EventsProvider, NotificationRules
 from selfmcp_server.connectors.hub import ConnectorHub
+from selfmcp_server.connectors.notify import NotifyService
+from selfmcp_server.connectors.notify import attach as attach_notify
 from selfmcp_server.connectors.ports import (
     BridgeEvents,
     DeriveTrust,
@@ -121,6 +123,7 @@ class ConnectorModule:
     runner: RunnerOrchestrator | None = None
     sources: LocalSources | None = None
     parse_manifest: ParseManifest | None = None
+    notify: NotifyService | None = None  # opt-in sinks (M2b, ADR 0035); set by build_module
 
 
 def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Cipher,
@@ -184,11 +187,17 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
                         server_hosts=server_hosts, clock=clock)
     rules = NotificationRules(store, registry, scrubber=scrubber)
 
+    notify_holder: dict[str, NotifyService] = {}
+
     async def notify_owner(upstream_id: str, text: str) -> None:
-        # M2a owner channel = the built-in log sink (messenger sinks arrive in M2b)
+        # The reason stays in the server log; enabled sinks only learn that the instance
+        # needs attention (core-written title + setup link, ADR 0035).
         sink = rules.sinks.get("log")
         if sink is not None:
             await sink.send("SelfMCP", policy.defang_urls(scrubber.scrub(upstream_id, text)))
+        svc = notify_holder.get("s")
+        if svc is not None:
+            await svc.connector_error(upstream_id)
 
     events = EventCollector(registry, event_store, scrubber=scrubber, clock=clock, rules=rules,
                             notify_owner=notify_owner)
@@ -202,12 +211,15 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
     if drafts is not None and infer is not None and parse_manifest is not None:
         review = ReviewBackend(registry, drafts, infer=infer, parse_manifest=parse_manifest,
                                prober=prober, owner_items=secret_store, clock=clock)
-    return ConnectorModule(registry=registry, scrubber=scrubber, secrets=secret_store,
-                           setup=setup, events=events, rules=rules, bridge=bridge,
-                           review=review, codec=RequestStateCodec(signer, clock),
-                           events_provider=EventsProvider(events), base_url=base_url,
-                           hub=hub, runner=runner, sources=sources,
-                           parse_manifest=parse_manifest)
+    module = ConnectorModule(registry=registry, scrubber=scrubber, secrets=secret_store,
+                             setup=setup, events=events, rules=rules, bridge=bridge,
+                             review=review, codec=RequestStateCodec(signer, clock),
+                             events_provider=EventsProvider(events), base_url=base_url,
+                             hub=hub, runner=runner, sources=sources,
+                             parse_manifest=parse_manifest)
+    module.notify = notify_holder["s"] = attach_notify(module, caller=orchestrator,
+                                                       clock=clock)
+    return module
 
 
 def sql_stores(engine: Callable[[], AsyncEngine],

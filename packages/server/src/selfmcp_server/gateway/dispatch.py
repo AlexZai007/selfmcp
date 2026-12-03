@@ -11,12 +11,13 @@ app runs one worker. ``check_process_model`` refuses ``SELFMCP_WEB_WORKERS > 1``
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -111,6 +112,9 @@ class Deps:
     calllog: Callable[[], CallLog | None]
     secrets: Callable[[], SecretResolver | None]
     outbox: Callable[[], Outbox | None]
+    # Owner notification about a new draft (notify sinks, ADR 0035): called in the
+    # background with (draft id, raw preview, instance id); it decides per sink what to send.
+    on_draft: Callable[[], Callable[[str, str, str], Awaitable[Any]] | None] = lambda: None
 
 
 class GatewayDispatcher:
@@ -130,6 +134,33 @@ class GatewayDispatcher:
         self.max_result_bytes = max_result_bytes
         self.clock = clock
         self.scrubber = scrubber or default_scrubber
+        self._notices: set[asyncio.Task[Any]] = set()
+
+    def _draft_notice(self, draft_id: str, entry: CatalogEntry, args: dict[str, Any]) -> None:
+        """Tell the owner's notify sinks about a new draft without holding the call: a slow
+        sink must not delay the model-facing "not sent yet" answer, and a failing one must
+        not fail it."""
+        hook = self.deps.on_draft()
+        if hook is None:
+            return
+        preview = f"{entry.exposed_name}: " + json.dumps(args, ensure_ascii=False,
+                                                         sort_keys=True, default=str)[:2000]
+
+        async def go() -> None:
+            try:
+                await hook(draft_id, self.scrubber.scrub(preview), entry.upstream_id)
+            except Exception:
+                log.warning("draft notification failed", exc_info=True,
+                            extra={"fields": {"draft_id": draft_id}})
+
+        task = asyncio.get_running_loop().create_task(go(), name="draft-notice")
+        self._notices.add(task)
+        task.add_done_callback(self._notices.discard)
+
+    async def drain_notices(self) -> None:
+        """Wait for draft notifications still in flight (shutdown, tests)."""
+        if self._notices:
+            await asyncio.gather(*list(self._notices), return_exceptions=True)
 
     # ------------------------------------------------------------ result shaping
     def finalize(self, r: ToolResult) -> ToolResult:
@@ -282,6 +313,7 @@ class GatewayDispatcher:
                                    "available. Nothing was sent."), "denied"), entry,
                     "outbox_unavailable")
         draft = await outbox.create_draft(entry, args, ctx)
+        self._draft_notice(draft.id, entry, args)
         return (outcome(pending_result(draft), "pending_confirmation", draft_id=draft.id),
                 entry, None)
 
