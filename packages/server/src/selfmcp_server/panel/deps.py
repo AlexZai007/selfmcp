@@ -1,0 +1,129 @@
+"""What the panel consumes. Every dependency is optional: a screen whose backend is not
+wired says so instead of failing, so the panel runs against fakes, against a partly
+integrated app and against the full one (PLAN M3 "Consume other WS through fakes")."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+from uuid import UUID
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from selfmcp_core.clock import Clock, system_clock
+from selfmcp_core.contracts.approvals import ApprovalService
+from selfmcp_core.contracts.devices import DeviceRegistry
+from selfmcp_core.contracts.inbox import Inbox, TaintTracker
+from selfmcp_core.contracts.panel import PanelSessions
+from selfmcp_core.contracts.vault import VaultClient
+
+if TYPE_CHECKING:
+    from selfmcp_server.connectors.module import ConnectorModule
+    from selfmcp_server.gateway.elicit_relay import ElicitRelay
+    from selfmcp_server.panel.push import PushService
+
+
+class PanelSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SELFMCP_PANEL_", env_file=None,
+                                      extra="ignore", frozen=True)
+
+    enabled: bool = True
+    catalog_dir: Path | None = None  # curated manifests (M4); default <repo>/catalog/connectors
+    push: bool = True  # Web Push sink (needs https and an installed PWA to be useful)
+    # Extra push service host suffixes, comma separated (the built-in list covers the
+    # browser vendors' services).
+    push_hosts: str = ""
+    max_paste_chars: int = 20_000
+
+
+class OwnerLogin(Protocol):
+    """Password + TOTP check of the owner (the fallback factor, ARCH §5.4)."""
+
+    def throttled(self, ip: str) -> float: ...  # seconds to wait; 0 = go on
+    async def verify(self, password: str, totp: str, *, ip: str) -> UUID | None: ...
+
+
+@dataclass(frozen=True)
+class ConnectionView:
+    id: UUID
+    label: str
+    family: str
+    mode: str
+    scopes: tuple[str, ...]
+    created_at: datetime
+    device_id: UUID | None = None
+    upstream_allow: tuple[str, ...] | None = None
+    last_used_at: datetime | None = None
+    last_ip: str | None = None
+    revoked_at: datetime | None = None
+
+
+class Connections(Protocol):
+    async def list(self) -> Sequence[ConnectionView]: ...
+    async def revoke(self, connection_id: UUID) -> bool: ...
+    # Optional: ``async def set_scopes(connection_id, scopes) -> bool`` (preset change).
+
+
+@dataclass(frozen=True)
+class ActivityRow:
+    ts: datetime
+    tool: str
+    status: str
+    client_family: str
+    upstream: str | None = None
+    connection_id: UUID | None = None
+    device_id: UUID | None = None
+    duration_ms: int = 0
+    error_code: str | None = None
+    draft_id: str | None = None
+    note_commit: str | None = None
+
+
+@dataclass(frozen=True)
+class ActivityStats:
+    since: datetime
+    total: int = 0
+    top_tools: Sequence[dict[str, Any]] = ()  # tool, calls, errors
+    errors: Sequence[dict[str, Any]] = ()  # status, error_code, tool, n
+    by_family: Sequence[dict[str, Any]] = ()  # client_family, calls, p50_ms, p95_ms
+
+
+class ActivitySource(Protocol):
+    async def recent(self, *, limit: int = 50,
+                     before: datetime | None = None) -> Sequence[ActivityRow]: ...
+    async def stats(self, since: datetime) -> ActivityStats: ...
+
+
+@dataclass(frozen=True)
+class CatalogItem:
+    id: str
+    title: str
+    description: str = ""
+
+
+class CatalogSource(Protocol):
+    async def entries(self) -> Sequence[CatalogItem]: ...
+
+
+@dataclass
+class PanelDeps:
+    public_url: str
+    clock: Clock = system_clock
+    settings: PanelSettings = field(default_factory=PanelSettings)
+    sessions: PanelSessions | None = None
+    login: OwnerLogin | None = None
+    approvals: ApprovalService | None = None
+    vault: VaultClient | None = None
+    inbox: Inbox | None = None
+    outbox: Any = None  # contracts.outbox.OutboxAdmin (optional ``reject``)
+    questions: ElicitRelay | None = None  # upstream elicitations (ADR 0036)
+    connectors: ConnectorModule | None = None
+    devices: DeviceRegistry | None = None
+    connections: Connections | None = None
+    taint: TaintTracker | None = None
+    activity: ActivitySource | None = None
+    catalog: CatalogSource | None = None
+    push: PushService | None = None

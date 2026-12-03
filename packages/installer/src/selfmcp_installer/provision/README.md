@@ -18,6 +18,8 @@ Interface:
   owner_bootstrap, state (`/opt/selfmcp/install-state.json`).
 - `env=fakevps` may skip only `FAKEVPS_SKIPS` and only on a container (logged); its
   test-only `overlay` files land in `<deploy_dir>/overlay/` (+ `COMPOSE_FILE`).
+- Files copied to the host always get LF line endings (`steps.unix_text`, ADR 0043), so a
+  Windows checkout with CRLF deploys the same bytes as a Linux one.
 - `write_local_env()` for Local mode. CLI: `python -m selfmcp_installer.provision
   run --config provision.yaml --password-stdin [--json]` or `local-env --state-dir ...`.
 

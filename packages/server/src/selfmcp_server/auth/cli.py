@@ -46,7 +46,11 @@ def build_token_cli(source: ServiceSource) -> typer.Typer:
         mode: Annotated[str, typer.Option(help="full | compact")] = "compact",
         expires: Annotated[str, typer.Option(help="Lifetime, e.g. 90d (max 365d)")] = "90d",
         family: Annotated[str, typer.Option(help="claude-code|claude-web|codex|other")] = "other",
-        scopes: Annotated[str, typer.Option(help="Preset: full | read-only")] = "full",
+        scopes: Annotated[str, typer.Option(help="Preset: full | read-only | custom")] = "full",
+        scope: Annotated[list[str] | None, typer.Option(
+            help="With --scopes custom: one granular scope, repeatable")] = None,
+        upstream: Annotated[list[str] | None, typer.Option(
+            help="Limit to these instance ids or namespaces, repeatable (default: all)")] = None,
         eval_run_id: Annotated[str | None, typer.Option(help="Tag calls for the eval")] = None,
         token_file: Annotated[Path | None, typer.Option(help="Write the token here (0600) "
                                                         "instead of printing it")] = None,
@@ -55,7 +59,7 @@ def build_token_cli(source: ServiceSource) -> typer.Typer:
         try:
             issued = _run(source, lambda svc: svc.create_static_token(
                 label=label, mode=mode, expires=expires, family=family, preset=scopes,
-                eval_run_id=eval_run_id))
+                eval_run_id=eval_run_id, custom_scopes=scope, upstream_allow=upstream))
         except ValueError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(2) from exc

@@ -194,7 +194,9 @@ def build_router(svc: AuthService) -> APIRouter:
 
     def render(client: ClientInfo, redirect: str, txn: str, *, preset: str, mode: str,
                label: str, error: str | None = None, status: int = 200,
-               request: Request | None = None) -> HTMLResponse:
+               request: Request | None = None,
+               picked: frozenset[str] = frozenset(),
+               upstreams: str = "") -> HTMLResponse:
         dev = consent_devices(svc)
         req = None
         if request is not None:
@@ -202,6 +204,7 @@ def build_router(svc: AuthService) -> APIRouter:
                                dev.country_lookup if dev is not None else None)
         page = consent_page(client=client, redirect_host=urlsplit(redirect).netloc, txn=txn,
                             preset=preset, mode=mode, label=label, error=error,
+                            choices=sc.CUSTOM_CHOICES, picked=picked, upstreams=upstreams,
                             official=is_official_app(client, consent_settings()),
                             devices=dev is not None, req=req,
                             ttl_min=max(1, ttl_s() // 60))
@@ -216,7 +219,7 @@ def build_router(svc: AuthService) -> APIRouter:
         page = device_picker_page(
             client=client, txn=txn, auth=auth, error=error,
             picker=await picker_model(dev.registry, client),
-            preset_label="Full assistant" if preset == "full" else "Read-only",
+            preset_label=sc.PRESET_TITLES.get(preset, preset),
             account_name=account_surface_name(), trust_as=trust,
             trust_name=FAMILY_NAMES.get(trust or "", ""))
         return html(page, status, form_target=redirect)
@@ -288,8 +291,16 @@ def build_router(svc: AuthService) -> APIRouter:
         preset = str(src.get("preset", "read-only"))
         mode = str(src.get("mode", default_mode(client.family)))
         label = (str(src.get("label") or "") or client.name).strip()[:80] or client.name
-        if preset not in sc.PRESETS or mode not in MODES:
+        if preset not in sc.CONSENT_PRESETS or mode not in MODES:
             return html(error_page("Invalid choice."), 400)
+        # Custom preset (ARCH §5.3): the scopes ticked on step 1, carried signed to step 2.
+        picked = frozenset(
+            str(v) for v in (step2.get("scopes") or () if step2 is not None
+                             else form.getlist("scope")) if isinstance(v, str))
+        # Per-connection upstream allow-list (ARCH §5.3): instance ids or namespaces typed
+        # on step 1, carried signed to step 2. Empty = every upstream.
+        upstreams_raw = (" ".join(str(v) for v in step2.get("allow") or ())
+                         if step2 is not None else field.get("upstreams", ""))[:4000]
         if field.get("action") != "approve":
             await svc.store.log_event("consent_deny", ok=True, ip=_ip(request),
                                       client_id=client.client_id)
@@ -301,8 +312,14 @@ def build_router(svc: AuthService) -> APIRouter:
 
         def again(msg: str, status: int) -> HTMLResponse:
             return render(client, redirect, txn_raw, preset=preset, mode=mode, label=label,
-                          error=msg, status=status, request=request)
+                          error=msg, status=status, request=request, picked=picked,
+                          upstreams=upstreams_raw)
 
+        try:
+            allowed = sc.consent_scopes(preset, picked)
+            upstream_allow = sc.parse_upstream_allow(upstreams_raw)
+        except sc.ScopeError as exc:
+            return again(str(exc), 400)
         ip = _ip(request)
         wait = max(svc.limits.lockout.retry_after(ip), svc.limits.login.retry_after(ip))
         if wait > 0 or not svc.limits.login.hit(ip):
@@ -323,7 +340,7 @@ def build_router(svc: AuthService) -> APIRouter:
         svc.limits.lockout.success(ip)
         await svc.store.log_event("login", ok=True, ip=ip, client_id=client.client_id)
         try:
-            granted = sc.grant(sc.PRESETS[preset], sc.parse(txn.get("sc")))
+            granted = sc.grant(allowed, sc.parse(txn.get("sc")))
         except sc.ScopeError as exc:
             return back(redirect, state, error="invalid_scope", error_description=str(exc))
         if dev is not None:
@@ -331,11 +348,13 @@ def build_router(svc: AuthService) -> APIRouter:
             auth = svc.key.sign({"typ": "consent_device", "txn": token_hash(txn_raw).hex(),
                                  "owner": str(owner.id), "nonce": secrets.token_urlsafe(12),
                                  "factor": CONSENT_FACTOR, "preset": preset, "mode": mode,
+                                 "scopes": sorted(picked), "allow": upstream_allow or [],
                                  "label": label, "exp": now_ts + PICKER_TTL_S})
             return await render_picker(client, redirect, txn_raw, auth, preset=preset)
         code = await svc.issue_code(client=client, owner=owner, redirect_uri=redirect,
                                     code_challenge=str(txn["cc"]), resource=str(txn["rs"]),
-                                    scopes=granted, label=label, mode=mode)
+                                    scopes=granted, label=label, mode=mode,
+                                    upstream_allow=upstream_allow)
         done = back(redirect, state, code=code)
         done.delete_cookie(csrf_cookie, path="/", secure=https, httponly=True,
                            samesite="strict")
@@ -369,12 +388,16 @@ def build_router(svc: AuthService) -> APIRouter:
                                        preset=preset, error=str(exc), status=400)
         trusted = bool(field.get("trust_as")) and field.get("trust_as") == can_trust_as(client)
         try:
-            granted = sc.grant(sc.PRESETS[preset], sc.parse(txn.get("sc")))
+            granted = sc.grant(sc.consent_scopes(preset, step2.get("scopes") or ()),
+                               sc.parse(txn.get("sc")))
+            upstream_allow = sc.parse_upstream_allow(
+                [str(v) for v in step2.get("allow") or ()])
         except sc.ScopeError as exc:
             return back(redirect, state, error="invalid_scope", error_description=str(exc))
         code = await svc.issue_code(client=client, owner=owner, redirect_uri=redirect,
                                     code_challenge=str(txn["cc"]), resource=str(txn["rs"]),
-                                    scopes=granted, label=label, mode=mode)
+                                    scopes=granted, label=label, mode=mode,
+                                    upstream_allow=upstream_allow)
         dev.pending.put(connection_id_for_code(token_hash(code)), ConnIdentity(
             client_verified=client.verified or trusted, device_id=device.id))
         await svc.store.log_event("consent_device", ok=True, ip=_ip(request),

@@ -1,6 +1,7 @@
 """What a principal may see of the catalog (fix F1, ARCH §5.3).
 
-The gate that decides whether a call may run (``principal_allows``) also decides what is
+The gate that decides whether a call may run (``auth.scopes.entry_allowed``: effect,
+``msg:read`` for ``sensitive_output`` tools, a tool's own scope) also decides what is
 shown: ``tools/list``, ``search_tools`` hits, ``get_tool``, capability map lines, the
 ``self://catalog`` resource and direct-name routing. A read-only connection never sees a
 write or send tool, and a connection with an upstream allow-list never sees other
@@ -17,7 +18,7 @@ from collections.abc import Iterable
 
 from selfmcp_core.contracts import CatalogEntry, Principal
 from selfmcp_core.contracts.connectors import is_reserved_tool
-from selfmcp_server.auth.scopes import principal_allows
+from selfmcp_server.auth.scopes import entry_allowed
 
 
 def upstream_allow(principal: Principal) -> frozenset[str] | None:
@@ -35,7 +36,7 @@ def can_see(principal: Principal, entry: CatalogEntry) -> bool:
         return False
     if not upstream_allowed(principal, entry.upstream_id, entry.namespace):
         return False
-    return principal_allows(principal, entry.effect, entry.namespace)
+    return entry_allowed(principal, entry)
 
 
 def visible(principal: Principal, entries: Iterable[CatalogEntry]) -> list[CatalogEntry]:

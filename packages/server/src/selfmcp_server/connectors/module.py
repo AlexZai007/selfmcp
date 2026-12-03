@@ -110,7 +110,7 @@ def real_parse_manifest() -> ParseManifest:
 class ConnectorModule:
     registry: ConnectorService
     scrubber: InstanceScrubber
-    secrets: FileSecretStore
+    secrets: Any  # FileSecretStore (M2a, no vaultd) or VaultdSecretStore (ADR 0049)
     setup: SetupDriver
     events: EventCollector
     rules: NotificationRules
@@ -124,6 +124,7 @@ class ConnectorModule:
     sources: LocalSources | None = None
     parse_manifest: ParseManifest | None = None
     notify: NotifyService | None = None  # opt-in sinks (M2b, ADR 0035); set by build_module
+    file_secrets: FileSecretStore | None = None  # the M2a file, kept for the migration
 
 
 def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Cipher,
@@ -135,8 +136,10 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
                  server_hosts: tuple[str, ...] = (), clock: Clock = system_clock,
                  runner_api: Any = None, bridge_client: BridgeAPI | None = None,
                  artifacts_file: Path | None = None, sources_dir: Path | None = None,
-                 hub_interval_s: float = 3.0,
+                 hub_interval_s: float = 3.0, vault: Any = None,
                  ) -> ConnectorModule:
+    """``vault``: a ``contracts.vault.VaultClient``. With it connector secrets live in
+    vaultd (``VaultdSecretStore``); without it in the M2a file store."""
     scrubber = InstanceScrubber(clock)
     holder: dict[str, ConnectorService] = {}
 
@@ -147,8 +150,13 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
             return frozenset(), frozenset()
         return frozenset(_input_slots(mj)), output_slot_names(mj)
 
-    secret_store = FileSecretStore(secrets_file, cipher, slots=slots, scrubber=scrubber,
-                                   clock=clock)
+    file_store = FileSecretStore(secrets_file, cipher, slots=slots, scrubber=scrubber,
+                                 clock=clock)
+    secret_store: Any = file_store
+    if vault is not None:
+        from selfmcp_server.connectors.vault_store import VaultdSecretStore
+
+        secret_store = VaultdSecretStore(vault, slots=slots, scrubber=scrubber)
     sources = LocalSources(sources_dir)
     runner: RunnerOrchestrator | None = None
     if runner_api is not None and bridge_client is not None:
@@ -216,7 +224,7 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
                              review=review, codec=RequestStateCodec(signer, clock),
                              events_provider=EventsProvider(events), base_url=base_url,
                              hub=hub, runner=runner, sources=sources,
-                             parse_manifest=parse_manifest)
+                             parse_manifest=parse_manifest, file_secrets=file_store)
     module.notify = notify_holder["s"] = attach_notify(module, caller=orchestrator,
                                                        clock=clock)
     return module

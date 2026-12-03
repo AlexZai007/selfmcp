@@ -16,7 +16,10 @@ A connector that asks *us* a question (``elicitation/create`` mid-call, or an
   owner sees a closed "asked during a guest call" entry (guest elicitation: M7);
 * relay to the AI client as form elicitation exists only for ``first_party``/``curated``
   instances whose owner turned it on, is labelled with the instance title and bound to
-  principal + connection by a signed ``requestState`` (IMP-7).
+  principal + connection by a signed ``requestState`` (IMP-7). ``finish`` then returns the
+  Inbox notice *and* ``ToolResult.input_required``; the front asks the client and retries
+  the call with ``CallContext.input_response`` (ADR 0044). The question stays in the
+  Inbox either way, so a client that drops the request loses nothing.
 
 Transport wiring: build one ``ElicitSession`` per upstream call, pass ``session.callback``
 as the SDK client's ``elicitation_callback`` (or feed raw params to ``session.on_elicit``)
@@ -49,7 +52,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from selfmcp_core.clock import Clock, system_clock
 from selfmcp_core.contracts.auth import Principal
 from selfmcp_core.contracts.dispatch import CallContext
-from selfmcp_core.contracts.tools import ToolResult
+from selfmcp_core.contracts.tools import InputRequest, InputResponse, ToolResult
 from selfmcp_core.db.models import SettingRow
 from selfmcp_core.scrub import Scrubber, default_scrubber
 from selfmcp_server.connectors.policy import SetupTextRejected, check_setup_text
@@ -106,6 +109,9 @@ _SENSITIVE = re.compile(
 
 
 # ------------------------------------------------------------------ errors
+
+DECIDED = ("answered", "declined")  # the owner chose; not yet handed to the upstream
+
 
 class RelayError(Exception):
     code = "elicit_error"
@@ -725,25 +731,46 @@ class ElicitRelay:
     async def relay_allowed(self, inst: InstanceView) -> bool:
         return inst.trust in RELAY_TRUST and await self.store.relay_on(inst.id)
 
-    async def relay_request(self, item: ElicitItem, inst: InstanceView, principal: Principal,
-                            client_capabilities: Mapping[str, Any] | None
-                            ) -> types.InputRequiredResult | None:
-        """The question as form elicitation for the calling client, or None (Inbox only)."""
+    async def input_request(self, item: ElicitItem, inst: InstanceView, principal: Principal,
+                            *, can_elicit: bool) -> InputRequest | None:
+        """The question for the calling client (``ToolResult.input_required``), or None
+        (Inbox only). Every condition of ADR 0036 point 6 is checked here, at build time."""
         if self.signer is None or item.status != "pending" or item.mode != "form" \
                 or item.instance_id != inst.id or not principal.is_owner \
                 or item.principal_id != principal.principal_id \
                 or item.connection_id != str(principal.connection_id) \
-                or not client_supports_form(client_capabilities) \
-                or not await self.relay_allowed(inst):
+                or not can_elicit or not await self.relay_allowed(inst):
             return None
         exp = int((self.clock.now() + RELAY_STATE_TTL).timestamp())
         state = self.signer.sign({"k": "upstream_elicit", "item": item.id,
                                   "pid": principal.principal_id,
                                   "conn": str(principal.connection_id), "exp": exp})
-        req = types.ElicitRequest(params=types.ElicitRequestFormParams(
-            message=frame(inst.title, item.message),  # the instance asks, never the hub
-            requested_schema=item.schema or {"type": "object", "properties": {}}))
-        return types.InputRequiredResult(input_requests={INPUT_KEY: req}, request_state=state)
+        return InputRequest(
+            mode="form", message=frame(inst.title, item.message),  # the instance asks
+            request_state=state, inbox_item=item.id,
+            schema=item.schema or {"type": "object", "properties": {}})
+
+    async def relay_request(self, item: ElicitItem, inst: InstanceView, principal: Principal,
+                            client_capabilities: Mapping[str, Any] | None
+                            ) -> types.InputRequiredResult | None:
+        """The same question as a wire-shaped ``InputRequiredResult`` (2026-07-28)."""
+        req = await self.input_request(item, inst, principal,
+                                       can_elicit=client_supports_form(client_capabilities))
+        return to_input_required(req) if req is not None else None
+
+    def state_item(self, request_state: str) -> str | None:
+        """The item id a ``requestState`` of ours names (unverified beyond the signature)."""
+        data = self.signer.unsign(request_state) if self.signer and request_state else None
+        return str(data.get("item")) if data and data.get("k") == "upstream_elicit" else None
+
+    async def accept_response(self, resp: InputResponse, *, inst: InstanceView,
+                              principal: Principal) -> ElicitItem:
+        """``CallContext.input_response`` of the retried call (see ``accept_relayed``)."""
+        raw: dict[str, Any] = {"action": resp.action}
+        if resp.content is not None:
+            raw["content"] = dict(resp.content)
+        return await self.accept_relayed(resp.request_state, {INPUT_KEY: raw}, inst=inst,
+                                         principal=principal)
 
     async def accept_relayed(self, request_state: str, input_responses: Mapping[str, Any] | None,
                              *, inst: InstanceView, principal: Principal) -> ElicitItem:
@@ -769,13 +796,43 @@ class ElicitRelay:
             raw = raw.model_dump(by_alias=True, exclude_none=True, mode="json")
         if not isinstance(raw, Mapping):
             raise AnswerInvalid("no answer to the question")
+        if item.status in DECIDED:
+            # The owner decided in the Inbox while the client was still showing the
+            # question: that decision stands, whatever the client sent, and the call goes
+            # ahead to hand it over.
+            return item
         action = raw.get("action")
-        if action == "accept":
-            return await self._decide(item, "accept", self._checked(item, raw.get("content")),
-                                      "client")
-        if action == "decline":
-            return await self._decide(item, "decline", None, "client")
+        try:
+            if action == "accept":
+                return await self._decide(item, "accept",
+                                          self._checked(item, raw.get("content")), "client")
+            if action == "decline":
+                return await self._decide(item, "decline", None, "client")
+        except ItemClosed:
+            now = await self.get(item.id)  # decided in the Inbox between the two reads
+            if now.status in DECIDED:
+                return now
+            raise
         return item  # cancel: the question keeps waiting in the Inbox
+
+
+def to_input_required(req: InputRequest) -> types.InputRequiredResult:
+    """``InputRequest`` (form mode) as the 2026-07-28 wire result."""
+    return types.InputRequiredResult(
+        input_requests={INPUT_KEY: types.ElicitRequest(params=types.ElicitRequestFormParams(
+            message=req.message,
+            requested_schema=req.schema or {"type": "object", "properties": {}}))},
+        request_state=req.request_state)
+
+
+def waiting_notice(inst: InstanceView, item_ids: Sequence[str]) -> ToolResult:
+    """The core-written answer of a call that stopped at an owner question."""
+    return ToolResult.text(
+        "The service asked the owner a question in the SelfMCP Inbox "
+        f"({', '.join(item_ids)}). Nothing was done yet. After the owner answers there, call "
+        "this tool again with the same arguments.",
+        structured={"status": "owner_input_required", "instance": inst.id,
+                    "inbox_items": list(item_ids)})
 
 
 GUEST_REASON = "asked during a guest call; guests cannot trigger owner questions yet"
@@ -956,13 +1013,25 @@ class ElicitSession:
                 structured={"status": "owner_input_required", "instance": self.inst.id})
         if not self.filed:
             return result
-        ids = [i.id for i in self.filed]
-        return ToolResult.text(
-            "The service asked the owner a question in the SelfMCP Inbox "
-            f"({', '.join(ids)}). Nothing was done yet. After the owner answers there, call "
-            "this tool again with the same arguments.",
-            structured={"status": "owner_input_required", "instance": self.inst.id,
-                        "inbox_items": ids})
+        # an upstream may repeat its question within one call: one item, named once
+        asked = list({i.id: i for i in self.filed}.values())
+        notice = waiting_notice(self.inst, [i.id for i in asked])
+        # Relay to the calling client (ADR 0036 point 6, ADR 0044): one question, a client
+        # that can be asked, and not the question this very call already carried an answer
+        # for (a client that answered ``cancel`` or lost the answer is not asked in a loop).
+        resp = self.ctx.input_response
+        if len(asked) == 1 and self.ctx.can_elicit and not (
+                resp is not None
+                and self.relay.state_item(resp.request_state) == asked[0].id):
+            notice.input_required = await self.relay.input_request(
+                asked[0], self.inst, self.ctx.principal, can_elicit=True)
+        return notice
+
+    @property
+    def waiting(self) -> bool:
+        """The upstream was told to wait for the owner (a filed question or a guest call):
+        what it does next, including failing, is the expected end of this call."""
+        return bool(self.filed) or self.guest_blocked
 
     async def relay_request(self, client_capabilities: Mapping[str, Any] | None
                             ) -> types.InputRequiredResult | None:
@@ -985,6 +1054,73 @@ current_session: contextvars.ContextVar[ElicitSession | None] = contextvars.Cont
 
 
 _relays: weakref.WeakKeyDictionary[AppContext, ElicitRelay] = weakref.WeakKeyDictionary()
+_notices: set[asyncio.Task[Any]] = set()
+
+QuestionNotifier = Callable[[NewQuestion], Awaitable[Any]]
+
+
+def background_on_new(deliver: Callable[[], QuestionNotifier | None]
+                      ) -> Callable[[NewQuestion], Awaitable[None]]:
+    """An ``on_new`` hook that tells the owner's notify sinks about a new question
+    without holding the upstream call: a slow or failing sink must not delay the answer
+    the upstream is waiting for. ``deliver`` is looked up per question (None = no sinks)."""
+    async def on_new(q: NewQuestion) -> None:
+        fn = deliver()
+        if fn is None:
+            return
+
+        async def go() -> None:
+            try:
+                await fn(q)
+            except Exception:
+                log.warning("inbox question notification failed", exc_info=True,
+                            extra={"fields": {"upstream": q.instance_id}})
+
+        task = asyncio.get_running_loop().create_task(go(), name="inbox-question-notice")
+        _notices.add(task)
+        task.add_done_callback(_notices.discard)
+
+    return on_new
+
+
+SHUTDOWN_NOTICE_WAIT_S = 10.0
+
+
+async def drain_notices(timeout_s: float | None = None) -> None:
+    """Wait for question notifications still in flight (shutdown, tests). With a timeout,
+    what is not sent by then is cancelled, so shutdown never hangs on a slow sink."""
+    tasks = list(_notices)
+    if not tasks:
+        return
+    _, late = await asyncio.wait(tasks, timeout=timeout_s)
+    for t in late:
+        t.cancel()
+    if late:
+        await asyncio.gather(*late, return_exceptions=True)
+
+
+async def _drain_at_shutdown() -> None:
+    await drain_notices(SHUTDOWN_NOTICE_WAIT_S)
+
+
+def _notify_lookup(ctx: AppContext) -> Callable[[], QuestionNotifier | None]:
+    def lookup() -> QuestionNotifier | None:
+        from selfmcp_server import connectors
+
+        try:
+            svc = connectors.get_module(ctx).notify
+        except KeyError:  # connectors module not registered
+            return None
+        if svc is None:
+            return None
+
+        async def send(q: NewQuestion) -> Any:
+            # ids only reach the sinks: the title is core's, the link is the Inbox (#24)
+            return await svc.inbox_question(about=q.instance_id)
+
+        return send
+
+    return lookup
 
 
 def get_relay(ctx: AppContext) -> ElicitRelay:
@@ -1000,7 +1136,8 @@ def get_relay(ctx: AppContext) -> ElicitRelay:
         host = urlsplit(ctx.settings.public_url).hostname
         _relays[ctx] = ElicitRelay(
             store, clock=ctx.clock, server_hosts=[host] if host else [],
-            signer=ServerKey(ctx.settings.secrets_dir / "server.key"))
+            signer=ServerKey(ctx.settings.secrets_dir / "server.key"),
+            on_new=background_on_new(_notify_lookup(ctx)))
     return _relays[ctx]
 
 
@@ -1141,10 +1278,13 @@ def build_cli(ctx: AppContext, relay: Callable[[], ElicitRelay] | None = None,
 
 
 def register(ctx: AppContext) -> None:
-    """Adds the ``inbox`` CLI group. Called from ``gateway.register`` (shared change)."""
+    """Adds the ``inbox`` CLI group and sends out pending "new question" notifications at
+    shutdown. Called from ``gateway.register`` (shared change)."""
     ctx.add_cli(build_cli(ctx), "inbox")
+    ctx.on_shutdown(_drain_at_shutdown)
 
 
 __all__ = ["ElicitItem", "ElicitRelay", "ElicitSession", "ElicitStore", "MemoryElicitStore",
-           "NewQuestion", "OwnerSession", "PgElicitStore", "build_cli", "current_session",
-           "get_relay", "register"]
+           "NewQuestion", "OwnerSession", "PgElicitStore", "background_on_new", "build_cli",
+           "current_session", "drain_notices", "get_relay", "register", "to_input_required",
+           "waiting_notice"]

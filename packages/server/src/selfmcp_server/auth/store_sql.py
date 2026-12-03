@@ -47,6 +47,7 @@ def _conn(c: ClientConnection) -> ConnectionRec:
                          eval_run_id=c.eval_run_id, device_id=c.device_id,
                          upstream_allow=(list(c.upstream_allow)
                                          if c.upstream_allow is not None else None),
+                         preset=c.preset,
                          last_used_at=c.last_used_at, last_ip=c.last_ip, revoked_at=c.revoked_at)
 
 
@@ -62,7 +63,9 @@ def _code(c: AuthCode) -> CodeRec:
                    redirect_uri=c.redirect_uri, code_challenge=c.code_challenge,
                    resource=c.resource, scopes=list(c.scopes), client_label=c.client_label,
                    family=c.family, mode=c.mode, created_at=c.created_at,
-                   expires_at=c.expires_at, used_at=c.used_at)
+                   expires_at=c.expires_at, used_at=c.used_at,
+                   upstream_allow=(list(c.upstream_allow)
+                                   if c.upstream_allow is not None else None))
 
 
 class SqlAuthStore:
@@ -146,7 +149,8 @@ class SqlAuthStore:
                 id=rec.id, oauth_client_id=rec.oauth_client_id, label=rec.label,
                 family=rec.family, mode=rec.mode, mode_override=rec.mode_override,
                 scopes=rec.scopes, eval_run_id=rec.eval_run_id, device_id=rec.device_id,
-                upstream_allow=rec.upstream_allow, created_at=rec.created_at))
+                upstream_allow=rec.upstream_allow, preset=rec.preset,
+                created_at=rec.created_at))
             await s.commit()
 
     async def get_connection(self, conn_id: uuid.UUID) -> ConnectionRec | None:
@@ -239,6 +243,7 @@ class SqlAuthStore:
                            code_challenge=rec.code_challenge, code_challenge_method="S256",
                            resource=rec.resource, scopes=rec.scopes,
                            client_label=rec.client_label, family=rec.family, mode=rec.mode,
+                           upstream_allow=rec.upstream_allow,
                            created_at=rec.created_at, expires_at=rec.expires_at))
             await s.commit()
 

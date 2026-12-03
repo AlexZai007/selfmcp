@@ -1,0 +1,44 @@
+# vaultd service for deploy/compose.yaml (ARCH §6.4, PLAN M3). Usable as an overlay:
+#   docker compose -f deploy/compose.yaml -f packages/vaultd/compose.vaultd.yaml up -d
+# and on its own in tests (tests/integration/vault). Peers reach the socket by mounting
+# `vault-sock` at /run/selfmcp and joining group 10010 (`group_add: ["10010"]`); each peer
+# container needs its own uid, listed in SELFMCP_VAULTD_PEERS: compose.peers.yaml does that
+# for app, worker and orchestrator of deploy/compose.yaml.
+# Database: point SELFMCP_VAULTD_DATABASE_URL at a role of vaultd's own and run
+# `selfmcp-vaultd db-role` once (with SELFMCP_VAULTD_ADMIN_DATABASE_URL) to hand it the
+# vault_* tables; the default below is the stack's shared role, and the daemon logs a
+# warning at start for as long as another role can read those tables.
+services:
+  vaultd:
+    image: ${SELFMCP_VAULTD_IMAGE:-selfmcp-vaultd:dev}
+    restart: unless-stopped
+    user: "10010:10010"
+    environment:
+      SELFMCP_ENV: ${SELFMCP_ENV:-prod}
+      SELFMCP_PUBLIC_URL: ${SELFMCP_PUBLIC_URL:?set SELFMCP_PUBLIC_URL}
+      SELFMCP_VAULTD_DATABASE_URL: ${SELFMCP_VAULTD_DATABASE_URL:-postgresql://selfmcp:${POSTGRES_PASSWORD:-}@postgres:5432/selfmcp}
+      SELFMCP_VAULTD_PEERS: ${SELFMCP_VAULTD_PEERS:-app=10001,worker=10002,orchestrator=0}
+    volumes:
+      - vault-sock:/run/selfmcp
+      - vault-keys:/var/lib/selfmcp-vault   # server.key; mounted nowhere else
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Argon2id needs 256 MiB once per unlock; no swap for this container (cgroup v2).
+    mem_limit: 320m
+    memswap_limit: 320m
+    ulimits:
+      core: 0
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    networks: [core]
+
+networks:
+  core: {}
+
+volumes:
+  vault-sock: {}
+  vault-keys: {}

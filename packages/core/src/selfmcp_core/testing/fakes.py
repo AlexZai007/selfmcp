@@ -65,6 +65,15 @@ from selfmcp_core.testing.device_fakes import (
     clean_facts,
     device_view,
 )
+from selfmcp_core.testing.m3_fakes import (
+    FakeApprovals,
+    FakeAuthenticator,
+    FakeInbox,
+    FakePanelSessions,
+    FakeTaint,
+    FakeVault,
+    fake_totp,
+)
 
 SERVICE_TOOLS = ("overview", "search_tools", "get_tool", "call_tool", "connect", "status",
                  "get_skill")
@@ -220,7 +229,8 @@ class FakeCatalogStore:
             input_schema=tool.input_schema, effect=tool.effect or "send",
             tags_en=tags_en or [], tags_ru=tags_ru or [], status="active",
             def_hash=def_hash(tool), pinned_manual=pinned, pinned_auto=False,
-            long_running=tool.long_running, secret_slots=list(tool.secret_slots))
+            long_running=tool.long_running, secret_slots=list(tool.secret_slots),
+            sensitive_output=tool.sensitive_output)
         self._next_id += 1
         self.entries[exposed] = entry
         return entry
@@ -578,6 +588,18 @@ class FakeServices:
     connectors: FakeConnectorRegistry = field(default_factory=FakeConnectorRegistry)
     connector_events: FakeConnectorEvents = field(default_factory=FakeConnectorEvents)
     secret_sink: DictSecretSink = field(default_factory=DictSecretSink)
+    # M3 (ADR 0040): one owner passkey registered with both the approvals fake and the vault
+    passkey: FakeAuthenticator = field(default_factory=FakeAuthenticator)
+    approvals: FakeApprovals = field(default_factory=FakeApprovals)
+    vault: FakeVault = field(default_factory=FakeVault.unlocked)
+    inbox: FakeInbox = field(default_factory=FakeInbox)
+    taint: FakeTaint = field(default_factory=FakeTaint)
+    panel_sessions: FakePanelSessions = field(default_factory=FakePanelSessions)
+
+    def __post_init__(self) -> None:
+        self.approvals.add_passkey(self.passkey)
+        self.vault.state.passkeys.setdefault(
+            self.passkey.credential_id, (self.passkey.public_key, self.passkey.label))
 
     @classmethod
     def build(cls) -> FakeServices:
@@ -595,10 +617,39 @@ class FakeServices:
 
 
 __all__ = [
-    "SERVICE_TOOLS", "AutoOutbox", "DictSecretResolver", "DictSecretSink", "FakeApplicability",
-    "FakeCallLog", "FakeCatalogStore", "FakeConnectorEvents", "FakeConnectorProvider",
-    "FakeConnectorRegistry", "FakeDeviceRegistry", "FakeDispatcher", "FakeManifest",
-    "FakeServices", "FakeTiering", "FakeUpstreamRegistry", "InMemoryEventBus", "StaticProfile",
-    "StaticToolProvider", "call_context", "clean_facts", "def_hash", "device_view",
-    "fake_manifest", "fake_trust", "guest", "principal", "tool_def",
+    "SERVICE_TOOLS",
+    "AutoOutbox",
+    "DictSecretResolver",
+    "DictSecretSink",
+    "FakeApplicability",
+    "FakeApprovals",
+    "FakeAuthenticator",
+    "FakeCallLog",
+    "FakeCatalogStore",
+    "FakeConnectorEvents",
+    "FakeConnectorProvider",
+    "FakeConnectorRegistry",
+    "FakeDeviceRegistry",
+    "FakeDispatcher",
+    "FakeInbox",
+    "FakeManifest",
+    "FakePanelSessions",
+    "FakeServices",
+    "FakeTaint",
+    "FakeTiering",
+    "FakeUpstreamRegistry",
+    "FakeVault",
+    "InMemoryEventBus",
+    "StaticProfile",
+    "StaticToolProvider",
+    "call_context",
+    "clean_facts",
+    "def_hash",
+    "device_view",
+    "fake_manifest",
+    "fake_totp",
+    "fake_trust",
+    "guest",
+    "principal",
+    "tool_def",
 ]

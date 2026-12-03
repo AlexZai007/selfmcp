@@ -1,0 +1,157 @@
+"""WS-Panel: the owner panel under ``/panel`` (ARCH §1.1, §5.4, §7; PLAN M3).
+
+Jinja2 + HTMX, English only, every string in ``strings/en.toml`` behind ``t()``. Screens:
+Home, Inbox, Connect -> Review, Setup, Activity, Devices, Advanced (connections,
+analytics, settings), plus the Web Push notify sink. ``register(ctx)`` wires whatever the
+app context offers; ``build_panel(PanelDeps(...))`` builds it from explicit dependencies.
+"""
+
+from __future__ import annotations
+
+import logging
+import weakref
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from selfmcp_server.panel.core import Panel
+from selfmcp_server.panel.deps import PanelDeps, PanelSettings
+from selfmcp_server.panel.i18n import Strings, load_strings
+from selfmcp_server.panel.routes import build
+
+if TYPE_CHECKING:
+    from selfmcp_server.app import AppContext
+
+__all__ = ["Panel", "PanelDeps", "PanelSettings", "Strings", "build_panel", "get_panel",
+           "load_strings", "make_register", "register"]
+
+log = logging.getLogger(__name__)
+_panels: weakref.WeakKeyDictionary[AppContext, Panel] = weakref.WeakKeyDictionary()
+
+
+def build_panel(deps: PanelDeps, *, strings: Strings | None = None) -> Panel:
+    panel = Panel(deps, strings=strings)
+    build(panel)
+    return panel
+
+
+def get_panel(ctx: AppContext) -> Panel:
+    return _panels[ctx]
+
+
+def _slot(ctx: AppContext, name: str) -> Any:
+    return getattr(ctx.services, name, None)
+
+
+def _push(ctx: AppContext, cfg: PanelSettings, key: Any) -> Any:
+    from selfmcp_server.panel.push import MemoryPushStore, PushService, SqlPushStore, Vapid
+
+    try:
+        vapid = Vapid.load_or_create(ctx.settings.data_dir / "panel" / "vapid.bin", key)
+    except Exception as exc:  # no writable data dir: the panel works without push
+        log.warning("web push disabled", extra={"fields": {
+            "event": "panel_push_disabled", "module": "panel", "error": type(exc).__name__}})
+        return None
+    store: Any = MemoryPushStore() if ctx.settings.use_fakes \
+        else SqlPushStore(lambda: ctx.sessions)
+    return PushService(store, key, vapid, subject=ctx.settings.public_url, clock=ctx.clock,
+                       extra_hosts=cfg.push_hosts.split(","))
+
+
+def _from_modules(ctx: AppContext, d: PanelDeps) -> None:
+    """Sibling M3 modules that keep their objects on a module record, not in a slot."""
+    if d.approvals is None or d.sessions is None:
+        try:
+            from selfmcp_server.modules.approvals import get_module as approvals_of
+
+            mod = approvals_of(ctx)
+            d.approvals = d.approvals or mod.service
+            d.sessions = d.sessions or mod.sessions
+        except (KeyError, ImportError, AttributeError):
+            pass
+    if d.vault is None:
+        try:
+            from selfmcp_server.modules.vault import get as vault_of
+
+            vault = vault_of(ctx)
+            d.vault = vault.client if vault is not None else None
+        except (ImportError, AttributeError):
+            pass
+    if d.taint is None:
+        tracker = getattr(getattr(ctx.services.dispatcher, "deps", None), "taint", None)
+        d.taint = tracker() if callable(tracker) else None
+
+
+def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
+    """Fill every dependency that is still empty from the app context. Called at
+    registration and again at startup, so modules registered after the panel count too."""
+    from selfmcp_server.panel import adapters
+
+    auth: Any = None
+    try:
+        from selfmcp_server.auth import get_service
+
+        auth = get_service(ctx)
+    except (KeyError, ImportError):
+        auth = None
+    for name in ("sessions", "approvals", "vault", "inbox", "taint", "outbox", "devices"):
+        if getattr(d, name) is None:
+            slot = {"sessions": "panel_sessions"}.get(name, name)
+            setattr(d, name, _slot(ctx, slot))
+    _from_modules(ctx, d)
+    if auth is not None:
+        d.login = d.login or adapters.AuthOwnerLogin(auth)
+        d.connections = d.connections or adapters.AuthConnections(auth)
+    if d.connectors is None:
+        try:
+            from selfmcp_server.connectors import get_module
+
+            d.connectors = get_module(ctx)
+        except (KeyError, ImportError):
+            pass
+    if d.questions is None and "selfmcp_server.gateway" in ctx.registered:
+        from selfmcp_server.gateway.elicit_relay import get_relay
+
+        d.questions = get_relay(ctx)
+    if d.activity is None:
+        calllog = _slot(ctx, "calllog")
+        if hasattr(calllog, "records"):
+            d.activity = adapters.MemoryActivity(calllog)
+        elif not ctx.settings.use_fakes:
+            d.activity = adapters.SqlActivity(lambda: ctx.engine)
+    if d.catalog is None and d.settings.catalog_dir is not None:
+        d.catalog = adapters.FileCatalog(d.settings.catalog_dir)
+    if d.push is None and d.settings.push:
+        from selfmcp_server.auth.crypto import ServerKey
+
+        key = auth.key if auth is not None else ServerKey(
+            ctx.settings.secrets_dir / "server.key")
+        d.push = _push(ctx, d.settings, key)
+    if d.push is not None and d.connectors is not None and d.connectors.notify is not None:
+        from selfmcp_server.panel.push import attach
+
+        attach(d.connectors.notify, d.push)
+    return d
+
+
+def make_register(*, deps: PanelDeps | None = None, settings: PanelSettings | None = None,
+                  ) -> Callable[[AppContext], None]:
+    def _register(ctx: AppContext) -> None:
+        cfg = settings or (deps.settings if deps is not None else PanelSettings())
+        if not cfg.enabled:
+            return
+        d = deps or PanelDeps(public_url=ctx.settings.public_url, clock=ctx.clock,
+                              settings=cfg)
+        fill_deps(ctx, d)
+        panel = build_panel(d)
+        _panels[ctx] = panel
+        ctx.include_router(panel.router)
+
+        async def late() -> None:
+            fill_deps(ctx, d)
+
+        ctx.on_startup(late)
+
+    return _register
+
+
+register = make_register()

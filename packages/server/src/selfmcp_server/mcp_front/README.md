@@ -19,6 +19,9 @@ principal is `AccessToken.claims["principal"]` or `verifier.principal_from_token
 - WS-C6 (ADR 0024): every list, hint, search hit, map and `get_tool` passes `tiering.visibility
   .can_see` (F1); `connect` hands pasted text to slot `connectors` (`ConnectService`, offline,
   never echoed; F12); `CallContext.device` comes from slot `devices` by id (F8).
+- A result with `input_required` (a permitted connector question, ADR 0044) is asked at the
+  client: `InputRequiredResult` + retry (2026-07-28) or `elicitation/create` during the call;
+  the answer goes back as `CallContext.input_response`. No form elicitation = Inbox notice.
 Settings: `SELFMCP_FRONT_*` (path, allowed hosts/origins, anonymous dev mode).
 
 Test: `uv run pytest packages/server/tests/mcp_front -q` (real HTTP, both eras);

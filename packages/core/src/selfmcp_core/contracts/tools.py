@@ -21,6 +21,35 @@ class ToolDef:
     effect: Effect | None = None  # declared by builtins / catalog YAML; None = unclassified
     secret_slots: tuple[str, ...] = ()  # JSON pointer paths
     long_running: bool = False
+    # M3: the result may carry message-like or personal content (manifest hint, raise-only).
+    # Needs ``msg:read`` and taints the session (ARCH §4.10, §5.3).
+    sensitive_output: bool = False
+
+
+@dataclass(frozen=True)
+class InputRequest:
+    """A question for the human at the calling client (M3, carried from ADR 0039).
+
+    A provider returns it in ``ToolResult.input_required`` instead of content; the front
+    turns it into the era's elicitation (``InputRequiredResult`` / ``elicitation/create``)
+    only when the relay policy allows (``first_party``/``curated`` + owner toggle), else the
+    question stays in the Inbox. The retried call carries the answer in
+    ``CallContext.input_response`` with the same ``request_state``.
+    """
+
+    mode: Literal["form", "url"]
+    message: str  # scrubbed; framed by core with the instance title
+    request_state: str  # signed by core, binds the question to call + principal
+    schema: dict[str, Any] | None = None  # form mode
+    url: str | None = None  # URL mode (core page only)
+    inbox_item: str | None = None  # the Inbox item this question is also filed as
+
+
+@dataclass(frozen=True)
+class InputResponse:
+    request_state: str
+    action: Literal["accept", "decline", "cancel"]
+    content: dict[str, Any] | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -28,6 +57,8 @@ class ToolResult:
     content: list[dict[str, Any]]  # MCP content blocks
     structured: dict[str, Any] | None = None
     is_error: bool = False
+    # M3: set instead of a final result when the call waits for the human (see InputRequest).
+    input_required: InputRequest | None = None
 
     @classmethod
     def text(cls, text: str, *, structured: dict[str, Any] | None = None,
@@ -56,7 +87,10 @@ class ToolProvider(Protocol):
     def kind(self) -> AnyProviderKind: ...
 
     async def list_tools(self) -> list[ToolDef]: ...
-    async def call(self, name: str, args: dict[str, Any], ctx: CallContext) -> ToolResult: ...
+    async def call(self, name: str, args: dict[str, Any], ctx: CallContext) -> ToolResult:
+        """M3: may return ``ToolResult(input_required=...)``; the answer comes back on the
+        retried call as ``ctx.input_response`` (ADR 0040 #7)."""
+        ...
     def on_tools_changed(self, cb: ToolsChangedCallback) -> None: ...
 
 

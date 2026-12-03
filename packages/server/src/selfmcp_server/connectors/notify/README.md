@@ -9,7 +9,8 @@ Interface:
 - `NotifyService`: `options()`, `enable(id, accept_warning=, previews=None)`,
   `set_previews`, `disable`, `test`; `notify(Notification)` and the helpers
   `draft_created(draft_id, preview=)`, `draft_expiring`, `draft_expired`, `vault_locked`,
-  `connector_error(id)`; returns `Delivery` rows, never raises for a failing sink.
+  `connector_error(id)`, `inbox_question()`; returns `Delivery` rows, never raises for a
+  failing sink.
   A sink must be enabled, in a serving state and still declare `provides: notify`.
   Previews default on only for `first_party`; re-enabling keeps the owner's choice.
   20 messages/min per sink. `rule_sink(id)` validates a rule target and returns its name.

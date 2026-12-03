@@ -156,8 +156,9 @@ services:
     mem_limit: 192m
     networks: [core]
 
-  # Placeholder, disabled until its milestone (ARCHITECTURE §1, PLAN M3):
-  # vaultd:        M3 - own image, UDS shared with app, mem_limit 320m = memswap_limit
+  # vaultd is an overlay, not a default service yet (ADR 0049 #7, installer wiring in M5):
+  #   -f compose.yaml -f ../packages/vaultd/compose.vaultd.yaml -f ../packages/vaultd/compose.peers.yaml
+  # own image, socket shared with app/worker/orchestrator, mem_limit 320m = memswap_limit
 
 networks:
   core:

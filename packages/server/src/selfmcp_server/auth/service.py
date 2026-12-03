@@ -95,7 +95,8 @@ class AuthService:
                                   expires: str | None = None, family: str = "other",
                                   preset: str = "full", eval_run_id: str | None = None,
                                   device_id: uuid.UUID | None = None,
-                                  upstream_allow: list[str] | None = None) -> IssuedStatic:
+                                  upstream_allow: list[str] | None = None,
+                                  custom_scopes: list[str] | None = None) -> IssuedStatic:
         label = label.strip()
         if not label or len(label) > 80:
             raise ValueError("label is required (at most 80 characters)")
@@ -108,13 +109,13 @@ class AuthService:
             raise ValueError("expiry must be positive")
         if ttl > timedelta(days=self.config.static_max_days):
             raise ValueError(f"expiry may not exceed {self.config.static_max_days}d")
-        scopes = sc.preset_scopes(preset)
+        scopes = sc.consent_scopes(preset, custom_scopes or ())  # custom: picked scopes
+        upstream_allow = sc.parse_upstream_allow(upstream_allow)
         now = self.clock.now()
         conn = ConnectionRec(id=uuid.uuid4(), label=label, family=family, mode=mode,
                              scopes=sorted(scopes), created_at=now, eval_run_id=eval_run_id,
-                             device_id=device_id,
-                             upstream_allow=sorted(set(upstream_allow))
-                             if upstream_allow is not None else None)
+                             device_id=device_id, preset=preset,
+                             upstream_allow=upstream_allow)
         raw = new_token("static")
         await self.store.create_connection(conn)
         await self.store.insert_token(TokenRec(
@@ -165,7 +166,8 @@ class AuthService:
     # ---- authorization codes
     async def issue_code(self, *, client: ClientInfo, owner: OwnerRec, redirect_uri: str,
                          code_challenge: str, resource: str, scopes: frozenset[str],
-                         label: str, mode: str) -> str:
+                         label: str, mode: str,
+                         upstream_allow: list[str] | None = None) -> str:
         now = self.clock.now()
         code = new_secret(32)
         await self.store.delete_expired_codes(now - timedelta(minutes=10))
@@ -173,7 +175,8 @@ class AuthService:
             code_hash=token_hash(code), oauth_client_id=client.rec_id, owner_id=owner.id,
             redirect_uri=redirect_uri, code_challenge=code_challenge, resource=resource,
             scopes=sorted(scopes), client_label=label, family=client.family, mode=mode,
-            created_at=now, expires_at=now + timedelta(seconds=self.config.code_ttl_s)))
+            created_at=now, expires_at=now + timedelta(seconds=self.config.code_ttl_s),
+            upstream_allow=sc.parse_upstream_allow(upstream_allow)))
         return code
 
     async def authenticate_client(self, client_id: str | None,
@@ -224,7 +227,9 @@ class AuthService:
         conn = ConnectionRec(id=connection_id_for_code(h), label=rec.client_label,
                              family=rec.family,
                              mode=rec.mode, scopes=list(rec.scopes), created_at=now,
-                             oauth_client_id=client.rec_id)
+                             oauth_client_id=client.rec_id,
+                             preset=sc.preset_of(rec.scopes),
+                             upstream_allow=rec.upstream_allow)
         await self.store.create_connection(conn)
         await self.store.touch_client(client.rec_id, now)
         body = await self._pair(conn.id, uuid.uuid4(), frozenset(rec.scopes), now)

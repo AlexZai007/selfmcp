@@ -17,12 +17,12 @@ proposals, review, `__setup`, events and rules (ARCH §4, ADR 0017, 0020, 0027).
   (long-poll + `secret_update` re-validation), `review.ReviewBackend` (offline paste).
 - `front.ConnectorFront` = slot `connectors`: `connect` (offline model-channel paste ->
   draft, setup link, never echoes input) and `cold_start_hints` (F6, F12).
-- `runner.RunnerOrchestrator` (lifecycle port over the orchestrator + bridge socket) and
-  `hub.ConnectorHub` (instances served to the gateway; `add_remote` = F7 alias), ADR 0032;
-  remotes connect through `remote_net.PinnedTransport` (SSRF guard, ADR 0033).
+- `runner.RunnerOrchestrator` (lifecycle port over the orchestrator + bridge socket; reads
+  the bridge's message stream, so runner connectors can ask, ADR 0044), `hub.ConnectorHub`
+  (instances for the gateway, ADR 0032), `remote_net.PinnedTransport` (SSRF guard, ADR 0033).
 - `notify/` (opt-in sinks, `notify-*` CLI, own README), `export_cli.py` (`export`), M2b.
-- Ports in `ports.py`; stores: memory or Postgres (`store.py`); settings
-  `SELFMCP_CONNECTORS_{STORE,ORCHESTRATOR_URL,SOURCES_DIR,SERVICE_BUDGET_MB,...}`.
+- Ports in `ports.py`; stores `store.py`; secrets: `vault_store.py` (vaultd, ADR 0049) or
+  the M2a file `secrets.py` without a vault; settings `SELFMCP_CONNECTORS_{STORE,...}`.
 
 Test:
 - `uv run pytest packages/server/tests/connectors -q` (uses WS-C4 fixtures in-process)

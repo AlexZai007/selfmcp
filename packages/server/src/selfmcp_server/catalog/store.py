@@ -22,24 +22,28 @@ from selfmcp_server.catalog.core import CatalogBase, EntryFields, Snapshot, plan
 
 _COLS = """t.id, t.upstream_id, u.ns, t.name, t.exposed_name, t.description, t.purpose_line,
 t.schema_json, t.effect, t.tags_en, t.tags_ru, t.status, t.def_hash, t.pinned_manual,
-t.pinned_auto, t.long_running, t.secret_slots, t.score"""
+t.pinned_auto, t.long_running, t.secret_slots, t.score, t.sensitive_output"""
 
 _TSV = ("to_tsvector('simple', :doc) || to_tsvector('english', :doc) "
         "|| to_tsvector('russian', :doc)")
 
 _INSERT = (
-    "INSERT INTO tool_catalog (upstream_id, name, exposed_name, description, purpose_line, "  # noqa: S608
+    "INSERT INTO tool_catalog (upstream_id, name, exposed_name, description, purpose_line, "
     "schema_json, annotations, effect, effect_source, tags_en, tags_ru, tsv, def_hash, status, "
-    "long_running, secret_slots) VALUES (:u, :name, :exp, :description, :purpose_line, "
+    "long_running, secret_slots, sensitive_output) "
+    "VALUES (:u, :name, :exp, :description, :purpose_line, "
     "CAST(:schema AS jsonb), CAST(:annotations AS jsonb), :effect, :effect_source, :tags_en, "
-    ":tags_ru, " + _TSV + ", :def_hash, 'active', :long_running, :secret_slots)")
+    ":tags_ru, " + _TSV + ", :def_hash, 'active', :long_running, :secret_slots, "
+    ":sensitive_output)")
 _UPDATE = (
     "UPDATE tool_catalog SET name = :name, description = :description, "  # noqa: S608
     "purpose_line = :purpose_line, schema_json = CAST(:schema AS jsonb), "
     "annotations = CAST(:annotations AS jsonb), effect = :effect, "
     "effect_source = :effect_source, tags_en = :tags_en, tags_ru = :tags_ru, "
     "tsv = " + _TSV + ", def_hash = :def_hash, status = 'active', "
-    "long_running = :long_running, secret_slots = :secret_slots, updated_at = now() "
+    "long_running = :long_running, secret_slots = :secret_slots, "
+    # raise-only: once a tool is known to return sensitive content it stays marked
+    "sensitive_output = (sensitive_output OR :sensitive_output), updated_at = now() "
     "WHERE id = :id")
 
 
@@ -51,7 +55,8 @@ def _row_entry(r: Any) -> CatalogEntry:
         input_schema=schema, effect=r.effect, tags_en=list(r.tags_en or []),
         tags_ru=list(r.tags_ru or []), status=r.status, def_hash=r.def_hash,
         pinned_manual=r.pinned_manual, pinned_auto=r.pinned_auto, long_running=r.long_running,
-        secret_slots=list(r.secret_slots or []))
+        secret_slots=list(r.secret_slots or []),
+        sensitive_output=bool(r.sensitive_output))
 
 
 def _params(f: EntryFields) -> dict[str, Any]:
@@ -60,7 +65,8 @@ def _params(f: EntryFields) -> dict[str, Any]:
             "annotations": json.dumps(f.annotations) if f.annotations is not None else None,
             "effect": f.effect, "effect_source": f.effect_source, "tags_en": f.tags_en,
             "tags_ru": f.tags_ru, "def_hash": f.def_hash, "long_running": f.long_running,
-            "secret_slots": f.secret_slots, "doc": f.search_doc[:20000]}
+            "secret_slots": f.secret_slots, "sensitive_output": f.sensitive_output,
+            "doc": f.search_doc[:20000]}
 
 
 class PgCatalogStore(CatalogBase):

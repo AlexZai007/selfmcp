@@ -1,0 +1,29 @@
+# modules/vault (WS-Vault, M3)
+
+Purpose: the app's side of vaultd (ARCH §6) — the socket client, the builtin `vault_*`
+tools and the reveal flow. No key and no policy lives here: vaultd decides everything.
+
+Interface:
+- `register(ctx)` → `get(ctx)` returns `VaultModule`: `client` (`VaultClient`, real
+  `selfmcp_vaultd.client.VaultdClient` or `FakeVault` with fakes), `secrets`
+  (`VaultSecrets` = `SecretResolver` + `SecretSink`), `service`, `provider`, `subject`.
+- Tools (namespace `vault`, owner only): `vault_list(query?, type?)` (metadata, never
+  values), `vault_add(title, type, fields, tags?)` (class `personal`; values go to the
+  scrubber first), `vault_reveal(item, field, request_id?)`, `vault_totp(item, request_id?)`.
+- Reveal flow, always approval-gated: first call files a request `r_…` and returns
+  `status: pending_approval` + `approve_url` (`<public_url>/i/r_…`); the approve page loads
+  it through `RevealSubject` (`modules.approvals.subjects.Subject`) and hands the verified
+  token to `decide`; vaultd re-verifies the proof and decrypts; the value waits 2 min for
+  the same connection and is returned once on the second call (`request_id`).
+  A field named like a blob id (`b_…`) returns the document as an image block.
+- Locked vault → error `vault_locked` with "open your SelfMCP panel and unlock" (never a
+  link, ARCH §6.3). vaultd down → `vault_unavailable`. Guests → `forbidden`.
+- Settings (`SELFMCP_VAULT_`): `ENABLED` (auto|on|off; auto = socket exists or fakes),
+  `SOCKET`, `ROLE` (app|worker|orchestrator), `TIMEOUT_S`, `REQUEST_TTL_S`, `PICKUP_TTL_S`,
+  `MAX_PENDING`, `MAX_IMAGE_BYTES`.
+- Requests live in this process (one app worker in alpha); a restart drops them.
+- `migrate.import_connector_secrets(client, instances)`: M2a connector secrets → vaultd
+  `service` items (works while locked; refs become slot names; ADR 0046).
+
+Test: `uv run pytest packages/server/tests/vault -q` (uses `FakeVault` and, for one test,
+the real daemon on a temporary socket).

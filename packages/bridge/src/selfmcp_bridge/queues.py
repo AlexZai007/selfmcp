@@ -85,22 +85,42 @@ class CursorQueue:
 
 
 class MessageQueue:
-    """Bounded FIFO of child-initiated messages for the SSE stream (oldest dropped)."""
+    """Bounded FIFO of child-initiated messages for the SSE stream (oldest dropped).
+    ``unget`` puts undelivered items back at the head, so a stream that lost its peer
+    loses no message; ``get`` gives up early when its ``alive`` check turns false (a newer
+    stream took over) without taking anything."""
 
     def __init__(self, maxlen: int) -> None:
-        self.items: deque[dict[str, Any]] = deque(maxlen=maxlen)
+        self.items: deque[Any] = deque()
+        self.maxlen = maxlen
         self.dropped = 0
         self._cond = threading.Condition()
 
-    def put(self, msg: dict[str, Any]) -> None:
+    def put(self, msg: Any) -> None:
         with self._cond:
-            if len(self.items) == self.items.maxlen:
+            if len(self.items) >= self.maxlen:
+                self.items.popleft()
                 self.dropped += 1
             self.items.append(msg)
             self._cond.notify_all()
 
-    def get(self, timeout: float) -> dict[str, Any] | None:
+    def unget(self, msgs: list[Any]) -> None:
         with self._cond:
-            if not self._cond.wait_for(lambda: bool(self.items), timeout=timeout):
+            self.items.extendleft(reversed(msgs))
+            while len(self.items) > self.maxlen:  # keep the older ones: they are owed first
+                self.items.pop()
+                self.dropped += 1
+            self._cond.notify_all()
+
+    def wake(self) -> None:
+        with self._cond:
+            self._cond.notify_all()
+
+    def get(self, timeout: float, alive: Callable[[], bool] | None = None) -> Any:
+        with self._cond:
+            self._cond.wait_for(
+                lambda: bool(self.items) or (alive is not None and not alive()),
+                timeout=timeout)
+            if not self.items or (alive is not None and not alive()):
                 return None
             return self.items.popleft()

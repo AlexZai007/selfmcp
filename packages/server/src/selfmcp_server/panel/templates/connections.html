@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block main %}
+<p><a href="/panel/advanced">{{ t("common.back") }}</a></p>
+<h1>{{ t("connections.heading") }}</h1>
+<p class="muted">{{ t("connections.note") }}</p>
+{% if offer_lock %}
+<section class="card">
+<p>{{ t("connections.lock_offer") }}</p>
+<form method="post" action="/panel/vault/lock"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="reason" value="connection_revoked"><button>{{ t("connections.lock_now") }}</button></form>
+</section>
+{% endif %}
+{% if not available %}<p class="warn">{{ t("connections.unavailable") }}</p>{% endif %}
+{% if available and not rows %}<p class="muted">{{ t("connections.empty") }}</p>{% endif %}
+{% for r in rows %}
+<article class="card">
+<h2>{{ v(r.c.label) }} <span class="tag">{{ label("family", r.c.family) }}</span> <span class="tag">{{ label("preset", r.preset) }}</span></h2>
+<p class="muted">{{ t("connections.name_note") }}</p>
+<dl>
+<dt>{{ t("connections.device") }}</dt><dd>{% if r.device %}{{ v(r.device) }}{% else %}{{ t("connections.device_unknown") }}{% endif %}</dd>
+<dt>{{ t("connections.scopes") }}</dt><dd>{% for s in r.c.scopes %}<code>{{ s }}</code> {% endfor %}</dd>
+<dt>{{ t("connections.services") }}</dt><dd>{% if r.c.upstream_allow is none %}{{ t("connections.services_all") }}{% else %}{% for u in r.c.upstream_allow %}<code>{{ u }}</code> {% endfor %}{% endif %}</dd>
+<dt>{{ t("connections.created") }}</dt><dd>{{ dt(r.c.created_at) }}</dd>
+<dt>{{ t("connections.last_used") }}</dt><dd>{% if r.c.last_used_at %}{{ dt(r.c.last_used_at) }}{% if r.c.last_ip %} · {{ v(r.c.last_ip) }}{% endif %}{% else %}{{ t("connections.never") }}{% endif %}</dd>
+</dl>
+{% if r.taint %}
+<p class="warn">{{ t("connections.tainted") }} {{ label("taint", r.taint) }}</p>
+<form method="post" action="/panel/advanced/connections/{{ r.c.id }}/untaint"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("connections.untaint") }}</button></form>
+{% endif %}
+<div class="row">
+{% if can_scope %}
+<form method="post" action="/panel/advanced/connections/{{ r.c.id }}/preset" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("connections.access") }}<select name="preset"><option value="read-only"{% if r.preset == "read-only" %} selected{% endif %}>{{ label("preset", "read-only") }}</option><option value="full"{% if r.preset == "full" %} selected{% endif %}>{{ label("preset", "full") }}</option></select></label>
+<button>{{ t("common.save") }}</button>
+</form>
+{% endif %}
+<form method="post" action="/panel/advanced/connections/{{ r.c.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button data-confirm="{{ t('connections.revoke_confirm') }}">{{ t("connections.revoke") }}</button></form>
+</div>
+</article>
+{% endfor %}
+{% if rows %}
+<section class="card">
+<h2>{{ t("connections.revoke_all") }}</h2>
+<p class="muted">{{ t("connections.revoke_all_note") }}</p>
+<form method="post" action="/panel/advanced/connections/revoke-all"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">{{ t("connections.revoke_all") }}</button></form>
+</section>
+{% endif %}
+{% endblock %}

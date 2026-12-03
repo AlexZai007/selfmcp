@@ -103,7 +103,9 @@ async def test_default_modules_wire_devices_and_connectors(settings):
     ctx: AppContext = app.state.ctx
     assert "selfmcp_server.devices" in ctx.registered
     assert "selfmcp_server.connectors" in ctx.registered
-    assert isinstance(ctx.services.token_verifier, DeviceAwareVerifier)
+    # M3: the approvals module wraps the device-aware verifier (new-network alert, IMP-9)
+    verifier = ctx.services.token_verifier
+    assert isinstance(getattr(verifier, "inner", verifier), DeviceAwareVerifier)
     assert ctx.services.devices is not None
     assert isinstance(ctx.services.connectors, ConnectorFront)
     with TestClient(app) as client:  # routed (401 without a token, not 404)
@@ -120,3 +122,33 @@ async def test_default_modules_wire_devices_and_connectors(settings):
     out = await ctx.services.connectors.connect("x", principal=principal(kind="guest"),
                                                 reason=None, channel="model")
     assert isinstance(out, ConnectOutcome) and out.kind == "refused"
+
+
+def test_default_modules_wire_m3_approvals_into_the_outbox(tmp_path, monkeypatch):
+    """The shipped module list in the prod profile, nothing assigned by hand: the outbox
+    reaches the approvals service, hands out approve links, refuses the factor-free CLI
+    (also with the env switch on) and files notices in a real Inbox."""
+    from selfmcp_core.settings import Settings
+    from selfmcp_server.app import DEFAULT_MODULES, build_context
+    from selfmcp_server.modules.approvals import get_module
+    from selfmcp_server.modules.outbox import OutboxService
+    from selfmcp_server.modules.outbox.inbox import PgInbox
+
+    monkeypatch.setenv("SELFMCP_OUTBOX_ALLOW_CLI", "1")  # ignored outside dev and test
+    for name in ("approvals", "vault", "inbox", "taint", "panel_sessions"):
+        assert hasattr(build_context(Settings(env="test", use_fakes=True,
+                                              data_dir=tmp_path / "t"),
+                                     modules=[]).services, name)
+    for mod in ("selfmcp_server.modules.vault", "selfmcp_server.modules.approvals",
+                "selfmcp_server.panel"):
+        assert mod in DEFAULT_MODULES
+    ctx = build_context(Settings(env="prod", use_fakes=False, data_dir=tmp_path / "data",
+                                 log_json=False, public_url="https://hub.example"))
+    assert "selfmcp_server.modules.approvals" in ctx.registered
+    ob = ctx.services.outbox
+    assert isinstance(ob, OutboxService)
+    assert ctx.services.approvals is get_module(ctx).service
+    assert ob._approvals() is ctx.services.approvals
+    assert ob._approve_url("d_x") == "https://hub.example/i/d_x"
+    assert ob.allow_cli is False
+    assert isinstance(ctx.services.inbox, PgInbox) and ob._inbox() is ctx.services.inbox

@@ -116,8 +116,13 @@ def sse_head(headers: dict[str, str] | None = None) -> bytes:
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
 
 
-def sse_event(data: Any) -> bytes:
-    return b"event: message\ndata: " + json.dumps(data, separators=(",", ":")).encode() + b"\n\n"
+def sse_event(data: Any, pending: Any = None) -> bytes:
+    """One message event. ``pending`` (the ids of the app's requests that were waiting for
+    the child when it sent this) travels as an extra SSE field, outside the message."""
+    tag = b"" if pending is None else \
+        b"pending: " + json.dumps(pending, separators=(",", ":")).encode() + b"\n"
+    return b"event: message\n" + tag + b"data: " + \
+        json.dumps(data, separators=(",", ":")).encode() + b"\n\n"
 
 
 def bearer_ok(req: Request, token: str) -> bool:

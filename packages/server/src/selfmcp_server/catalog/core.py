@@ -104,6 +104,7 @@ class EntryFields:
     long_running: bool
     secret_slots: list[str]
     search_doc: str
+    sensitive_output: bool = False  # manifest hint: needs ``msg:read``, taints the session
 
 
 def entry_fields(tool: ToolDef, namespace: str, thesaurus: Thesaurus) -> EntryFields:
@@ -123,6 +124,7 @@ def entry_fields(tool: ToolDef, namespace: str, thesaurus: Thesaurus) -> EntryFi
         tags_en=en, tags_ru=ru, def_hash=def_hash(tool), long_running=tool.long_running,
         secret_slots=list(tool.secret_slots),
         search_doc=" ".join([namespace, tool.name, tool.description, *params, *en, *ru]),
+        sensitive_output=bool(tool.sensitive_output),
     )
 
 
@@ -176,7 +178,9 @@ def apply_fields(e: CatalogEntry, f: EntryFields) -> CatalogEntry:
     return replace(e, name=f.name, description=f.description, purpose_line=f.purpose_line,
                    input_schema=f.input_schema, effect=f.effect,  # type: ignore[arg-type]
                    tags_en=f.tags_en, tags_ru=f.tags_ru, status="active", def_hash=f.def_hash,
-                   long_running=f.long_running, secret_slots=f.secret_slots)
+                   long_running=f.long_running, secret_slots=f.secret_slots,
+                   # raise-only: a re-list or an update never lowers it (ARCH §4.10)
+                   sensitive_output=e.sensitive_output or f.sensitive_output)
 
 
 def normalize_raw_name(raw: str) -> str:

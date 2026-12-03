@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("connect.heading") }}</h1>
+{% if not available %}<p class="warn">{{ t("connect.unavailable") }}</p>{% endif %}
+<section class="card">
+<h2>{{ t("connect.paste.heading") }}</h2>
+<p class="muted">{{ t("connect.paste.note") }}</p>
+{% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/panel/connect/paste">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("connect.paste.label") }}<textarea name="text" rows="5" maxlength="{{ max_chars }}" spellcheck="false" autocomplete="off" required></textarea></label>
+<button class="primary"{% if not available %} disabled{% endif %}>{{ t("connect.paste.submit") }}</button>
+</form>
+<p class="muted">{{ t("connect.paste.safety") }}</p>
+</section>
+
+{% if results is not none %}
+<section class="card">
+<h2>{{ t("connect.results") }}</h2>
+{% if not results %}<p class="muted">{{ t("connect.results_none") }}</p>{% endif %}
+<ul class="plain">
+{% for d in results %}
+<li>{% if d.outcome == "draft" %}<a href="/panel/connect/review/{{ d.id }}">{{ v((d.manifest or {}).get("title") or d.id) }}</a>{% else %}{{ v(d.inference.get("name") or d.id) }}{% endif %} <span class="tag">{{ label("outcome", d.outcome) }}</span></li>
+{% endfor %}
+</ul>
+</section>
+{% endif %}
+
+{% if drafts %}
+<section class="card">
+<h2>{{ t("connect.drafts") }}</h2>
+<ul class="plain">
+{% for d in drafts %}
+<li><a href="/panel/connect/review/{{ d.id }}">{{ v((d.manifest or {}).get("title") or d.id) }}</a> <span class="tag">{{ label("channel", d.channel) }}</span> <span class="tag">{{ label("outcome", d.outcome) }}</span></li>
+{% endfor %}
+</ul>
+</section>
+{% endif %}
+
+<section class="card">
+<h2>{{ t("connect.catalog") }}</h2>
+{% if not catalog %}<p class="muted">{{ t("connect.catalog_empty") }}</p>{% endif %}
+{% for c in catalog %}
+<form method="post" action="/panel/connect/paste" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="text" value="{{ c.id }}">
+<span><b data-v>{{ c.title }}</b> <span class="muted" data-v>{{ c.description }}</span></span>
+<button>{{ t("connect.catalog_review") }}</button>
+</form>
+{% endfor %}
+</section>
+
+<section class="card">
+<h2>{{ t("connect.installed") }}</h2>
+{% if not installed %}<p class="muted">{{ t("connect.installed_empty") }}</p>{% endif %}
+{% for c in installed %}
+<h3>{{ v(c.title) }} <span class="tag">{{ label("trust", c.trust) }}</span></h3>
+<ul class="plain">
+{% for i in c.instances %}
+<li><a href="/panel/setup/{{ i.id }}">{{ v(i.ns) }}</a> <span class="tag">{{ label("state", i.state) }}</span></li>
+{% endfor %}
+</ul>
+{% if c.multiple %}
+<form method="post" action="/panel/connect/instance" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="connector" value="{{ c.id }}">
+<label>{{ t("connect.instance_name") }}<input name="namespace" pattern="[a-z][a-z0-9_]{0,11}" maxlength="12" required></label>
+<button>{{ t("connect.instance_add") }}</button>
+</form>
+{% endif %}
+{% endfor %}
+</section>
+{% endblock %}

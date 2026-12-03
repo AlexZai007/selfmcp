@@ -23,7 +23,8 @@ def test_catalog_entry_field_order_matches_plan():
     names = [f.name for f in dataclasses.fields(c.CatalogEntry)]
     assert names == ["id", "upstream_id", "namespace", "name", "exposed_name", "description",
                      "purpose_line", "input_schema", "effect", "tags_en", "tags_ru", "status",
-                     "def_hash", "pinned_manual", "pinned_auto", "long_running", "secret_slots"]
+                     "def_hash", "pinned_manual", "pinned_auto", "long_running", "secret_slots",
+                     "sensitive_output"]
 
 
 def test_call_record_has_no_args_field():

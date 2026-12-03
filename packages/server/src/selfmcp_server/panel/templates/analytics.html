@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block main %}
+<p><a href="/panel/advanced">{{ t("common.back") }}</a></p>
+<h1>{{ t("analytics.heading") }}</h1>
+<p class="row">{% for s in spans %}<a class="button"{% if s == span %} aria-current="true"{% endif %} href="/panel/advanced/analytics?since={{ s }}">{{ label("span", s) }}</a>{% endfor %}</p>
+{% if stats is none %}<p class="warn">{{ t("activity.unavailable") }}</p>
+{% else %}
+<p>{{ tn("analytics.total", stats.total) }}</p>
+<section class="card">
+<h2>{{ t("analytics.top_tools") }}</h2>
+{% if not stats.top_tools %}<p class="muted">{{ t("activity.empty") }}</p>{% else %}
+<table>
+<thead><tr><th>{{ t("analytics.col.tool") }}</th><th>{{ t("analytics.col.calls") }}</th><th>{{ t("analytics.col.errors") }}</th><th></th></tr></thead>
+<tbody>{% for r in stats.top_tools %}<tr><td>{{ v(r.tool) }}</td><td>{{ v(r.calls) }}</td><td>{{ v(r.errors) }}</td><td><meter min="0" max="{{ peak or 1 }}" value="{{ r.calls }}"></meter></td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+</section>
+<section class="card">
+<h2>{{ t("analytics.errors") }}</h2>
+{% if not stats.errors %}<p class="muted">{{ t("analytics.errors_none") }}</p>{% else %}
+<table>
+<thead><tr><th>{{ t("analytics.col.tool") }}</th><th>{{ t("analytics.col.status") }}</th><th>{{ t("analytics.col.count") }}</th></tr></thead>
+<tbody>{% for r in stats.errors %}<tr><td>{{ v(r.tool) }}</td><td><span class="tag">{{ label("call_status", r.status) }}</span>{% if r.error_code %} <code>{{ r.error_code }}</code>{% endif %}</td><td>{{ v(r.n) }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+</section>
+<section class="card">
+<h2>{{ t("analytics.by_family") }}</h2>
+{% if not stats.by_family %}<p class="muted">{{ t("activity.empty") }}</p>{% else %}
+<table>
+<thead><tr><th>{{ t("analytics.col.client") }}</th><th>{{ t("analytics.col.calls") }}</th><th>{{ t("analytics.col.p50") }}</th><th>{{ t("analytics.col.p95") }}</th></tr></thead>
+<tbody>{% for r in stats.by_family %}<tr><td>{{ label("family", r.client_family) }}</td><td>{{ v(r.calls) }}</td><td>{{ v(r.p50_ms) }}</td><td>{{ v(r.p95_ms) }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+</section>
+{% endif %}
+{% endblock %}

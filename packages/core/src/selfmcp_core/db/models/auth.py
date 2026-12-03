@@ -79,6 +79,9 @@ class ClientConnection(Base):
     last_ip: Mapped[str | None] = mapped_column(Text)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     tainted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # M3 (migration 0005): why it is tainted, and the consent preset the owner picked.
+    taint_reason: Mapped[str | None] = mapped_column(Text)
+    preset: Mapped[str | None] = mapped_column(Text)  # full|read-only|custom
 
 
 class Token(Base):
@@ -116,6 +119,9 @@ class AuthCode(Base):
     client_label: Mapped[str] = mapped_column(Text)
     family: Mapped[str] = mapped_column(Text)
     mode: Mapped[str] = mapped_column(Text)
+    # M3 (migration 0006): the upstream allow-list picked on the consent page; copied to
+    # ``client_connection.upstream_allow`` when the code is exchanged. NULL = all.
+    upstream_allow: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

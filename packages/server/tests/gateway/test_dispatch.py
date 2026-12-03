@@ -307,19 +307,41 @@ async def test_approved_draft_not_run_against_other_entry_with_same_name(env):
         assert (await ob.get(did)).result["code"] == "tool_changed"
 
 
-async def test_cancelled_send_is_not_left_in_sending(env):
+async def test_cancelled_approver_does_not_cancel_the_send(env):
+    """The send belongs to the approval, not to the request that carried it: a closed tab
+    (cancelled caller) leaves it running, and its real outcome is recorded."""
     async with env as h:
         did, ob = await _draft(h)
         gate = asyncio.Event()
 
         async def hang(args, ctx):
             await gate.wait()
-            return ToolResult.text("never")
+            return ToolResult.text("delivered late")
 
         h.prov._handlers["send_message"] = hang
         task = asyncio.ensure_future(ob.approve(did, Approval("cli", "o", ob.clock.now())))
         await asyncio.sleep(0.05)
         task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert (await ob.get(did)).status == "sending"
+        gate.set()
+        await asyncio.gather(*list(ob._sends))
+        assert (await ob.get(did)).status == "sent"
+
+
+async def test_shutdown_does_not_leave_a_send_in_sending(env):
+    async with env as h:
+        did, ob = await _draft(h)
+
+        async def hang(args, ctx):
+            await asyncio.Event().wait()
+            return ToolResult.text("never")
+
+        h.prov._handlers["send_message"] = hang
+        task = asyncio.ensure_future(ob.approve(did, Approval("cli", "o", ob.clock.now())))
+        await asyncio.sleep(0.05)
+        await ob.close()
         with pytest.raises(asyncio.CancelledError):
             await task
         d = await ob.get(did)
@@ -341,19 +363,42 @@ async def test_stale_sending_reported_as_failed(env):
         assert [x.id for x in await ob.list(None)] == [did]
 
 
-async def test_draft_approved_at_expiry_is_not_sent(env):
+@pytest.mark.parametrize("past_expiry_ms", [0, 1])
+async def test_draft_approved_at_expiry_is_not_sent(env, past_expiry_ms):
+    """``expires_at <= now`` is expired, including the exact instant.
+
+    The clock is injected: sleeping a few ms and re-reading the wall clock is not a
+    test of this (Windows' clock ticks every ~16 ms and ``asyncio.sleep(0.01)`` may
+    return within the same tick, so "now" did not move and the draft was rightly sent)."""
     from datetime import timedelta
+
+    from selfmcp_core.clock import FrozenClock
 
     async with env as h:
         did, ob = await _draft(h)
-        ob.store.rows[did].expires_at = ob.clock.now() + timedelta(milliseconds=1)
-        await asyncio.sleep(0.01)
+        ob.clock = clock = FrozenClock(ob.clock.now())
+        ob.store.rows[did].expires_at = clock.now() + timedelta(milliseconds=1)
+        clock.advance(timedelta(milliseconds=1 + past_expiry_ms))
         # The Python pre-check sees a stale row; the atomic UPDATE must still refuse.
         ob.store.get = _stale_get(ob.store, ob.store.rows[did])
         with pytest.raises(DraftExpired):
-            await ob.approve(did, Approval("cli", "o", ob.clock.now()))
+            await ob.approve(did, Approval("cli", "o", clock.now()))
         assert h.sent == []
         assert ob.store.rows[did].status == "expired"
+
+
+async def test_draft_approved_just_before_expiry_is_sent(env):
+    """The other side of the boundary, and proof the frozen clock is what decides."""
+    from datetime import timedelta
+
+    from selfmcp_core.clock import FrozenClock
+
+    async with env as h:
+        did, ob = await _draft(h)
+        ob.clock = clock = FrozenClock(ob.clock.now())
+        ob.store.rows[did].expires_at = clock.now() + timedelta(milliseconds=1)
+        await ob.approve(did, Approval("cli", "o", clock.now()))
+        assert len(h.sent) == 1 and ob.store.rows[did].status == "sent"
 
 
 def _stale_get(store, row):

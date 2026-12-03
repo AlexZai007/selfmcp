@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +15,7 @@ from selfmcp_server.gateway.registry import GatewayRegistry
 from selfmcp_server.gateway.secrets_inject import BoundSecretResolver, dev_secret_resolver
 from selfmcp_server.gateway.settings import GatewaySettings
 from selfmcp_server.gateway.store import GatewayStore, MemoryGatewayStore, PgGatewayStore
+from selfmcp_server.gateway.taint import MemoryTaintTracker, PgTaintTracker
 
 if TYPE_CHECKING:
     from selfmcp_server.app import AppContext
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
 __all__ = ["Gateway", "GatewayDispatcher", "GatewayRegistry", "build_gateway", "register"]
 
 log = logging.getLogger(__name__)
+TOUCH_EVERY_S = 60.0  # vault activity pings per process (relock is counted in hours)
 
 
 class Gateway:
@@ -71,8 +74,41 @@ def build_gateway(ctx: AppContext, *, store: GatewayStore,
 
         return hook
 
+    # Session taint (M3): a ``taint`` slot wins when another module provides one.
+    own_taint = (MemoryTaintTracker(clock=ctx.clock, ttl=timedelta(seconds=mine.taint_ttl_s))
+                 if isinstance(store, MemoryGatewayStore)
+                 else PgTaintTracker(lambda: ctx.engine, clock=ctx.clock,
+                                     ttl=timedelta(seconds=mine.taint_ttl_s)))
+
+    def taint() -> Any:
+        if not mine.taint:
+            return None
+        return getattr(svc, "taint", None) or own_taint
+
+    last_touch: list[float] = [float("-inf")]
+
+    def activity() -> Any:
+        """``VaultSecrets.touch`` of the vault module, at most every ``TOUCH_EVERY_S``:
+        the relock timer counts hours, so one RPC per burst of calls is enough."""
+        module = getattr(ctx, "vault_module", None)
+        if module is None:
+            return None
+
+        async def touch() -> None:
+            now = time.monotonic()
+            if now - last_touch[0] < TOUCH_EVERY_S:
+                return
+            last_touch[0] = now
+            try:
+                await module.secrets.touch()
+            except Exception:  # never fails a tool call
+                log.warning("vault touch failed", exc_info=True)
+
+        return touch
+
     deps = Deps(catalog=lambda: svc.require("catalog"), calllog=lambda: svc.calllog,
-                secrets=secrets, outbox=lambda: svc.outbox, on_draft=on_draft)
+                secrets=secrets, outbox=lambda: svc.outbox, on_draft=on_draft, taint=taint,
+                activity=activity)
     dispatcher = GatewayDispatcher(deps, registry, jobs,
                                    hasher=lambda: args_hasher(ctx.settings),
                                    max_result_bytes=mine.max_result_bytes, clock=ctx.clock)
@@ -98,6 +134,9 @@ def register(ctx: AppContext) -> None:
     gw = build_gateway(ctx, store=store, settings=mine)
     ctx.provide("dispatcher", gw.dispatcher)
     ctx.provide("upstreams", gw.registry)
+    if mine.taint and getattr(ctx.services, "taint", True) is None:
+        # the tracker the dispatcher uses, for the panel (shows and clears a taint)
+        ctx.provide("taint", gw.dispatcher.deps.taint())
     if ctx.services.secrets is None:
         ctx.provide("secrets", dev_secret_resolver(
             mine.secrets_file or ctx.settings.secrets_dir / "dev.env"))

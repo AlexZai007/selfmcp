@@ -24,3 +24,19 @@ def call_id() -> str:
 
 def new_uuid() -> uuid.UUID:
     return uuid.uuid4()
+
+
+def challenge_id() -> str:
+    return new_id("ch")
+
+
+def vault_item_id() -> str:
+    return new_id("v")
+
+
+def inbox_question_id() -> str:
+    return new_id("q")
+
+
+def inbox_notice_id() -> str:
+    return new_id("n")

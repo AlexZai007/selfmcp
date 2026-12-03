@@ -36,7 +36,7 @@ CSP = ("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
 
 _PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><title>SelfMCP - connector setup</title>
+<meta name="referrer" content="same-origin"><title>SelfMCP - connector setup</title>
 <style>body{font-family:system-ui,sans-serif;max-width:36rem;margin:2rem auto;padding:0 1rem}
 .frame{border:2px solid #444;border-radius:8px;padding:1rem}
 .conn{background:#fff8e1;border:1px dashed #a67c00;padding:.75rem;margin:.75rem 0;
@@ -137,7 +137,7 @@ def build_router(driver: SetupDriver, *, verifier: OwnerVerifier | None, signer:
     def html(body: str, status: int = 200) -> HTMLResponse:
         return HTMLResponse(body, status, headers={
             "Content-Security-Policy": CSP, "Cache-Control": "no-store",
-            "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"})
+            "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin"})
 
     async def frame(iid: str) -> dict[str, Any]:
         inst = await driver.registry.instance(iid)

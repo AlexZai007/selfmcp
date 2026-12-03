@@ -13,6 +13,7 @@ dependencies = [
     "selfmcp-orchestrator",
     "selfmcp-bridge",
     "selfmcp-egress-proxy",
+    "selfmcp-vaultd",
 ]
 
 [tool.uv]
@@ -23,7 +24,7 @@ default-groups = ["dev", "connectors"]
 members = [
     "packages/core", "packages/server", "packages/installer", "packages/eval",
     "packages/connector-sdk", "packages/orchestrator", "packages/bridge",
-    "packages/egress-proxy",
+    "packages/egress-proxy", "packages/vaultd",
 ]
 # Connectors carry their own pyproject + uv.lock (manifest `source.lock`, ARCH §4.4) and are
 # built in the install container, so they are not workspace members.
@@ -38,6 +39,7 @@ selfmcp-connector-sdk = { workspace = true }
 selfmcp-orchestrator = { workspace = true }
 selfmcp-bridge = { workspace = true }
 selfmcp-egress-proxy = { workspace = true }
+selfmcp-vaultd = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -49,6 +51,9 @@ dev = [
     "pip-licenses>=5.0",
     "pre-commit>=4.0",
     "types-PyYAML",
+    # M3 (ADR 0040): WebAuthn virtual authenticator for the approval tests and the
+    # claude.ai eval runner. Browsers are not vendored: `make playwright-install`.
+    "playwright>=1.55",
 ]
 # Runtime deps of first-party/fixture connectors, so `uv run pytest connectors` works from
 # the root env (each connector still pins them in its own uv.lock). WS-C4 mail: IMAP/SMTP.
@@ -75,7 +80,7 @@ ignore = ["S101", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.isort]
 known-first-party = ["selfmcp_core", "selfmcp_server", "selfmcp_installer", "selfmcp_eval",
                      "selfmcp_connector_sdk", "selfmcp_orchestrator", "selfmcp_bridge",
-                     "selfmcp_egress_proxy"]
+                     "selfmcp_egress_proxy", "selfmcp_vaultd"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
@@ -89,6 +94,7 @@ mypy_path = [
     "packages/orchestrator/src",
     "packages/bridge/src",
     "packages/egress-proxy/src",
+    "packages/vaultd/src",
 ]
 explicit_package_bases = true
 exclude = ['/tests/', '/migrations/versions/']
@@ -98,7 +104,7 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 module = ["asyncpg.*", "procrastinate.*", "asyncssh.*", "pyotp.*", "snowballstemmer.*", "jsonschema.*",
-          "aioimaplib.*"]
+          "aioimaplib.*", "nacl.*", "mnemonic.*", "playwright.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
@@ -114,6 +120,11 @@ markers = [
     "m2: milestone M2 integrated tests",
     "m2a: milestone M2a (identity + connector core) tests",
     "m2b: milestone M2b (Telegram, notify, relay, export) tests",
+    "m3: milestone M3 (vault, approvals, panel core) tests",
+    "vault: vaultd / vault module tests",
+    "approvals: approval factor tests (passkey, TOTP, CSRF)",
+    "panel: panel screens",
+    "browser: needs a Playwright browser (`make playwright-install`); skipped when missing",
     "connectors: connector lifecycle / fixture connector tests",
     "runners: orchestrator, bridge and runner container tests (Docker)",
     "registries: needs the local package registries (compose.test.yaml --profile registries)",

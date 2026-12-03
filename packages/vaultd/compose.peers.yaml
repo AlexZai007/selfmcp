@@ -1,0 +1,35 @@
+# Peers of vaultd in deploy/compose.yaml (ARCH §6.4): who mounts the socket and under which
+# uid. vaultd takes the role from the peer uid (SO_PEERCRED), so every role needs a uid of
+# its own, and a container that is not a peer must not see the socket at all.
+#   docker compose -f deploy/compose.yaml -f packages/vaultd/compose.vaultd.yaml \
+#                  -f packages/vaultd/compose.peers.yaml up -d
+# tests/integration/vault/test_compose_peers.py checks the merged file against
+# SELFMCP_VAULTD_PEERS. Group 10010 owns the socket directory (packages/vaultd/Dockerfile).
+# uid 0 is the orchestrator's (it needs docker.sock); that role is the smallest one, a
+# subset of the worker's, so root in another peer container gains nothing by it.
+services:
+  app:
+    user: "10001"            # `selfmcp` of the app image, with that user's own group
+    group_add: ["10010"]
+    environment:
+      # No guessing from the socket file at start, and no `depends_on: vaultd`: the daemon
+      # waits for the vault tables, which the app's own migration creates first.
+      SELFMCP_VAULT_ENABLED: "on"
+    volumes:
+      - vault-sock:/run/selfmcp
+  worker:
+    # Same image, its own uid: a worker is never `app` to vaultd. Group 10001 (the app
+    # user's) keeps /data readable the way the app left it.
+    user: "10002:10001"
+    group_add: ["10010"]
+    environment:
+      SELFMCP_VAULT_ENABLED: "on"
+      SELFMCP_VAULT_ROLE: worker
+    volumes:
+      - vault-sock:/run/selfmcp
+  orchestrator:
+    volumes:
+      - vault-sock:/run/selfmcp
+
+volumes:
+  vault-sock: {}

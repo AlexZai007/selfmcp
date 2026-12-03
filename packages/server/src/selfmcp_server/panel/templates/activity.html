@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("activity.heading") }}</h1>
+<p class="muted">{{ t("activity.note") }}</p>
+{% if not available %}<p class="warn">{{ t("activity.unavailable") }}</p>
+{% elif not rows %}<p class="muted">{{ t("activity.empty") }}</p>
+{% else %}
+<table>
+<thead><tr><th>{{ t("activity.col.when") }}</th><th>{{ t("activity.col.who") }}</th><th>{{ t("activity.col.what") }}</th><th>{{ t("activity.col.result") }}</th></tr></thead>
+<tbody>
+{% include "_activity_rows.html" %}
+</tbody>
+</table>
+{% endif %}
+{% endblock %}

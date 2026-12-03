@@ -6,7 +6,17 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, LargeBinary, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    Text,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -48,3 +58,18 @@ class OutboxDraft(Base):
     idempotency_key: Mapped[str] = mapped_column(Text, unique=True)
     result_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # M3 real outbox (migration 0005, ADR 0040). All nullable / defaulted: M1 drafts stay.
+    upstream_id: Mapped[str | None] = mapped_column(Text)  # instance (no FK: history)
+    principal_id: Mapped[str] = mapped_column(Text, server_default="owner")
+    exposed_name: Mapped[str | None] = mapped_column(Text)  # as approved; guards renames
+    def_hash: Mapped[str | None] = mapped_column(Text)  # tool definition at draft time
+    title: Mapped[str | None] = mapped_column(Text)  # core-written, safe for notify sinks
+    key_id: Mapped[str] = mapped_column(Text, server_default="outbox.key")  # or "vaultd"
+    tainted: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    approval_id: Mapped[str | None] = mapped_column(Text)  # approval.id that decided it
+    approval_method: Mapped[str | None] = mapped_column(Text)  # passkey|totp|cli
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    sending_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expiring_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expired_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

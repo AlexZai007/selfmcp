@@ -151,12 +151,13 @@ class RemoteUpstream:
                 self.protocol_version = client.protocol_version
                 yield client
 
-    def _fail(self, exc: BaseException) -> UpstreamError:
-        self.breaker.failure()
+    def _fail(self, exc: BaseException, *, count: bool = True) -> UpstreamError:
         while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
             exc = exc.exceptions[0]  # the SDK wraps transport errors in task groups
         msg = self.scrubber.scrub(f"{type(exc).__name__}: {exc}")[:500]
-        self.last_error = msg
+        if count:
+            self.breaker.failure()
+            self.last_error = msg
         return UpstreamError(msg)
 
     # ---- ToolProvider
@@ -212,6 +213,11 @@ class RemoteUpstream:
         except (UpstreamError, SecretError, asyncio.CancelledError):
             raise
         except Exception as exc:
+            if session is not None and session.waiting:
+                # It was told to wait for the owner (ADR 0036) and failed the call: the
+                # expected reaction to ``cancel``, not a broken upstream. No breaker count;
+                # the instance provider answers with the Inbox notice (ADR 0044).
+                raise self._fail(exc, count=False) from None
             if "401" in str(exc) or "403" in str(exc):
                 self.invalidate_headers()
             raise self._fail(exc) from None

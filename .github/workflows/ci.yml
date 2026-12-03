@@ -78,6 +78,16 @@ jobs:
       - name: integrated M1 tests
         if: hashFiles('tests/integration/**/*.py') != ''
         run: uv run pytest tests/integration -q -m m1
+      # M3 (ADR 0049): approvals in Chromium with a virtual authenticator, and vaultd in
+      # its own container (peer uids, memory limits). Never run on GitHub yet (B1).
+      - name: Chromium for the WebAuthn tests
+        run: uv run playwright install --with-deps chromium
+      - name: vaultd image
+        run: docker build -q -f packages/vaultd/Dockerfile -t selfmcp-vaultd:dev .
+      - name: integrated M3 tests
+        env:
+          SELFMCP_REQUIRE_BROWSER: "1"
+        run: uv run pytest tests/integration -q -m m3
 
   secrets:
     runs-on: ubuntu-latest

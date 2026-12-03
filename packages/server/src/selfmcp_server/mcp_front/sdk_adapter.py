@@ -12,9 +12,11 @@ attribute -> ``AccessToken.claims["principal"]`` -> ``verifier.principal_from_to
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
@@ -50,6 +52,7 @@ from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp
 
 from selfmcp_core.contracts import Principal, ToolResult
+from selfmcp_core.contracts.tools import InputRequest, InputResponse
 from selfmcp_server.mcp_front.server import FrontServer
 
 log = logging.getLogger(__name__)
@@ -157,6 +160,50 @@ def _to_call_result(r: ToolResult) -> types.CallToolResult:
         return types.CallToolResult.model_validate(
             {"content": [{"type": "text", "text": text}], "isError": r.is_error,
              **({"structuredContent": r.structured} if r.structured is not None else {})})
+
+
+# A connector's question relayed to the calling client (ADR 0036 #6, ADR 0044).
+QUESTION_KEY = "selfmcp_question"
+ASK_ROUNDS = 5  # questions in a row one older-era call may relay
+ASK_TIMEOUT_S = 300.0  # the question stays in the Inbox when the client does not answer
+ASK_TOTAL_S = 600.0  # all the waiting for the human one older-era call may do
+
+
+def client_takes_forms(caps: types.ClientCapabilities | None) -> bool:
+    """F19: a bare ``elicitation{}`` means form mode only."""
+    el = caps.elicitation if caps is not None else None
+    if el is None:
+        return False
+    doc = el.model_dump(exclude_none=True) if hasattr(el, "model_dump") else dict(el)
+    return "form" in doc or not doc
+
+
+def to_input_required(req: InputRequest) -> types.InputRequiredResult:
+    return types.InputRequiredResult(
+        input_requests={QUESTION_KEY: types.ElicitRequest(
+            params=types.ElicitRequestFormParams(
+                message=req.message,
+                requested_schema=req.schema or {"type": "object", "properties": {}}))},
+        request_state=req.request_state)
+
+
+def input_response_of(params: types.CallToolRequestParams) -> InputResponse | None:
+    """The answer a 2026-07-28 retry carries for a question we relayed, if any."""
+    raw: Any = (params.input_responses or {}).get(QUESTION_KEY)
+    if not params.request_state or raw is None:
+        return None
+    if hasattr(raw, "model_dump"):
+        raw = raw.model_dump(by_alias=True, exclude_none=True, mode="json")
+    if not isinstance(raw, dict):
+        return None
+    return _response(params.request_state, raw.get("action"), raw.get("content"))
+
+
+def _response(state: str, action: Any, content: Any) -> InputResponse:
+    if action not in ("accept", "decline"):
+        action = "cancel"  # anything unclear = no choice made; the question keeps waiting
+    return InputResponse(state, action, dict(content) if action == "accept"
+                         and isinstance(content, dict) else None)
 
 
 class SdkFront:
@@ -298,18 +345,56 @@ class SdkFront:
         return types.ListToolsResult.model_validate({"tools": tools})
 
     async def _call_tool(self, ctx: ServerRequestContext[Any, Any],
-                         params: types.CallToolRequestParams) -> types.CallToolResult:
+                         params: types.CallToolRequestParams
+                         ) -> types.CallToolResult | types.InputRequiredResult:
         p = self._require(ctx)
         args = params.arguments if isinstance(params.arguments, dict) else {}
-        try:
-            result = await self.front.call(p, params.name, args,
-                                           protocol_version=ctx.protocol_version,
-                                           client_name=self.client_name(ctx))
-        except Exception:
-            log.exception("tools/call failed")
-            result = ToolResult.text("SelfMCP internal error; check status and retry.",
-                                     is_error=True, structured={"error": "internal_error"})
+        can_ask = client_takes_forms(ctx.session.client_capabilities)
+        modern = ctx.protocol_version in MODERN_PROTOCOL_VERSIONS
+        answer = input_response_of(params)
+        result = ToolResult.text("")
+        deadline = time.monotonic() + ASK_TOTAL_S
+        for round_ in range(ASK_ROUNDS + 1):
+            try:
+                result = await self.front.call(p, params.name, args,
+                                               protocol_version=ctx.protocol_version,
+                                               client_name=self.client_name(ctx),
+                                               can_elicit=can_ask, input_response=answer)
+            except Exception:
+                log.exception("tools/call failed")
+                result = ToolResult.text("SelfMCP internal error; check status and retry.",
+                                         is_error=True,
+                                         structured={"error": "internal_error"})
+            req = result.input_required
+            if req is None or req.mode != "form" or not can_ask:
+                break
+            # A permitted connector question for the human at this client. The result
+            # already holds the Inbox notice, which is what the client gets whenever the
+            # question cannot be asked here after all.
+            if modern:
+                return to_input_required(req)  # the client retries with the answer
+            left = deadline - time.monotonic()
+            if round_ == ASK_ROUNDS or left <= 0:
+                break
+            answer = await self._ask(ctx, req, min(ASK_TIMEOUT_S, left))
+            if answer is None:
+                break
         return _to_call_result(result)
+
+    async def _ask(self, ctx: ServerRequestContext[Any, Any], req: InputRequest,
+                   timeout_s: float) -> InputResponse | None:
+        """Older eras: ``elicitation/create`` during the call. None = could not ask."""
+        if not ctx.session.can_send_request:
+            return None
+        try:
+            got = await asyncio.wait_for(ctx.session.elicit_form(
+                req.message, req.schema or {"type": "object", "properties": {}},
+                related_request_id=ctx.request_id), timeout_s)
+        except Exception as exc:
+            log.info("client did not answer a relayed question", extra={"fields": {
+                "error_code": type(exc).__name__}})
+            return None
+        return _response(req.request_state, got.action, got.content)
 
     async def _list_prompts(self, ctx: ServerRequestContext[Any, Any],
                             params: types.PaginatedRequestParams | None

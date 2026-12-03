@@ -352,6 +352,8 @@ class Harness:
         if client == "claude-code":
             runner = make_runner(client, bin_path=c.claude_bin, tool_search=c.tool_search,
                                  bare=c.claude_bare, config_dir=c.claude_config_dir)
+        elif client == "claude-web":
+            runner = make_runner(client)  # stub: reports itself unavailable (B3)
         else:
             runner = make_runner(client, bin_path=c.codex_bin)
         if runner.available()[0] and not c.dry_run:

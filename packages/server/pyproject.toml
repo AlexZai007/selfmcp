@@ -8,6 +8,8 @@ dependencies = [
     "selfmcp-core",
     # orchestrator client, bridge socket client, manifest -> RunSpec (hub -> runner, F7)
     "selfmcp-orchestrator",
+    # vaultd client = the real SecretResolver/SecretSink (M3, ADR 0040)
+    "selfmcp-vaultd",
     # MCP SDK v2 (dual-era). Only mcp_front/sdk_adapter.py imports server internals.
     "mcp>=2.3,<3",
     "fastapi>=0.120",
@@ -17,6 +19,7 @@ dependencies = [
     "procrastinate>=3.5,<4",
     "jsonschema>=4.23",
     "pyotp>=2.9",
+    "webauthn>=2.5",  # py_webauthn: passkey registration + assertion (auth/passkeys.py)
     "argon2-cffi>=25.1",
     "cryptography>=45",
     "httpx>=0.28",

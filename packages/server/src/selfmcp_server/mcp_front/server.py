@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import json
 import logging
@@ -30,6 +31,7 @@ from selfmcp_core.contracts import (
 )
 from selfmcp_core.contracts.connectors import ConnectOutcome, ConnectService
 from selfmcp_core.contracts.dispatch import Tier, Via
+from selfmcp_core.contracts.tools import InputResponse
 from selfmcp_core.ids import call_id as new_call_id
 from selfmcp_server.catalog.capability_map import display_ns, services_without_summary
 from selfmcp_server.devices.capabilities import (
@@ -44,6 +46,12 @@ from selfmcp_server.mcp_front.service_tools import SERVICE_TOOL_NAMES
 from selfmcp_server.tiering.visibility import can_see, upstream_allowed, visible
 
 log = logging.getLogger(__name__)
+
+# What the adapter knows about asking the human at this client, for the one call running
+# in this task: (the client declared form elicitation, the answer this retry carries).
+# ``_run`` copies it into the ``CallContext``; service tools never see it (ADR 0044).
+_ask: contextvars.ContextVar[tuple[bool, InputResponse | None]] = contextvars.ContextVar(
+    "selfmcp_front_ask", default=(False, None))
 
 SEARCH_LIMIT_MAX = 20
 SKILL_NOT_READY = "Skill bodies are not served yet in this version; follow the trigger line."
@@ -122,7 +130,20 @@ class FrontServer:
 
     # ------------------------------------------------------------------ calls
     async def call(self, principal: Principal, name: str, args: dict[str, Any] | None, *,
-                   protocol_version: str, client_name: str | None = None) -> ToolResult:
+                   protocol_version: str, client_name: str | None = None,
+                   can_elicit: bool = False,
+                   input_response: InputResponse | None = None) -> ToolResult:
+        """``can_elicit``: the client declared form elicitation. A result may then carry
+        ``input_required`` (a connector's question, relay policy already applied); the
+        adapter asks the client and calls again with ``input_response``."""
+        token = _ask.set((can_elicit, input_response))
+        try:
+            return await self._call(principal, name, args, protocol_version, client_name)
+        finally:
+            _ask.reset(token)
+
+    async def _call(self, principal: Principal, name: str, args: dict[str, Any] | None,
+                    protocol_version: str, client_name: str | None) -> ToolResult:
         args = dict(args or {})
         started = time.monotonic()
         if name in SERVICE_TOOL_NAMES:
@@ -228,9 +249,11 @@ class FrontServer:
         pinned = entry.pinned_manual or entry.pinned_auto
         tier: Tier = ("pinned" if pinned else
                       "full" if via == "direct" and principal.mode == "full" else "catalog")
+        can_elicit, input_response = _ask.get()
         ctx = CallContext(principal=principal, call_id=new_call_id(),
                           protocol_version=protocol_version, via=via, tier=tier,
-                          device=await self._device(principal))
+                          device=await self._device(principal),
+                          can_elicit=can_elicit, input_response=input_response)
         if fixes:
             # The dispatcher writes the call-log row (one per call) and reads the fixes here.
             ctx.normalize_fixes = list(fixes)

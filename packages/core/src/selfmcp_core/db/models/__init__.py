@@ -22,11 +22,22 @@ from selfmcp_core.db.models.connectors import (
 from selfmcp_core.db.models.devices import Device, DeviceFactRow
 from selfmcp_core.db.models.gateway import Job, OutboxDraft
 from selfmcp_core.db.models.notes import NoteChunk
+from selfmcp_core.db.models.panel import (
+    ApprovalRow,
+    ConnectionNetwork,
+    InboxItemRow,
+    PanelSessionRow,
+    PushSubscription,
+    UpstreamOAuthState,
+)
 from selfmcp_core.db.models.settings import SettingRow
+from selfmcp_core.db.models.vault import Passkey, VaultBlob, VaultItem, VaultMeta, VaultSlot
 
 __all__ = [
-    "AuthCode", "AuthEvent", "Base", "CatalogState", "ClientConnection", "Connector",
-    "ConnectorAudit", "ConnectorEventRow", "ConnectorSource", "ConnectorUpdate", "Device",
-    "DeviceFactRow", "Job", "NoteChunk", "NotificationRuleRow", "OAuthClient", "OutboxDraft",
-    "Owner", "SettingRow", "Token", "ToolCall", "ToolCatalog", "Upstream",
+    "ApprovalRow", "AuthCode", "AuthEvent", "Base", "CatalogState", "ClientConnection",
+    "ConnectionNetwork", "Connector", "ConnectorAudit", "ConnectorEventRow", "ConnectorSource",
+    "ConnectorUpdate", "Device", "DeviceFactRow", "InboxItemRow", "Job", "NoteChunk",
+    "NotificationRuleRow", "OAuthClient", "OutboxDraft", "Owner", "PanelSessionRow", "Passkey",
+    "PushSubscription", "SettingRow", "Token", "ToolCall", "ToolCatalog", "Upstream",
+    "UpstreamOAuthState", "VaultBlob", "VaultItem", "VaultMeta", "VaultSlot",
 ]

@@ -1,0 +1,19 @@
+"""Panel routes, one file per screen. ``build(panel)`` attaches all of them."""
+
+from __future__ import annotations
+
+from selfmcp_server.panel.core import Panel
+from selfmcp_server.panel.routes.activity import add as add_activity
+from selfmcp_server.panel.routes.advanced import add as add_advanced
+from selfmcp_server.panel.routes.connect import add as add_connect
+from selfmcp_server.panel.routes.devices import add as add_devices
+from selfmcp_server.panel.routes.home import add as add_home
+from selfmcp_server.panel.routes.inbox import add as add_inbox
+from selfmcp_server.panel.routes.session import add as add_session
+from selfmcp_server.panel.routes.setup import add as add_setup
+
+
+def build(panel: Panel) -> None:
+    for add in (add_session, add_home, add_inbox, add_connect, add_setup, add_activity,
+                add_devices, add_advanced):
+        add(panel)

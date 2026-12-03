@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("home.heading") }}</h1>
+<div class="grid">
+<section class="card">
+<h2>{{ t("home.waiting") }}</h2>
+{% if box.total == 0 %}
+<p class="muted">{{ t("home.nothing") }}</p>
+{% else %}
+<ul class="plain">
+{% if box.drafts %}<li>{{ tn("home.count.drafts", box.drafts|length) }}</li>{% endif %}
+{% if box.questions %}<li>{{ tn("home.count.questions", box.questions|length) }}</li>{% endif %}
+{% if box.updates %}<li>{{ tn("home.count.updates", box.updates|length) }}</li>{% endif %}
+{% if box.effects %}<li>{{ tn("home.count.effects", box.effects|length) }}</li>{% endif %}
+{% if box.connect %}<li>{{ tn("home.count.connect", box.connect|length) }}</li>{% endif %}
+{% if box.notices %}<li>{{ tn("home.count.notices", box.notices|length) }}</li>{% endif %}
+</ul>
+<p><a class="button" href="/panel/inbox">{{ t("home.open_inbox") }}</a></p>
+{% endif %}
+</section>
+<section class="card">
+<h2>{{ t("home.vault") }}</h2>
+{% if vault is none %}
+<p class="muted">{{ t("home.vault_none") }}</p>
+{% elif vault == "unavailable" %}
+<p class="warn">{{ t("home.vault_unavailable") }}</p>
+{% elif vault.locked %}
+<p class="warn">{{ label("vault_state", vault.state) }}</p>
+{% if vault.state == "locked" %}
+<p class="muted">{{ t("home.vault_locked_note") }}</p>
+<form method="post" action="/panel/vault/unlock">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("home.vault_password") }}<input type="password" name="password" autocomplete="current-password" required></label>
+<button>{{ t("home.vault_unlock") }}</button>
+</form>
+{% endif %}
+{% else %}
+<p class="ok">{{ label("vault_state", vault.state) }}</p>
+{% if vault.relock_at %}<p class="muted">{{ t("home.vault_relock") }} {{ dt(vault.relock_at) }}</p>{% endif %}
+<form method="post" action="/panel/vault/lock">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button>{{ t("home.vault_lock") }}</button>
+</form>
+{% endif %}
+</section>
+<section class="card">
+<h2>{{ t("home.services") }}</h2>
+{% if not attention %}
+<p class="muted">{{ t("home.services_ok") }}</p>
+{% else %}
+<ul class="plain">
+{% for i in attention %}
+<li><a href="/panel/setup/{{ i.id }}">{{ v(i.title) }}</a> <span class="tag">{{ label("state", i.state) }}</span></li>
+{% endfor %}
+</ul>
+{% endif %}
+<p><a href="/panel/connect">{{ t("home.connect") }}</a></p>
+</section>
+<section class="card">
+<h2>{{ t("home.recent") }}</h2>
+{% if not recent %}
+<p class="muted">{{ t("activity.empty") }}</p>
+{% else %}
+<ul class="plain">
+{% for r in recent %}
+<li>{{ dt(r.ts) }} {{ v(r.tool) }} <span class="tag">{{ label("call_status", r.status) }}</span></li>
+{% endfor %}
+</ul>
+<p><a href="/panel/activity">{{ t("home.all_activity") }}</a></p>
+{% endif %}
+</section>
+{% if push_key %}
+<section class="card">
+<h2>{{ t("home.push") }}</h2>
+<p class="muted">{{ t("home.push_note") }}</p>
+<button type="button" id="push-enable" data-key="{{ push_key }}" data-failed="{{ t('home.push_failed') }}">{{ t("home.push_enable") }}</button>
+<p id="push-status" role="status" class="muted" hidden></p>
+</section>
+{% endif %}
+</div>
+{% endblock %}

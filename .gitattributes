@@ -1,0 +1,14 @@
+# LF in every checkout: scripts and configs are mounted into Linux containers (ADR 0043).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.tar binary

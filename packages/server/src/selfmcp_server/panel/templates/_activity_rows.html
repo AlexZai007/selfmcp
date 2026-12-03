@@ -1,0 +1,11 @@
+{% for r in rows %}
+<tr>
+<td>{{ dt(r.ts) }}</td>
+<td>{{ label("family", r.client_family) }}{% if devices.get(r.device_id) %} · {{ v(devices[r.device_id]) }}{% endif %}</td>
+<td>{{ t("activity.line." + (r.status if r.status in ("ok", "pending_confirmation", "denied", "running") else "failed")) }} {{ v(r.tool) }}{% if r.upstream %} <span class="muted" data-v>{{ r.upstream }}</span>{% endif %}{% if r.draft_id %} · <a href="/i/{{ r.draft_id }}">{{ t("activity.draft") }}</a>{% endif %}{% if r.note_commit %} · <code>{{ r.note_commit[:10] }}</code>{% endif %}</td>
+<td><span class="tag">{{ label("call_status", r.status) }}</span>{% if r.error_code %} <code>{{ r.error_code }}</code>{% endif %}</td>
+</tr>
+{% endfor %}
+{% if more %}
+<tr id="activity-more"><td colspan="4"><a class="button" href="/panel/activity?before={{ more|urlencode }}" hx-get="/panel/activity?before={{ more|urlencode }}" hx-target="#activity-more" hx-swap="outerHTML">{{ t("activity.more") }}</a></td></tr>
+{% endif %}

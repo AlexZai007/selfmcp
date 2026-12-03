@@ -60,7 +60,8 @@ class PgTestCatalog:
             purpose_line=r.purpose_line, input_schema=r.schema_json, effect=r.effect,
             tags_en=list(r.tags_en), tags_ru=list(r.tags_ru), status=r.status,
             def_hash=r.def_hash, pinned_manual=r.pinned_manual, pinned_auto=r.pinned_auto,
-            long_running=r.long_running, secret_slots=list(r.secret_slots))
+            long_running=r.long_running, secret_slots=list(r.secret_slots),
+            sensitive_output=bool(r.sensitive_output))
 
     async def sync_upstream(self, upstream_id: str, namespace: str,
                             tools: list[ToolDef]) -> CatalogDiff:
@@ -74,7 +75,8 @@ class PgTestCatalog:
                             exposed_name=f"{namespace}__{t.name}", description=t.description,
                             schema_json=t.input_schema, annotations=t.annotations,
                             effect=t.effect or "send", def_hash=h, status="active",
-                            long_running=t.long_running, secret_slots=list(t.secret_slots))
+                            long_running=t.long_running, secret_slots=list(t.secret_slots),
+                            sensitive_output=t.sensitive_output)
                 stmt = pg_insert(ToolCatalog).values(**vals)
                 stmt = stmt.on_conflict_do_update(
                     index_elements=["upstream_id", "name"],

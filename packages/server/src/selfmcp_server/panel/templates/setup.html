@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block main %}
+<p><a href="/panel/setup">{{ t("common.back") }}</a></p>
+<h1>{{ t("setup.page_heading") }}</h1>
+<p class="muted">{{ t("setup.frame_note") }}</p>
+{% if started %}<p class="muted">{{ t("setup.started_by") }} {{ v(started[0]) }} · {{ v(started[1]) }} · {{ dt(started[2]) }}</p>{% endif %}
+<section class="card frame">
+<p><b data-v>{{ inst.title }}</b> <span class="tag">{{ label("trust", inst.trust) }}</span> <span class="tag">{{ label("state", inst.state) }}</span>{% if publisher %} · {{ t("review.publisher_claimed") }} {{ v(publisher) }}{% endif %}</p>
+{% if error %}<p class="err" role="alert">{{ error }}</p>{% elif reported %}<p class="muted">{{ t("setup.reported") }}</p>{% endif %}
+{% if reported %}<div class="untrusted" data-v>{{ reported }}</div>{% endif %}
+{% if view == "start" %}
+<p>{{ t("setup.start_note") }}</p>
+<form method="post" action="/panel/setup/{{ iid }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="start">
+<button class="primary">{{ t("setup.start") }}</button>
+</form>
+{% elif view == "config" and form %}
+<p>{{ t("setup.config_note") }}</p>
+<form method="post" action="/panel/setup/{{ iid }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="config">
+{% for f in form.fields %}
+<label><span data-v>{{ f.title }}</span>{% if f.required %} *{% endif %}
+{% if f.enum %}<select name="cfg.{{ f.name }}">{% for o in f.enum %}<option data-v{% if o == f.value %} selected{% endif %}>{{ o }}</option>{% endfor %}</select>
+{% else %}<input name="cfg.{{ f.name }}" value="{{ f.value if f.value is not none else '' }}" autocomplete="off">{% endif %}
+{% if f.help_host %}<span class="muted">{{ t("setup.help") }} {{ v(f.help_host) }}</span>{% endif %}
+</label>
+{% endfor %}
+{% for sl in form.secrets %}
+<label><span data-v>{{ sl.label }}</span>{% if sl.required %} *{% endif %}{% if sl.bound %} <span class="muted">{{ t("setup.secret_stored") }}</span>{% endif %}
+<input type="password" name="secret.{{ sl.name }}" autocomplete="off"></label>
+{% endfor %}
+<button class="primary">{{ t("common.save") }}</button>
+</form>
+{% elif view == "step" and step %}
+<p>{{ t("setup.step_note") }}</p>
+<div class="untrusted" data-v><b>{{ step.title }}</b>
+{{ step.message }}</div>
+{% if retry %}<p class="muted">{{ t("setup.retry", seconds=retry) }}</p>{% endif %}
+<form method="post" action="/panel/setup/{{ iid }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="step">
+{% for name, spec in fields %}
+<label><span class="untrusted" data-v>{{ spec.get("title") or name }}</span>
+{% if spec.get("enum") %}<select name="ans.{{ name }}">{% for o in spec.get("enum") %}<option data-v>{{ o }}</option>{% endfor %}</select>
+{% else %}<input name="ans.{{ name }}" type="{{ 'password' if spec.get('format') == 'password' else 'text' }}" autocomplete="off">{% endif %}
+{% if hosts.get(name) %}<span class="muted">{{ t("setup.help") }} {{ v(hosts[name]) }}</span>{% endif %}
+</label>
+{% endfor %}
+<button class="primary">{{ t("common.continue") }}</button>
+</form>
+{% elif view == "done" %}
+<p class="ok">{{ t("setup.done") }}</p>
+{% if inst.account_label %}<p>{{ t("setup.connected_as_reported") }}</p><div class="untrusted" data-v>{{ inst.account_label }}</div>{% endif %}
+{% elif view == "refused" %}
+<p class="warn">{{ t("setup.wording_refused") }}</p>
+{% else %}
+<p class="warn">{{ t("setup.stopped") }}</p>
+<form method="post" action="/panel/setup/{{ iid }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="restart">
+<button>{{ t("setup.restart") }}</button>
+</form>
+{% endif %}
+</section>
+{% endblock %}

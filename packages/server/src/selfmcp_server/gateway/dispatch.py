@@ -1,6 +1,11 @@
 """Dispatcher (PLAN M1 WS4): resolve -> state checks -> scope gate -> ``vault:use`` ->
-secret slots -> effect policy -> call with a 25 s soft deadline (else job) -> scrub ->
-size cap -> call log.
+secret slots -> effect policy + session taint -> call with a 25 s soft deadline (else job)
+-> scrub -> size cap -> taint mark -> call log.
+
+M3 (WS-Gateway, ADR 0041): the scope gate is ``contracts.scopes`` through
+``auth.scopes.entry_missing`` (effect, ``msg:read`` for ``sensitive_output`` tools, a tool's
+own scope, ``vault:use`` for ``$secret``); a call that read sensitive data taints its
+connection, and while tainted the calls ``gateway.taint.must_draft`` names become drafts.
 
 Process model (ARCH §5.7, fix F3): jobs continue in the process that started them, so the
 app runs one worker. ``check_process_model`` refuses ``SELFMCP_WEB_WORKERS > 1`` unless
@@ -18,7 +23,7 @@ import os
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from selfmcp_core.clock import Clock, system_clock
@@ -37,10 +42,14 @@ from selfmcp_core.contracts import (
     ToolResult,
     VaultLocked,
 )
+from selfmcp_core.contracts import scopes as contract_scopes
+from selfmcp_core.contracts.inbox import TaintReason, TaintTracker
 from selfmcp_core.ids import call_id as new_call_id
 from selfmcp_core.scrub import Scrubber, default_scrubber
+from selfmcp_server.auth.scopes import entry_missing
 from selfmcp_server.calllog.hashing import ArgsHasher
 from selfmcp_server.gateway import secrets_inject
+from selfmcp_server.gateway import taint as taint_rules
 from selfmcp_server.gateway.jobs import JobManager, result_from_json
 from selfmcp_server.gateway.registry import GatewayRegistry
 from selfmcp_server.gateway.upstream_remote import UpstreamError
@@ -80,7 +89,7 @@ def check_process_model(environ: Mapping[str, str] | None = None) -> int:
 
 def has_vault_use(principal: Principal) -> bool:
     """``$secret`` resolution needs ``vault:use`` (fix F2); ``mcp`` = everything."""
-    return principal.is_owner and bool(principal.scopes & {ALL_ACCESS, VAULT_USE})
+    return principal.is_owner and VAULT_USE in contract_scopes.expand(principal.scopes)
 
 
 class DraftToolChanged(UpstreamError):
@@ -115,6 +124,11 @@ class Deps:
     # Owner notification about a new draft (notify sinks, ADR 0035): called in the
     # background with (draft id, raw preview, instance id); it decides per sink what to send.
     on_draft: Callable[[], Callable[[str, str, str], Awaitable[Any]] | None] = lambda: None
+    # Session taint (M3, ``gateway/taint.py``); None = taint is not tracked.
+    taint: Callable[[], TaintTracker | None] = lambda: None
+    # Owner activity for the vault's inactivity timer (ARCH §6.3): called on every owner
+    # tool call; it never raises. None = no vault in this process.
+    activity: Callable[[], Callable[[], Awaitable[Any]] | None] = lambda: None
 
 
 class GatewayDispatcher:
@@ -164,9 +178,16 @@ class GatewayDispatcher:
 
     # ------------------------------------------------------------ result shaping
     def finalize(self, r: ToolResult) -> ToolResult:
-        """Scrub every string, then cap the size (files store arrives in M4)."""
+        """Scrub every string, then cap the size (files store arrives in M4). A question
+        for the human at the client (``input_required``, ADR 0044) rides on the notice; the
+        too-large replacement drops it, so the question then stays Inbox-only."""
+        ask = r.input_required
+        if ask is not None:  # ``request_state`` is signed: never rewritten
+            ask = replace(ask, message=self.scrubber.scrub(ask.message),
+                          schema=self.scrubber.scrub_obj(ask.schema))
         r = ToolResult(content=self.scrubber.scrub_obj(r.content),
-                       structured=self.scrubber.scrub_obj(r.structured), is_error=r.is_error)
+                       structured=self.scrubber.scrub_obj(r.structured), is_error=r.is_error,
+                       input_required=ask)
         size = result_size(r)
         if size <= self.max_result_bytes:
             return r
@@ -185,6 +206,9 @@ class GatewayDispatcher:
         fixes: list[str] = list(ctx.normalize_fixes)
         entry: CatalogEntry | None = None
         error_code: str | None = None
+        touch = self.deps.activity() if ctx.principal.kind == "owner" else None
+        if touch is not None:
+            await touch()
         try:
             out, entry, error_code = await self._dispatch(exposed_name, args, ctx, fixes)
         except Exception as exc:  # never leak a traceback or a value to the model
@@ -226,8 +250,8 @@ class GatewayDispatcher:
         if not can_see(ctx.principal, entry):
             # Same gate as every view (F1, ADR 0024 #1): scopes, upstream allow-list and
             # reserved ``__*`` tools; the front checks first, this is defence in depth.
-            return (outcome(_error("insufficient_scope", "Not allowed for this connection."),
-                            "denied"), entry, "insufficient_scope")
+            return (outcome(self._scope_error(ctx.principal, entry), "denied"), entry,
+                    "insufficient_scope")
 
         refs = secrets_inject.find_refs(args)
         if refs and not has_vault_use(ctx.principal):
@@ -241,13 +265,21 @@ class GatewayDispatcher:
         except SecretError as exc:
             return (outcome(_error(exc.code, str(exc)), "denied"), entry, exc.code)
 
-        if entry.effect == "send":
-            return await self._draft(entry, args, ctx, outcome)
-
         provider = self.registry.provider(uid)
+        held = await self._taint_of(ctx.principal)
+        if entry.effect == "send":
+            # A send is a draft with or without taint; the flag only makes the approve
+            # page warn that the session had just read sensitive content.
+            return await self._draft(entry, args, ctx, outcome, provider=provider,
+                                     tainted=held is not None)
         if provider is None:
             await self.registry.load()
             provider = self.registry.provider(uid)
+        if held is not None and taint_rules.must_draft(entry, provider):
+            # ARCH §4.10: the connection read sensitive data moments ago; what could carry
+            # it out waits for the owner. Nothing ran and no secret was resolved.
+            return await self._draft(entry, args, ctx, outcome, provider=provider,
+                                     tainted=True)
         if provider is None:
             return (outcome(_error("upstream_unavailable", f"The service behind {name} is not "
                                    "connected."), "error"), entry, "upstream_unavailable")
@@ -262,11 +294,17 @@ class GatewayDispatcher:
             return (outcome(_error(exc.code, self.scrubber.scrub(str(exc))), "denied"), entry,
                     exc.code)
 
+        def finalize_job(raw: ToolResult) -> ToolResult:
+            # A call that went to the background is judged again when its result exists:
+            # a slow builtin read of a sensitive note taints like a fast one.
+            self._mark_taint_soon(ctx.principal, entry, provider, raw)
+            return self.finalize(raw)
+
         try:
             result, jid = await self.jobs.run(
                 provider.call(entry.name, real_args, ctx), call_id=ctx.call_id,
                 exposed_name=name, connection_id=ctx.principal.connection_id,
-                finalize=self.finalize)
+                finalize=finalize_job)
         except TimeoutError:
             return (outcome(_error("timeout", "The tool did not answer in time."), "timeout"),
                     entry, "timeout")
@@ -281,15 +319,72 @@ class GatewayDispatcher:
             return (outcome(_error(exc.code, f"The service failed: {exc}"), "error"), entry,
                     exc.code)
         if jid is not None:
-            return outcome(running_result(jid), "running", job_id=jid), entry, None
+            marked = await self._mark_taint(ctx.principal, entry, provider, None)
+            return (outcome(running_result(jid), "running", job_id=jid, tainted=marked),
+                    entry, None)
         assert result is not None
         final = self.finalize(result)
+        # Judged on the raw result: the too-large replacement drops the ``sensitive`` flag
+        # but still carries a preview of the text.
+        marked = await self._mark_taint(ctx.principal, entry, provider, result)
         code = "too_large" if final.structured and final.structured.get("too_large") else None
         if final.is_error:
             code = code or "tool_error"
         commit = (final.structured or {}).get("note_commit")
-        return outcome(final, "error" if final.is_error else "ok",
+        return outcome(final, "error" if final.is_error else "ok", tainted=marked,
                        note_commit=commit if isinstance(commit, str) else None), entry, code
+
+    # ------------------------------------------------------------ scopes and taint
+    @staticmethod
+    def _scope_error(principal: Principal, entry: CatalogEntry) -> ToolResult:
+        """``insufficient_scope`` naming what is missing (ARCH §5.3). Only for an owner
+        connection whose allow-list covers the upstream: a tool hidden for another reason
+        (reserved name, other upstream, guest) gets the bare answer, so nothing is learned
+        about it (F1)."""
+        missing = entry_missing(principal, entry)
+        allow = principal.upstream_allow
+        shown = principal.is_owner and bool(missing) and (
+            allow is None or entry.upstream_id in allow or entry.namespace in allow)
+        if not shown:
+            return _error("insufficient_scope", "Not allowed for this connection.")
+        return _error("insufficient_scope", "Not allowed for this connection: it lacks "
+                      f"{', '.join(missing)}. The owner can widen it in panel -> "
+                      "Connections.", missing_scope=missing[0], missing_scopes=list(missing))
+
+    async def _taint_of(self, principal: Principal) -> TaintReason | None:
+        tracker = self.deps.taint()
+        if tracker is None or not principal.is_owner:
+            return None
+        return await tracker.tainted(principal.connection_id)
+
+    async def _mark_taint(self, principal: Principal, entry: CatalogEntry, provider: Any,
+                          result: ToolResult | None) -> bool:
+        """Taint the connection when the call returned sensitive data. A failed call
+        returned none; a background call (``result`` None) is judged by its tool."""
+        tracker = self.deps.taint()
+        if tracker is None or not principal.is_owner or (result is not None
+                                                         and result.is_error):
+            return False
+        reason = taint_rules.source(entry, provider, result)
+        if reason is None:
+            return False
+        await tracker.mark(principal.connection_id, reason)
+        log.info("session tainted", extra={"fields": {
+            "connection_id": str(principal.connection_id), "reason": reason,
+            "tool": entry.exposed_name}})
+        return True
+
+    def _mark_taint_soon(self, principal: Principal, entry: CatalogEntry, provider: Any,
+                         result: ToolResult) -> None:
+        async def go() -> None:
+            try:
+                await self._mark_taint(principal, entry, provider, result)
+            except Exception:
+                log.warning("taint mark failed", exc_info=True)
+
+        task = asyncio.get_running_loop().create_task(go(), name="taint-mark")
+        self._notices.add(task)
+        task.add_done_callback(self._notices.discard)
 
     async def _inject(self, args: dict[str, Any], refs: list[tuple[str, Any]],
                       uid: str) -> dict[str, Any]:
@@ -302,20 +397,41 @@ class GatewayDispatcher:
                                            scrubber=self.scrubber)
 
     async def _draft(self, entry: CatalogEntry, args: dict[str, Any], ctx: CallContext,
-                     outcome: Callable[..., CallOutcome],
+                     outcome: Callable[..., CallOutcome], *, provider: Any = None,
+                     tainted: bool = False,
                      ) -> tuple[CallOutcome, CatalogEntry | None, str | None]:
-        from selfmcp_server.modules.outbox import pending_result
-
         outbox = self.deps.outbox()
         if outbox is None:
             return (outcome(_error("outbox_unavailable", "This tool sends on the owner's "
                                    "behalf and needs confirmation, but the outbox is not "
                                    "available. Nothing was sent."), "denied"), entry,
                     "outbox_unavailable")
-        draft = await outbox.create_draft(entry, args, ctx)
+        if hasattr(outbox, "sweep"):  # the real outbox records why and for which instance
+            title = getattr(provider, "title", None)
+            draft = await outbox.create_draft(  # type: ignore[call-arg]
+                entry, args, ctx, tainted=tainted,
+                instance_title=title if isinstance(title, str) else None)
+        elif tainted and entry.effect != "send":
+            # An outbox that cannot record a taint-held draft must not look like a send.
+            return (outcome(_error("outbox_unavailable", "This call needs the owner's "
+                                   "confirmation, but the outbox cannot hold it. Nothing "
+                                   "was done."), "denied"), entry, "outbox_unavailable")
+        else:
+            draft = await outbox.create_draft(entry, args, ctx)
         self._draft_notice(draft.id, entry, args)
-        return (outcome(pending_result(draft), "pending_confirmation", draft_id=draft.id),
-                entry, None)
+        return (outcome(self._pending(outbox, draft), "pending_confirmation",
+                        draft_id=draft.id), entry, None)
+
+    @staticmethod
+    def _pending(outbox: Any, draft: Any) -> ToolResult:
+        """The "not sent yet" answer. The real outbox words it for this server (approve
+        link, CLI in dev, or "approvals are not available")."""
+        own = getattr(outbox, "pending_result", None)
+        if own is not None:
+            return own(draft)  # type: ignore[no-any-return]
+        from selfmcp_server.modules.outbox import pending_result
+
+        return pending_result(draft)
 
     async def _record(self, called: str, args: dict[str, Any], ctx: CallContext,
                       out: CallOutcome, entry: CatalogEntry | None, error_code: str | None,
@@ -400,12 +516,11 @@ class GatewayDispatcher:
                                "status", None, draft_id=draft_id)
         name = draft.exposed_name
         if draft.status == "pending":
-            from selfmcp_server.modules.outbox import pending_result
-
-            return CallOutcome(pending_result(draft), "pending_confirmation", name, None,
-                               draft_id=draft_id)
+            return CallOutcome(self._pending(outbox, draft), "pending_confirmation", name,
+                               None, draft_id=draft_id)
         if draft.status == "sent" and draft.result:
             r = result_from_json(draft.result)
+            await self._taint_from_draft(draft, principal, r)
             text = "SENT. " + " ".join(str(b.get("text", "")) for b in r.content
                                        if b.get("type") == "text")
             return CallOutcome(ToolResult.text(text[:4000], structured={
@@ -424,21 +539,65 @@ class GatewayDispatcher:
             "status": draft.status, "draft_id": draft_id, "result": draft.result},
             is_error=draft.status == "failed"), status, name, None, draft_id=draft_id)
 
+    async def _taint_from_draft(self, draft: Any, principal: Principal,
+                                result: ToolResult) -> None:
+        """The result of an executed draft reaches the model here, not in ``dispatch``:
+        the same taint rules apply at this point (the first taint may have lapsed while
+        the draft waited for the owner)."""
+        try:
+            entry = await self.deps.catalog().get(draft.exposed_name)
+            if entry is None:
+                return
+            provider = self.registry.provider(entry.upstream_id)
+            if await self._mark_taint(principal, entry, provider, result):
+                return
+            tracker = self.deps.taint()
+            if (tracker is not None and principal.is_owner and getattr(draft, "tainted", False)
+                    and entry.effect != "send"
+                    and taint_rules.networked_untrusted(provider)):
+                await tracker.mark(principal.connection_id, "untrusted_content")
+        except Exception:
+            log.warning("taint mark failed", exc_info=True,
+                        extra={"fields": {"draft_id": getattr(draft, "id", None)}})
+
     # ------------------------------------------------------------ outbox executor
     async def execute_draft(self, exposed_name: str, args: dict[str, Any],
                             connection_id: uuid.UUID | None, *,
-                            catalog_id: int | None = None) -> ToolResult:
+                            catalog_id: int | None = None,
+                            def_hash: str | None = None) -> ToolResult:
         """Run an owner-approved draft once (no soft deadline; secrets re-injected).
 
         The owner approved arguments for one tool definition: if that catalog entry is no
         longer active, or the name now belongs to another entry, nothing is executed."""
+        try:
+            entry, provider, real_args = await self._prepare_draft(
+                exposed_name, args, catalog_id=catalog_id, def_hash=def_hash)
+        except Exception as exc:
+            # Nothing reached the upstream: the outbox frees its send-ledger marker, and a
+            # locked vault leaves the draft waiting for a new approval.
+            exc.nothing_sent = True  # type: ignore[attr-defined]
+            exc.retryable = isinstance(exc, VaultLocked)  # type: ignore[attr-defined]
+            raise
+        owner = Principal(connection_id=connection_id or uuid.UUID(int=0),
+                          client_family="other", client_label="outbox", mode="compact",
+                          scopes=frozenset({"mcp"}),
+                          token_kind="static")  # noqa: S106 - a kind, not a token
+        ctx = CallContext(principal=owner, call_id=new_call_id(), protocol_version="",
+                          via="call_tool", tier="catalog")
+        return self.finalize(await provider.call(entry.name, real_args, ctx))
+
+    async def _prepare_draft(self, exposed_name: str, args: dict[str, Any], *,
+                             catalog_id: int | None, def_hash: str | None,
+                             ) -> tuple[CatalogEntry, Any, dict[str, Any]]:
         entry = await self.deps.catalog().get(exposed_name)
         if entry is None:
             raise DraftToolChanged(f"tool {exposed_name} is no longer available")
         if entry.status != "active":
             raise DraftToolChanged(f"tool {exposed_name} is held for owner review "
                                    f"({entry.status}); the draft was not sent")
-        if catalog_id is not None and entry.id != catalog_id:
+        if (catalog_id is not None and entry.id != catalog_id) or (
+                def_hash and entry.def_hash and entry.def_hash != def_hash):
+            # Same name, other definition: the owner approved arguments for the old one.
             raise DraftToolChanged(f"tool {exposed_name} changed since the draft was made; "
                                    "the draft was not sent")
         await self.registry.load()
@@ -447,11 +606,4 @@ class GatewayDispatcher:
             raise UpstreamError(f"upstream of {exposed_name} is not connected")
         refs = secrets_inject.find_refs(args)
         secrets_inject.check_slots(refs, entry.secret_slots)
-        real_args = await self._inject(args, refs, entry.upstream_id)
-        owner = Principal(connection_id=connection_id or uuid.UUID(int=0),
-                          client_family="other", client_label="outbox", mode="compact",
-                          scopes=frozenset({"mcp"}),
-                          token_kind="static")  # noqa: S106 - a kind, not a token
-        ctx = CallContext(principal=owner, call_id=new_call_id(), protocol_version="",
-                          via="call_tool", tier="catalog")
-        return self.finalize(await provider.call(entry.name, real_args, ctx))
+        return entry, provider, await self._inject(args, refs, entry.upstream_id)

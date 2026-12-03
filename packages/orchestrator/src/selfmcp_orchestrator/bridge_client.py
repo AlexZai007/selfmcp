@@ -7,18 +7,52 @@ untrusted bridge: callers re-validate (sizes are capped here, meaning is checked
 
 from __future__ import annotations
 
+import json
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
 
 RESPONSE_MAX = 8 * 1024 * 1024
+STREAM_EVENT_MAX = 1024 * 1024  # one child-initiated message (the bridge caps a line too)
+STREAM_IDLE_S = 60.0  # the bridge sends a keepalive every 15 s
+# Set on every message of ``server_messages`` (a value from the child is overwritten): the
+# ids of this app's requests that were waiting for the child when it sent the message, as
+# the bridge reported them; None when the bridge said nothing.
+PENDING_KEY = "_bridge_pending"
+PENDING_MAX = 256
 
 
 class BridgeError(Exception):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(f"bridge {status}: {message}")
         self.status, self.message = status, message
+
+
+def _sse_json(event: bytes) -> dict[str, Any] | None:
+    """The JSON object of one SSE event (``data:`` lines joined); None for keepalive
+    comments and anything that is not a JSON object."""
+    data = [ln[5:].lstrip(b" ") for ln in event.split(b"\n") if ln.startswith(b"data:")]
+    if not data:
+        return None
+    try:
+        msg = json.loads(b"\n".join(data))
+    except ValueError:
+        return None
+    return msg if isinstance(msg, dict) else None
+
+
+def _sse_pending(event: bytes) -> list[Any] | None:
+    for ln in event.split(b"\n"):
+        if ln.startswith(b"pending:"):
+            try:
+                ids = json.loads(ln[8:])
+            except ValueError:
+                return None
+            return ids[:PENDING_MAX] if isinstance(ids, list) else None
+    return None
 
 
 class BridgeClient:
@@ -52,8 +86,6 @@ class BridgeClient:
 
     @staticmethod
     def _json(status: int, body: bytes) -> Any:
-        import json
-
         try:
             data = json.loads(body or b"null")
         except ValueError:
@@ -81,6 +113,41 @@ class BridgeClient:
         return await self.rpc(socket_rel, token, {
             "jsonrpc": "2.0", "id": request_id, "method": "tools/call",
             "params": {"name": name, "arguments": arguments}}, timeout_s)
+
+    @asynccontextmanager
+    async def server_messages(self, socket_rel: str, token: str
+                              ) -> AsyncIterator[AsyncIterator[dict[str, Any]]]:
+        """The connector's own messages (requests such as ``elicitation/create`` and
+        notifications) from the bridge's ``GET /mcp`` stream. Entering the context means
+        the stream is open: a reader exists before anything declares that the connector
+        may ask questions (ADR 0044). The iterator ends when the bridge closes the stream
+        and raises ``BridgeError`` on an oversized event; answers go back through ``rpc``.
+        Each message is one JSON object; anything else is skipped. The bridge serves one
+        reader per connector: opening a second stream ends the first, and the connector's
+        requests that got no answer yet are sent again on the new one."""
+        timeout = httpx.Timeout(10.0, read=STREAM_IDLE_S)
+        async with (self._client(socket_rel, token, 10.0) as c,
+                    c.stream("GET", "/mcp", timeout=timeout,
+                             headers={"Accept": "text/event-stream"}) as r):
+            if r.status_code != 200:
+                raise BridgeError(r.status_code, "no server message stream")
+
+            async def messages() -> AsyncIterator[dict[str, Any]]:
+                buf = bytearray()
+                async for chunk in r.aiter_bytes():
+                    buf += chunk
+                    while (end := buf.find(b"\n\n")) >= 0:
+                        event, buf = bytes(buf[:end]), buf[end + 2:]
+                        if len(event) > STREAM_EVENT_MAX:
+                            raise BridgeError(502, "server message over the size cap")
+                        msg = _sse_json(event)
+                        if msg is not None:
+                            msg[PENDING_KEY] = _sse_pending(event)
+                            yield msg
+                    if len(buf) > STREAM_EVENT_MAX:  # untrusted peer: never buffer on
+                        raise BridgeError(502, "server message over the size cap")
+
+            yield messages()
 
     async def events(self, socket_rel: str, token: str, after: int = 0, wait_s: float = 20,
                      limit: int = 500) -> dict[str, Any]:

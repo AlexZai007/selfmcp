@@ -63,6 +63,29 @@ PasswordProbe = Callable[[], Awaitable[bool]]
 PortProbe = Callable[[int], Awaitable[bool]]
 
 
+def unix_text(data: bytes) -> bytes:
+    """A local text file as the Linux host must get it: LF line endings.
+
+    The bundle is text (scripts, units, YAML, PEM). On Windows the local copy can carry
+    CRLF (git ``core.autocrlf``, editors), and a ``\r`` after a shebang or inside an env
+    value breaks the host. Image archives go through ``Remote.upload`` and are never
+    passed here."""
+    return data.replace(b"\r\n", b"\n")
+
+
+def overlay_bytes(data: bytes) -> bytes:
+    """An overlay file as the host must get it. Overlays may hold binary files (source
+    archives, keystores): only what decodes as text without a NUL byte gets LF endings,
+    anything else is copied byte for byte."""
+    if b"\0" in data:
+        return data
+    try:
+        data.decode()
+    except UnicodeDecodeError:
+        return data
+    return unix_text(data)
+
+
 @dataclass
 class StepContext:
     cfg: ProvisionConfig
@@ -82,7 +105,7 @@ class StepContext:
         return StepResult(name, "skipped", f"fakevps: {reason}")
 
     def bundle(self, rel: str) -> bytes:
-        return (self.cfg.bundle_dir / rel).read_bytes()
+        return unix_text((self.cfg.bundle_dir / rel).read_bytes())
 
     def path(self, rel: str) -> str:
         return f"{self.cfg.deploy_dir}/{rel}"
@@ -457,9 +480,9 @@ async def deploy_files(ctx: StepContext) -> StepResult:
         ("app.env", render.render_app_env(cfg).encode(), "0600"),
     ]
     if cfg.acme_root:
-        files.append(("caddy/acme-root.pem", cfg.acme_root.read_bytes(), "0644"))
+        files.append(("caddy/acme-root.pem", unix_text(cfg.acme_root.read_bytes()), "0644"))
     for name, src in sorted(cfg.overlay.items()):
-        files.append((f"overlay/{name}", src.read_bytes(), "0644"))
+        files.append((f"overlay/{name}", overlay_bytes(src.read_bytes()), "0644"))
     override = render.render_compose_override(cfg)
     if override:
         files.append(("compose.override.yaml", override.encode(), "0644"))

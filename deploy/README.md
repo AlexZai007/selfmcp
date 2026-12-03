@@ -5,7 +5,7 @@ files the provisioner installs. Decisions: `docs/decisions/0011-ws7-fake-vps-dep
 
 | File | What |
 |---|---|
-| `compose.yaml` | postgres, app, worker (+ `cloud`: caddy; + `local`: token bootstrap; + `connectors`: orchestrator, ADR 0032) |
+| `compose.yaml` | postgres, app, worker (+ `cloud`: caddy; + `local`: token bootstrap; + `connectors`: orchestrator, ADR 0032); vaultd = overlays in `packages/vaultd/`, `make vault-stack-e2e` (ADR 0049) |
 | `Caddyfile.tmpl` | rendered by the provisioner (`$site_address`, `$acme_global`) |
 | `app-start.sh` | app entry: `selfmcp db upgrade`, then `selfmcp serve` |
 | `local-bootstrap.sh` | Local mode: create a static token once |

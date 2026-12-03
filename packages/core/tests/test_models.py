@@ -9,8 +9,13 @@ M2A_TABLES = {"device", "device_fact", "connector", "connector_source", "connect
               "connector_event", "notification_rule", "connector_audit"}
 
 
+M3_TABLES = {"vault_meta", "vault_item", "vault_blob", "vault_slot", "passkey", "approval",
+             "panel_session", "inbox_item", "push_subscription", "upstream_oauth_state",
+             "connection_network"}
+
+
 def test_all_tables_in_metadata():
-    assert set(Base.metadata.tables) == M1_TABLES | M2A_TABLES
+    assert set(Base.metadata.tables) == M1_TABLES | M2A_TABLES | M3_TABLES
 
 
 def test_tool_call_partitioned_and_argless():
@@ -21,4 +26,4 @@ def test_tool_call_partitioned_and_argless():
 
 
 def test_single_linear_head():
-    assert migrate.heads(Settings()) == ["0004_m2a_device_name_unique"]
+    assert migrate.heads(Settings()) == ["0006_m3_auth_code_upstream_allow"]

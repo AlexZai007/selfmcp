@@ -10,6 +10,10 @@ Interface (`selfmcp_core.testing.fakes`):
 - M2a: `FakeDeviceRegistry`, `FakeApplicability`, `clean_facts`, `device_view(...)`;
   `FakeConnectorRegistry`, `FakeManifest`/`fake_manifest(...)`, `fake_trust` (naive),
   `FakeConnectorProvider`, `DictSecretSink`, `FakeConnectorEvents` (types, size, row/byte caps)
+- M3 (`m3_fakes.py`, also exported from `fakes`): `FakeApprovals` + `FakeAuthenticator`
+  (`sign(challenge, uv=)`, `approvals.approve(...)`), `fake_totp`, `FakeVault`
+  (`.unlocked()`, `.as_role("worker")`, relock by `Clock`), `FakeInbox`, `FakeTaint`,
+  `FakePanelSessions`; `browser.py`: `passkey_page(url)` = Chromium + virtual authenticator
 - factories: `principal(...)` (`kind="guest"` → `guest:<uuid>` + space/link ids,
   `client_verified=`), `guest(...)`, `call_context(..., device=)`, `tool_def(...)`
 - `FakeServices.build()` — all of the above wired together

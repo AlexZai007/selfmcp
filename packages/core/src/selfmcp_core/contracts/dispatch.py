@@ -8,7 +8,7 @@ from uuid import UUID
 
 from selfmcp_core.contracts.auth import Principal
 from selfmcp_core.contracts.devices import DeviceView
-from selfmcp_core.contracts.tools import ToolProvider, ToolResult
+from selfmcp_core.contracts.tools import InputResponse, ToolProvider, ToolResult
 from selfmcp_core.contracts.types import AnyProviderKind, CallStatus
 
 Via = Literal["direct", "call_tool", "direct_unlisted"]
@@ -27,6 +27,10 @@ class CallContext:
     # v3 (ARCH §5.5): snapshot of the credential's device record + facts for this call.
     # Hints only (IMP-3); None for legacy tokens ("device unknown").
     device: DeviceView | None = None
+    # M3 (ADR 0040 #7): the client can be asked (declared elicitation), and the answer to a
+    # previous ``ToolResult.input_required`` when this call is the retry.
+    can_elicit: bool = False
+    input_response: InputResponse | None = None
 
     # ADR 0004: who + which device + which client, each as its own field.
     @property
@@ -52,6 +56,8 @@ class CallOutcome:
     job_id: str | None = None
     note_commit: str | None = None
     normalize_fixes: list[str] = field(default_factory=list)
+    # M3: the call left the connection tainted (untrusted / sensitive output was read).
+    tainted: bool = False
 
 
 class Dispatcher(Protocol):

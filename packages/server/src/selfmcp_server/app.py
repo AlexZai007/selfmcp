@@ -62,12 +62,17 @@ DEFAULT_MODULES: tuple[str, ...] = (
     "selfmcp_server.calllog",          # WS6  -> CallLog
     "selfmcp_server.auth",             # WS2  -> token_verifier, /oauth/*, /.well-known/*
     "selfmcp_server.devices",          # WS-C5 -> devices, wraps token_verifier, consent picker
+    # before connectors (their secrets live in vaultd once it is on) and approvals
+    "selfmcp_server.modules.vault",    # WS-Vault -> vault (vaultd client), vault_* tools
     "selfmcp_server.connectors",       # WS-C3 -> connectors (connect, cold-start hints)
     "selfmcp_server.catalog",          # WS3  -> CatalogStore
     "selfmcp_server.tiering",          # WS3  -> TieringEngine
-    "selfmcp_server.modules.outbox",   # WS4  -> Outbox
+    "selfmcp_server.modules.outbox",   # WS4  -> Outbox, Inbox (notices)
     "selfmcp_server.gateway",          # WS4  -> Dispatcher, UpstreamRegistry, SecretResolver
     "selfmcp_server.modules.notes",    # WS5  -> builtin ToolProvider
+    # after auth + devices (wraps token_verifier), before mcp_front (consumes it)
+    "selfmcp_server.modules.approvals",  # WS-Approve -> approvals, panel_sessions, /i/*
+    "selfmcp_server.panel",            # WS-Panel -> /panel
     "selfmcp_server.mcp_front",        # WS1  -> /mcp (last: consumes everything)
 )
 
@@ -96,6 +101,12 @@ class Services:
     # ConnectService + ColdStartHintSource + instance providers (WS-C3, F6/F7/F12)
     connectors: ConnectService | None = None
     devices: DeviceRegistry | None = None  # WS-C5; CallContext.device snapshot (F8)
+    # M3 (ADR 0040/0041): the human factor, the vaultd client, owner Inbox, session taint.
+    approvals: Any = None  # contracts.approvals.ApprovalService
+    vault: Any = None  # contracts.vault.VaultClient
+    inbox: Any = None  # contracts.inbox.Inbox
+    taint: Any = None  # contracts.inbox.TaintTracker
+    panel_sessions: Any = None  # contracts.panel.PanelSessions
     builtin_providers: list[ToolProvider] = field(default_factory=list)
     # Live provider lists that change at run time (connector instances, F7); the gateway
     # reads them on every lookup.

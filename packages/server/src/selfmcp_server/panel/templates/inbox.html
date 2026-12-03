@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("inbox.heading") }}</h1>
+{% if box.failed %}<p class="warn">{{ t("inbox.partial") }}</p>{% endif %}
+{% if box.total == 0 %}<p class="muted">{{ t("inbox.empty") }}</p>{% endif %}
+
+{% if box.drafts %}
+<section>
+<h2>{{ t("inbox.drafts") }}</h2>
+<p class="muted">{{ t("inbox.drafts_note") }}</p>
+{% for c in box.drafts %}
+<article class="card">
+<h3>{{ v(c.draft.exposed_name) }}</h3>
+<p class="muted">{{ t("inbox.draft.created") }} {{ dt(c.draft.created_at) }} · {{ t("inbox.draft.expires") }} {{ dt(c.draft.expires_at) }}{% if c.draft.upstream_id %} · {{ v(c.draft.upstream_id) }}{% endif %}</p>
+{% if c.draft.tainted %}<p class="warn">{{ t("inbox.draft.tainted") }}</p>{% endif %}
+{% if c.preview %}<p class="muted">{{ t("inbox.draft.preview") }}</p><pre class="untrusted" data-v>{{ c.preview }}</pre>{% endif %}
+<div class="row">
+<form method="post" action="/panel/inbox/draft/{{ c.draft.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">{{ t("inbox.approve") }}</button></form>
+<form method="post" action="/panel/inbox/draft/{{ c.draft.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.reject") }}</button></form>
+</div>
+</article>
+{% endfor %}
+</section>
+{% endif %}
+
+{% if box.questions %}
+<section>
+<h2>{{ t("inbox.questions") }}</h2>
+<p class="muted">{{ t("inbox.questions_note") }}</p>
+{% for q in box.questions %}
+<article class="card">
+<h3>{{ v(q.title) }} {{ t("inbox.question.asks") }} <span class="tag">{{ label("trust", q.trust) }}</span></h3>
+<p class="muted">{{ t("inbox.question.during") }} {{ v(q.tool) }}{% if q.client %} · {{ v(q.client) }}{% endif %} · {{ dt(q.created_at) }}{% if q.asked_by != "owner" %} · {{ t("inbox.question.guest") }}{% endif %}</p>
+<div class="untrusted" data-v>{{ q.message }}</div>
+<form method="post" action="/panel/inbox/question/{{ q.id }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% if q.mode == "url" %}
+<p>{{ t("inbox.question.link_host") }} <b data-v>{{ q.host }}</b></p>
+<p><a href="{{ q.url }}" rel="noopener noreferrer" target="_blank">{{ t("inbox.question.open_link") }}</a></p>
+<p class="muted">{{ t("inbox.question.link_note") }}</p>
+{% else %}
+{% for f in q.fields %}
+<label><span class="untrusted" data-v>{{ f.title }}</span>{% if f.required %} *{% endif %}
+{% if f.kind == "select" %}<select name="ans.{{ f.name }}">{% for o in f.options %}<option data-v>{{ o }}</option>{% endfor %}</select>
+{% elif f.kind == "checkbox" %}<input type="checkbox" name="ans.{{ f.name }}" value="true">
+{% elif f.kind == "number" %}<input type="number" step="any" name="ans.{{ f.name }}"{% if f.required %} required{% endif %}>
+{% else %}<input name="ans.{{ f.name }}" autocomplete="off"{% if f.required %} required{% endif %}>{% endif %}
+</label>
+{% endfor %}
+{% endif %}
+<div class="row">
+<button class="primary" name="action" value="answer">{{ t("inbox.question.done") if q.mode == "url" else t("inbox.question.answer") }}</button>
+<button name="action" value="decline" formnovalidate>{{ t("inbox.question.decline") }}</button>
+</div>
+</form>
+</article>
+{% endfor %}
+</section>
+{% endif %}
+
+{% if box.updates %}
+<section>
+<h2>{{ t("inbox.updates") }}</h2>
+<p class="muted">{{ t("inbox.updates_note") }}</p>
+{% for u in box.updates %}
+<article class="card">
+<h3>{{ v(u.connector_id) }}</h3>
+<dl>
+<dt>{{ t("inbox.update.from") }}</dt><dd><code>{{ u.from_digest }}</code></dd>
+<dt>{{ t("inbox.update.to") }}</dt><dd><code>{{ u.to_digest }}</code></dd>
+{% if u.changed %}<dt>{{ t("inbox.update.changed") }}</dt><dd>{% for k in u.changed %}<code>{{ k }}</code> {% endfor %}</dd>{% endif %}
+</dl>
+<div class="row">
+<form method="post" action="/panel/inbox/update/{{ u.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">{{ t("inbox.approve") }}</button></form>
+<form method="post" action="/panel/inbox/update/{{ u.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.reject") }}</button></form>
+</div>
+</article>
+{% endfor %}
+</section>
+{% endif %}
+
+{% if box.effects %}
+<section>
+<h2>{{ t("inbox.effects") }}</h2>
+<p class="muted">{{ t("inbox.effects_note") }}</p>
+{% for e in box.effects %}
+<article class="card">
+<h3>{{ v(e.title) }} <span class="tag">{{ label("trust", e.trust) }}</span></h3>
+<p>{{ t("inbox.effects_declared", read=e.read, write=e.write, send=e.send) }}</p>
+{% if e.networked %}<p class="warn">{{ t("inbox.effects_network") }}</p>{% endif %}
+<form method="post" action="/panel/inbox/effects/{{ e.connector_id }}/accept"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.effects_accept") }}</button></form>
+</article>
+{% endfor %}
+</section>
+{% endif %}
+
+{% if box.connect %}
+<section>
+<h2>{{ t("inbox.connect") }}</h2>
+<ul class="plain">
+{% for d in box.connect %}
+<li><a href="/panel/connect/review/{{ d.id }}">{{ v((d.manifest or {}).get("title") or d.id) }}</a> <span class="tag">{{ label("channel", d.channel) }}</span> <span class="tag">{{ label("outcome", d.outcome) }}</span></li>
+{% endfor %}
+</ul>
+</section>
+{% endif %}
+
+{% if box.notices %}
+<section>
+<h2>{{ t("inbox.notices") }}</h2>
+{% for n in box.notices %}
+<article class="card" id="notice-{{ n.id }}">
+<h3>{{ label("notice", n.topic) }}</h3>
+<p class="muted">{{ dt(n.created_at) }}{% if n.upstream_id %} · {{ v(n.upstream_id) }}{% endif %}{% if n.body.get("network") %} · {{ v(n.body.get("network")) }}{% endif %}</p>
+<div class="row">
+{% if n.body.get("draft_id") %}<a class="button" href="/i/{{ n.body.get('draft_id') }}">{{ t("inbox.notice.open_draft") }}</a>{% endif %}
+{% if n.topic in ("connector.error", "connector.update") and n.upstream_id %}<a class="button" href="/panel/setup/{{ n.upstream_id }}">{{ t("inbox.notice.open_service") }}</a>{% endif %}
+<form method="post" action="/panel/inbox/notice/{{ n.id }}/dismiss" hx-post="/panel/inbox/notice/{{ n.id }}/dismiss" hx-target="#notice-{{ n.id }}" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.notice.dismiss") }}</button></form>
+</div>
+</article>
+{% endfor %}
+</section>
+{% endif %}
+{% endblock %}

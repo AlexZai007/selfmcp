@@ -40,6 +40,7 @@ class ConnectionRec:
     eval_run_id: str | None = None
     device_id: uuid.UUID | None = None
     upstream_allow: list[str] | None = None  # None = every upstream (F1)
+    preset: str | None = None  # full | read-only | custom (M3, shown in the panel)
     last_used_at: datetime | None = None
     last_ip: str | None = None
     revoked_at: datetime | None = None
@@ -74,6 +75,7 @@ class CodeRec:
     created_at: datetime
     expires_at: datetime
     used_at: datetime | None = None
+    upstream_allow: list[str] | None = None  # consent choice; None = every upstream
 
 
 @dataclass

@@ -187,8 +187,8 @@ async def test_start_without_valid_code_is_ignored(make: Any, botapi: Any, monke
         assert r["status"] == "done" and "bot_owner" not in r["secret_outputs"]
 
 
-async def test_bind_code_expires_and_wrong_codes_rotate_it(make: Any, botapi: Any,
-                                                          monkeypatch: Any) -> None:
+async def test_bind_code_expires_and_wrong_codes_count_per_sender(
+        make: Any, botapi: Any, monkeypatch: Any) -> None:
     monkeypatch.setattr(setup_flow, "BIND_POLL_GAP_S", 0.0)
     srv = make(session="", bot=botapi)
     now = [1000.0]
@@ -202,15 +202,40 @@ async def test_bind_code_expires_and_wrong_codes_rotate_it(make: Any, botapi: An
         r = await step(c, "st_1", "bot_bind", action=setup_flow.SENT)
         second = code_of(r)
         assert r["status"] == "need_input" and second != first and "expired" in r["step"]["message"]
-        for _ in range(setup_flow.BIND_MAX_WRONG):
+        # A stranger hammering the bot neither voids the owner's code nor gets more than
+        # BIND_MAX_WRONG guesses: after that even the right code from them is ignored.
+        for _ in range(setup_flow.BIND_MAX_WRONG * 3):
             botapi.user_says(ALICE, "/start AAAA-AAAA")
+        botapi.user_says(ALICE, f"/start {second}")
         r = await step(c, "st_1", "bot_bind", action=setup_flow.SENT)
-        third = code_of(r)
-        assert third != second and "Too many wrong codes" in r["step"]["message"]
-        botapi.user_says(OWNER, f"/start {second}")  # the rotated-out code is dead
+        assert r["status"] == "need_input" and code_of(r) == second
+        assert "Too many" not in r["step"]["message"] and botapi.sent == []
+        botapi.user_says(OWNER, "/start BBBB-BBBB")  # the owner's own typo is only theirs
+        botapi.user_says(OWNER, f"/start {second}")
+        r = await step(c, "st_1", "bot_bind", action=setup_flow.SENT)
+        assert r["status"] == "done" and r["secret_outputs"]["bot_owner"] == str(OWNER)
+        assert [m["chat_id"] for m in botapi.sent] == [OWNER]
+
+
+async def test_many_senders_with_wrong_codes_rotate_the_code(make: Any, botapi: Any,
+                                                             monkeypatch: Any) -> None:
+    """The last resort: wrong codes from many accounts together bound the guesses (and
+    the memory) one code can absorb."""
+    monkeypatch.setattr(setup_flow, "BIND_POLL_GAP_S", 0.0)
+    monkeypatch.setattr(setup_flow, "BIND_MAX_WRONG_TOTAL", 6)
+    async with Client(make(session="", bot=botapi)) as c:
+        await step(c, "st_1")
+        await step(c, "st_1", "phone", phone=PHONE)
+        first = code_of(await step(c, "st_1", "code", code=fake.CODE))
+        for sender in range(6):
+            botapi.user_says(900_000 + sender, "/start AAAA-AAAA")
+        r = await step(c, "st_1", "bot_bind", action=setup_flow.SENT)
+        second = code_of(r)
+        assert second != first and "Too many wrong codes" in r["step"]["message"]
+        botapi.user_says(OWNER, f"/start {first}")  # the rotated-out code is dead
         r = await step(c, "st_1", "bot_bind", action=setup_flow.SENT)
         assert r["status"] == "need_input"
-        botapi.user_says(OWNER, f"/start {third}")
+        botapi.user_says(OWNER, f"/start {second}")  # and the counters started afresh
         r = await step(c, "st_1", "bot_bind", action=setup_flow.SENT)
         assert r["status"] == "done" and r["secret_outputs"]["bot_owner"] == str(OWNER)
 

@@ -18,6 +18,7 @@ COPY pyproject.toml uv.lock ./
 COPY packages/core/pyproject.toml packages/core/pyproject.toml
 COPY packages/server/pyproject.toml packages/server/pyproject.toml
 COPY packages/orchestrator/pyproject.toml packages/orchestrator/pyproject.toml
+COPY packages/vaultd/pyproject.toml packages/vaultd/pyproject.toml
 COPY packages/installer/pyproject.toml packages/installer/pyproject.toml
 COPY packages/eval/pyproject.toml packages/eval/pyproject.toml
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -25,6 +26,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY packages/core packages/core
 COPY packages/server packages/server
 COPY packages/orchestrator packages/orchestrator
+COPY packages/vaultd packages/vaultd
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --package selfmcp-server
 

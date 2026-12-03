@@ -1,0 +1,29 @@
+[project]
+name = "selfmcp-vaultd"
+version = "0.1.0.dev0"
+description = "SelfMCP vault daemon: UDS JSON-RPC, key hierarchy, approval verification, and its client."
+requires-python = ">=3.12,<3.14"
+license = "AGPL-3.0-only"
+# The daemon imports only ``selfmcp_core.contracts`` / ``clock`` (stdlib-only modules) from
+# core and talks to Postgres with psycopg directly: no SQLAlchemy in a 320 MB container
+# whose KDF alone takes 256 MiB (ADR 0040).
+dependencies = [
+    "selfmcp-core",
+    "cryptography>=45",
+    "argon2-cffi>=25.1",
+    "pynacl>=1.5",          # libsodium: sodium_mlock / sodium_memzero for key buffers
+    "webauthn>=2.5",        # py_webauthn: assertion verification against pinned keys
+    "pyotp>=2.9",           # TOTP fallback approvals are verified inside vaultd
+    "mnemonic>=0.21",       # 24-word recovery phrase (BIP-39 word list)
+    "psycopg[binary]>=3.2",
+]
+
+[project.scripts]
+selfmcp-vaultd = "selfmcp_vaultd:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/selfmcp_vaultd"]

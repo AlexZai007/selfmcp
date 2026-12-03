@@ -8,7 +8,10 @@ Bot binding (ADR 0020 #25): with a bot token configured, setup shows a one-time 
 owner sends ``/start <code>`` to the bot within 10 minutes, from a private chat. The
 sender's user id becomes the ``bot_owner`` secret output. ``/start`` without the code, a
 wrong or expired code, a group chat or another bot are ignored: nothing is bound and the
-bot stays silent.
+bot stays silent. Wrong codes are counted per sender: after ``BIND_MAX_WRONG`` a sender is
+ignored for the rest of that code's life, and nobody else is affected, so a stranger who
+found the bot cannot void the owner's code. Only ``BIND_MAX_WRONG_TOTAL`` wrong codes from
+all senders together (at least 50 accounts) rotate it.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from selfmcp_connector_sdk import log
@@ -33,7 +36,8 @@ FLOW_TTL_S = 30 * 60
 MAX_FLOWS = 3
 MAX_TRIES = 5
 BIND_TTL_S = 10 * 60
-BIND_MAX_WRONG = 10
+BIND_MAX_WRONG = 10  # per sender
+BIND_MAX_WRONG_TOTAL = 500  # all senders together: bounds guesses and memory per code
 BIND_POLLS = 3
 BIND_POLL_GAP_S = 1.0
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
@@ -57,7 +61,8 @@ class _Bind:
     expires: float
     username: str
     offset: int = 0
-    wrong: int = 0
+    wrong: dict[int, int] = field(default_factory=dict)  # sender id -> wrong codes sent
+    wrong_total: int = 0
 
 
 @dataclass
@@ -317,8 +322,11 @@ class SetupFlows:
         given = m.group(1)
         if given is None:
             return None  # bare /start: ignored, not even counted
+        if bind.wrong.get(uid, 0) >= BIND_MAX_WRONG:
+            return None  # this sender used up its guesses for this code, right or wrong
         if not hmac.compare_digest(_norm(given).encode(), _norm(bind.code).encode()):
-            bind.wrong += 1
+            bind.wrong[uid] = bind.wrong.get(uid, 0) + 1
+            bind.wrong_total += 1
             return None
         return uid
 
@@ -349,7 +357,7 @@ class SetupFlows:
                             uid, "This chat will now receive notifications from your hub.")
                     logger.info("notification bot bound")
                     return await self._done(session, flow, bot_owner=uid)
-                if bind.wrong >= BIND_MAX_WRONG:
+                if bind.wrong_total >= BIND_MAX_WRONG_TOTAL:
                     return await self._issue_code(
                         flow, "Too many wrong codes were sent to the bot; here is a new one.")
         except BotApiError:

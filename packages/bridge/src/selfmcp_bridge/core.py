@@ -2,7 +2,9 @@
 
 App side (Unix socket, bearer ``SELFMCP_BRIDGE_APP_TOKEN``):
   POST /mcp            JSON-RPC message -> child; requests answered as application/json
-  GET  /mcp            SSE stream of child-initiated messages (notifications, requests)
+  GET  /mcp            SSE stream of child-initiated messages (notifications, requests);
+                       one reader at a time: a new GET ends the older stream and gets the
+                       child's requests the app has not answered yet once more
   DELETE /mcp          end the session (no-op)
   GET  /events         ?after=<seq>&wait=<s>&limit=<n> long-poll of emitted events
   GET  /secret_updates ?after=<seq>&wait=<s> long-poll of secret_update messages
@@ -56,6 +58,7 @@ LOOPBACK_BODY_MAX = 64 * 1024
 APP_BODY_MAX = 4 * 1024 * 1024
 CHILD_LINE_MAX = 32 * 1024 * 1024
 SERVER_MSG_QUEUE_MAX = 1_000
+UNANSWERED_MAX = 256  # delivered child requests kept for redelivery to a newer stream
 MAX_CONNECTIONS = 64
 RESERVED_PREFIX = "__"
 PRIVATE_ENV = ("SELFMCP_BRIDGE_APP_TOKEN",)
@@ -183,7 +186,10 @@ class Bridge:
         self.pending: dict[str, _Pending] = {}
         self.pending_lock = threading.Lock()
         self.next_id = 0
-        self.server_msgs = MessageQueue(SERVER_MSG_QUEUE_MAX)
+        self.server_msgs = MessageQueue(SERVER_MSG_QUEUE_MAX)  # (message, pending ids)
+        self.stream_gen = 0  # the newest GET /mcp; older streams stop when it moves on
+        self.stream_lock = threading.Lock()
+        self.unanswered: dict[str, Any] = {}  # delivered child requests, by JSON id
         self.events = CursorQueue(EVENT_QUEUE_MAX, EVENT_QUEUE_BYTES)
         self.secret_updates = CursorQueue(SECRET_QUEUE_MAX, SECRET_QUEUE_BYTES)
         self.bucket = TokenBucket(cfg.rate_per_s, cfg.burst)
@@ -252,8 +258,13 @@ class Bridge:
             p.result = {**msg, "id": p.orig_id}
             p.done.set()
             return
+        # Which of the app's requests were waiting when the child sent this: stdio does
+        # not say which call a question belongs to, and by the time the app reads it that
+        # call may be over and another one running.
+        with self.pending_lock:
+            waiting = [p.orig_id for p in self.pending.values()]
         before = self.server_msgs.dropped
-        self.server_msgs.put(msg)
+        self.server_msgs.put((msg, waiting))
         if self.server_msgs.dropped != before:
             self.reject("server_msg_dropped")
 
@@ -326,16 +337,52 @@ class Bridge:
                     self.pending.pop(internal, None)
                 raise HttpError(504, "connector did not answer in time")
             return encode_response(200, p.result, headers=headers)
+        if "method" not in msg and "id" in msg:  # the answer to a request of the child
+            with self.stream_lock:
+                self.unanswered.pop(json.dumps(msg["id"]), None)
         self.to_child(msg)  # notification, or a response to a child-initiated request
         return encode_response(202, b"", headers=headers)
 
     def mcp_stream(self, w: BinaryIO) -> None:
+        """One reader at a time. An older stream may sit on a dead socket for a long while
+        (a write to a closed peer can still succeed), so it must never take a message the
+        newer one is waiting for: a new GET ends it, and what was only *delivered*, not
+        answered, goes out again. Nothing is taken from the queue for good until written
+        by the current stream."""
+        with self.stream_lock:
+            self.stream_gen += 1
+            mine = self.stream_gen
+            self.server_msgs.unget(list(self.unanswered.values()))  # also wakes the older
+            self.unanswered.clear()
+
+        def alive() -> bool:
+            return mine == self.stream_gen and not self._done.is_set()
+
         w.write(sse_head({"Mcp-Session-Id": self.session_id}))
         w.flush()
-        while not self._done.is_set():
-            msg = self.server_msgs.get(timeout=15)
-            w.write(b": keepalive\n\n" if msg is None else sse_event(msg))
-            w.flush()
+        while alive():
+            item = self.server_msgs.get(15, alive)
+            if item is None:
+                if alive():
+                    w.write(b": keepalive\n\n")
+                    w.flush()
+                continue
+            try:
+                w.write(sse_event(item[0], item[1]))
+                w.flush()
+            except OSError:
+                self.server_msgs.unget([item])
+                raise
+            with self.stream_lock:
+                if mine != self.stream_gen:  # replaced while writing: the peer is gone
+                    self.server_msgs.unget([item])
+                    return
+                mid = item[0].get("id")
+                if "method" in item[0] and isinstance(mid, str | int):
+                    if len(self.unanswered) >= UNANSWERED_MAX:
+                        del self.unanswered[next(iter(self.unanswered))]
+                        self.reject("unanswered_dropped")
+                    self.unanswered[json.dumps(mid)] = item
 
     def poll(self, q: CursorQueue, req: Request, key: str) -> bytes:
         try:

@@ -8,8 +8,8 @@ Interface:
   start|ensure|restart|touch|stop|remove|logs|stats|scrub`, `/artifacts/{key}`; see `app.py`.
   Nothing else of the Docker API is reachable.
 - `client.OrchestratorClient` (HTTP) and `testing.FakeOrchestrator` (real engine over
-  `FakeDocker`) implement `client.OrchestratorAPI`; `bridge_client.BridgeClient` talks to a
-  runner's bridge socket; `mapping.run_spec()` turns an approved manifest into a `RunSpec`.
+  `FakeDocker`) implement `client.OrchestratorAPI`; `bridge_client.BridgeClient` = a runner's
+  bridge socket (`server_messages`: the connector's own requests); `mapping.run_spec()`.
 - Rules: per-instance lock (second start refused, restart = stop, wait, start), service budget
   `SELFMCP_SERVICE_BUDGET_MB`, on-demand cap + LRU + idle stop, backoff 1/5/30/120 s then
   `error`, one install at a time (queue 3), per-runner networks (`none` internal, `allow` via

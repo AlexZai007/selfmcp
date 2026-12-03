@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import weakref
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -78,6 +78,21 @@ class _AuthOwnerVerifier:
         return ok
 
 
+def _migrate_secrets(mod: ConnectorModule) -> Callable[[], Awaitable[None]]:
+    async def run() -> None:
+        from selfmcp_server.connectors.vault_store import migrate_file_store
+
+        assert mod.file_secrets is not None
+        try:
+            await migrate_file_store(mod.file_secrets, mod.secrets)
+        except Exception as exc:  # vaultd not up yet: the file stays, next start retries
+            logging.getLogger(__name__).warning(
+                "connector secrets not moved into vaultd yet",
+                extra={"fields": {"error": type(exc).__name__}})
+
+    return run
+
+
 def make_register(*, settings: ConnectorsSettings | None = None,
                   **overrides: Any) -> Callable[[AppContext], None]:
     def _register(ctx: AppContext) -> None:
@@ -118,7 +133,10 @@ def make_register(*, settings: ConnectorsSettings | None = None,
                 "server_hosts": tuple(h for h in [urlsplit(ctx.settings.public_url).hostname]
                                       if h),
                 "clock": ctx.clock, "sources_dir": cfg.sources_dir or data / "sources",
-                "hub_interval_s": cfg.hub_interval_s, **runner_kw(), **overrides}
+                "hub_interval_s": cfg.hub_interval_s,
+                # the vaultd client (modules.vault registers first): connector secrets
+                # live there once it is on; without it the M2a file store stays (ADR 0049)
+                "vault": ctx.services.vault, **runner_kw(), **overrides}
             return build_module(store=stores[0], event_store=stores[1], cipher=key,
                                 signer=key, secrets_file=cfg.secrets_file or
                                 data / "secrets.bin", base_url=ctx.settings.public_url, **kw)
@@ -154,6 +172,9 @@ def make_register(*, settings: ConnectorsSettings | None = None,
                                         public_url=ctx.settings.public_url))
         ctx.on_startup(_start(mod, ctx))
         ctx.on_shutdown(mod.bridge.stop)
+        if mod.file_secrets is not None and mod.secrets is not mod.file_secrets \
+                and ctx.process == "app":
+            ctx.on_startup(_migrate_secrets(mod))
 
         @asynccontextmanager
         async def source() -> AsyncIterator[ConnectorModule]:
@@ -188,6 +209,8 @@ def _start_hub(hub: Any, ctx: AppContext) -> Callable[[], Any]:
 
 def _close_runner(mod: ConnectorModule) -> Callable[[], Any]:
     async def go() -> None:
+        if mod.runner is not None:
+            await mod.runner.aclose()  # the bridge stream readers (ADR 0044)
         close = getattr(mod.runner.api if mod.runner else None, "aclose", None)
         if close is not None:
             await close()

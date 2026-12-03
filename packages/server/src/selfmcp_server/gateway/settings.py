@@ -45,3 +45,7 @@ class GatewaySettings(BaseSettings):
     # to the upstream it is named after ("<ns>/..." or "u_<ns>/...").
     secret_bindings: dict[str, list[str]] = Field(default_factory=dict)
     remotes: list[RemoteSpec] = Field(default_factory=list)
+    # Session taint (ARCH §4.10): how long a connection stays tainted after a sensitive
+    # read. ``taint=false`` turns tracking off (tests of other things only).
+    taint: bool = True
+    taint_ttl_s: int = 600

@@ -2,14 +2,20 @@
 
 import asyncio
 import json
+import sys
 
+import httpx2
 import pytest
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSIONS
 
 from selfmcp_core.contracts import Approval
 from selfmcp_core.settings import Settings
 from selfmcp_core.testing.fakes import FakeCatalogStore, call_context
-from selfmcp_server.gateway.upstream_remote import UpstreamError, UpstreamUnavailable
+from selfmcp_server.gateway.upstream_remote import (
+    RemoteUpstream,
+    UpstreamError,
+    UpstreamUnavailable,
+)
 
 TOKEN = "Bearer hdr-Kx72-unique-header-secret"
 
@@ -168,9 +174,41 @@ async def test_header_secret_bound_elsewhere_is_denied(env, remote_fixture_url, 
         assert out.result.structured["error"]["code"] == "secret_not_allowed"
 
 
-async def test_unreachable_upstream_breaker(env, support):
+class _Refused(httpx2.AsyncBaseTransport):
+    """Connection refused, at once. A real closed port is not a fixed-time failure:
+    Windows retries the SYN and reports the refusal after ~2 s, past the soft deadline
+    of this harness (0.5 s), so the call turned into a job instead of an error."""
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("All connection attempts failed", request=request)
+
+
+@pytest.fixture
+def refused(monkeypatch):
+    real = RemoteUpstream.__init__
+
+    def init(self, rec, **kw):
+        kw.setdefault("transport", _Refused)
+        real(self, rec, **kw)
+
+    monkeypatch.setattr(RemoteUpstream, "__init__", init)
+
+
+async def test_unreachable_upstream_breaker(env, support, refused):
+    await _breaker_opens(env)
+
+
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="a refused local connect takes ~2 s on Windows (ADR 0043); "
+                           "the injected-transport variant above runs there")
+async def test_unreachable_upstream_breaker_real_port(env, support):
+    """The real socket path: OSError from a closed port, wrapped by the SDK's task group."""
+    await _breaker_opens(env)
+
+
+async def _breaker_opens(env):
     async with env as h:
-        url = "http://127.0.0.1:9/mcp"  # discard port: connection refused
+        url = "http://127.0.0.1:9/mcp"  # discard port: refused (or never dialled)
         with pytest.raises(UpstreamError):
             await h.registry.add_remote("dead", url, {})
         h.services.catalog.add_entry("dead", support_tool(), upstream_id="u_dead")

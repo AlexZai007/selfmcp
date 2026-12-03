@@ -1,0 +1,65 @@
+/* SelfMCP panel. No inline styles anywhere: the CSP allows this file only. */
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1f2933;--muted:#5b6672;--line:#d8dde3;--accent:#1d4ed8;
+--ok:#0a6b2b;--warn:#8a5300;--err:#a40e26;--untrusted:#fff8e1;--untrusted-line:#a67c00}
+@media (prefers-color-scheme:dark){:root{--bg:#14181d;--card:#1c2229;--ink:#e6e9ed;
+--muted:#9aa5b1;--line:#333c46;--accent:#7aa2ff;--ok:#5fd08a;--warn:#f0b35a;--err:#ff8795;
+--untrusted:#2a2413;--untrusted-line:#b8922b}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);
+background:var(--bg)}
+a{color:var(--accent)}
+.top{display:flex;flex-wrap:wrap;gap:.75rem 1.25rem;align-items:center;padding:.75rem 1rem;
+background:var(--card);border-bottom:1px solid var(--line)}
+.brand{font-weight:700;text-decoration:none;color:var(--ink)}
+nav{display:flex;flex-wrap:wrap;gap:.25rem 1rem;flex:1}
+nav a{text-decoration:none;padding:.15rem 0;border-bottom:2px solid transparent}
+nav a[aria-current="page"]{border-color:var(--accent);font-weight:600}
+main{max-width:60rem;margin:0 auto;padding:1rem}
+footer{max-width:60rem;margin:0 auto;padding:1rem;color:var(--muted)}
+h1{font-size:1.5rem;margin:.5rem 0 1rem}h2{font-size:1.15rem;margin:.25rem 0 .5rem}
+h3{font-size:1rem;margin:.75rem 0 .25rem}
+.grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem;
+margin:0 0 1rem}
+.grid .card{margin:0}
+.narrow{max-width:28rem;margin:2rem auto}
+.frame{border:2px solid var(--ink)}
+.untrusted{background:var(--untrusted);border:1px dashed var(--untrusted-line);
+border-radius:6px;padding:.5rem .75rem;margin:.5rem 0;white-space:pre-wrap;
+overflow-wrap:anywhere}
+label .untrusted{display:inline-block;margin:0;padding:.1rem .4rem}
+pre{overflow:auto;font-size:.85rem;max-height:20rem}
+code{font-size:.9em;overflow-wrap:anywhere}
+.muted{color:var(--muted);font-size:.92em}.ok{color:var(--ok)}.warn{color:var(--warn)}
+.err{color:var(--err)}.lead{font-size:1.1rem;font-weight:600}
+.flash{background:var(--card);border:1px solid var(--accent);border-radius:8px;
+padding:.5rem .75rem}
+.tag{display:inline-block;font-size:.75rem;font-weight:500;border:1px solid var(--line);
+border-radius:999px;padding:0 .5rem;color:var(--muted);vertical-align:middle}
+.badge{display:inline-block;min-width:1.25rem;margin-left:.3rem;padding:0 .35rem;
+border-radius:999px;background:var(--accent);color:#fff;font-size:.75rem;text-align:center}
+label{display:block;margin:.6rem 0}
+label.check{display:flex;gap:.5rem;align-items:baseline}
+input,select,textarea{display:block;width:100%;margin-top:.2rem;padding:.5rem;font:inherit;
+color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+input[type=checkbox]{display:inline-block;width:auto;margin:0}
+button,.button{display:inline-block;padding:.45rem .9rem;font:inherit;color:var(--ink);
+background:var(--bg);border:1px solid var(--line);border-radius:6px;cursor:pointer;
+text-decoration:none}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger{border-color:var(--err);color:var(--err)}
+button.link{border:0;background:none;color:var(--accent);padding:0;text-decoration:underline}
+button[disabled]{opacity:.5;cursor:not-allowed}
+.button[aria-current="true"]{border-color:var(--accent)}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:end;justify-content:flex-start}
+.row>span{flex:1;min-width:12rem}
+form.inline{display:inline}
+ul.plain{list-style:none;padding:0;margin:.25rem 0}ul.plain li{padding:.25rem 0}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem;margin:.5rem 0}
+dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.4rem .5rem;border-bottom:1px solid var(--line);
+vertical-align:top}
+meter{width:100%;min-width:4rem}
+details{margin-top:.75rem}summary{cursor:pointer}
+[hidden]{display:none!important}

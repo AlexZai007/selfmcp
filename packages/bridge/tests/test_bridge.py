@@ -97,7 +97,8 @@ async def test_server_notifications_go_to_stream(bridge):
     b, app, _ = bridge
     await app.post("/mcp", json=rpc(1, "tools/call", {"name": "echo",
                                                       "arguments": {"text": "notify-first"}}))
-    msg = await asyncio.to_thread(b.server_msgs.get, 2)
+    msg, waiting = await asyncio.to_thread(b.server_msgs.get, 2)
+    assert waiting == [1]  # sent while request 1 was waiting for the child
     assert msg["method"] == "notifications/tools/list_changed"
 
 

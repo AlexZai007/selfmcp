@@ -19,7 +19,8 @@ Builtin providers are synced by the gateway registry; this module does it only w
 `upstreams` slot exists. Settings: `SELFMCP_CATALOG_*`; synonyms path
 `SELFMCP_CATALOG_SYNONYMS_PATH` (default: packaged copy of repo `catalog/synonyms.yaml`; edit
 the repo file and copy it into this folder, a test checks they match; prod/fakevps refuse
-to start without it). Re-sync never releases `quarantined`/`changed` rows.
+to start without it). Re-sync never releases `quarantined`/`changed` rows and never lowers
+`sensitive_output` (M3, ADR 0041: needs `msg:read`, taints the session).
 Design notes: `docs/decisions/0013-ws1-ws3-front-catalog-tiering.md`.
 
 Test: `uv run pytest packages/server/tests/catalog -q` (memory; `-m perf` for p95 < 50 ms);

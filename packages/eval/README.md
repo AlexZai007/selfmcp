@@ -1,7 +1,8 @@
 # selfmcp-eval
 
 Purpose: model-UX eval harness (WS8, ARCH §17.4, ADR 0009). Runs scenarios through real
-clients (Claude Code `claude -p`, Codex `codex exec`) against the hub and a baseline arm
+clients (Claude Code `claude -p`, Codex `codex exec`; `claude-web` = claude.ai stub without a
+browser driver, always skipped, B3) against the hub and a baseline arm
 (same fixture tools, no hub), then scores them from `tool_call` rows, transcripts and the
 fixture's call log.
 

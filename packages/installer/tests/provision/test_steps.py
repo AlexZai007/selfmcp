@@ -124,7 +124,7 @@ async def test_sshd_hardening_first_run(cfg_data: dict[str, Any]) -> None:
 
     result = await st.sshd_hardening(ctx_for(cfg_data, r), reconnect, _rejected)
     assert result.status == "changed"
-    assert r.files[st.SSHD_DROPIN] == (BUNDLE / "host/00-selfmcp.conf").read_bytes()
+    assert r.files[st.SSHD_DROPIN] == st.unix_text((BUNDLE / "host/00-selfmcp.conf").read_bytes())
     keys = ("sshd -t", "systemd-run", "systemctl restart ssh",
             f"systemctl stop {st.REVERT_UNIT}.timer", "passwd -l")
     order = [c for c in r.commands
@@ -152,7 +152,7 @@ async def test_sshd_hardening_fails_when_revert_timer_survives(cfg_data: dict[st
 async def test_sshd_rerun_restarts_a_stale_daemon(cfg_data: dict[str, Any]) -> None:
     """Drop-in in place but the running sshd predates it (run cut off before restart)."""
     r = sshd_remote(daemon="stale")
-    r.files[st.SSHD_DROPIN] = (BUNDLE / "host/00-selfmcp.conf").read_bytes()
+    r.files[st.SSHD_DROPIN] = st.unix_text((BUNDLE / "host/00-selfmcp.conf").read_bytes())
     reconnects: list[int] = []
 
     async def reconnect() -> None:
@@ -166,7 +166,7 @@ async def test_sshd_rerun_restarts_a_stale_daemon(cfg_data: dict[str, Any]) -> N
 
 async def test_sshd_hardening_rerun_only_verifies(cfg_data: dict[str, Any]) -> None:
     r = sshd_remote()
-    r.files[st.SSHD_DROPIN] = (BUNDLE / "host/00-selfmcp.conf").read_bytes()
+    r.files[st.SSHD_DROPIN] = st.unix_text((BUNDLE / "host/00-selfmcp.conf").read_bytes())
 
     async def no_reconnect() -> None:
         raise AssertionError("no restart expected")
@@ -189,7 +189,7 @@ async def _noop() -> None:
 
 
 async def test_sshd_effective_config_and_password_are_asserted(cfg_data: dict[str, Any]) -> None:
-    conf = (BUNDLE / "host/00-selfmcp.conf").read_bytes()
+    conf = st.unix_text((BUNDLE / "host/00-selfmcp.conf").read_bytes())
     r = sshd_remote(effective="passwordauthentication yes\n")
     r.files[st.SSHD_DROPIN] = conf
     with pytest.raises(ProvisionError, match="sshd -T"):
@@ -239,11 +239,61 @@ async def test_deploy_files_idempotent_and_secret_kept(cfg_data: dict[str, Any])
 async def test_deploy_files_copies_the_test_overlay(cfg_data: dict[str, Any],
                                                     tmp_path: Path) -> None:
     src = tmp_path / "overlay.yaml"
-    src.write_text("services: {}\n")
+    src.write_bytes(b"services: {}\n")  # bytes: text mode writes CRLF on Windows
     r = FakeRemote()
     await st.deploy_files(ctx_for(cfg_data, r, overlay={"compose.yaml": src}))
     assert r.files["/opt/selfmcp/overlay/compose.yaml"] == b"services: {}\n"
     assert b"COMPOSE_FILE=" in r.files["/opt/selfmcp/.env"]
+
+
+def _crlf_bundle(tmp_path: Path) -> Path:
+    """The deploy bundle as a Windows checkout has it (git ``core.autocrlf=true``)."""
+    out = tmp_path / "bundle"
+    for src in BUNDLE.rglob("*"):
+        if src.is_dir() or "images" in src.relative_to(BUNDLE).parts:
+            continue
+        dst = out / src.relative_to(BUNDLE)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(src.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    return out
+
+
+async def test_deploy_files_never_ships_crlf(cfg_data: dict[str, Any], tmp_path: Path) -> None:
+    """Windows laptop -> Linux host: a CRLF shebang or env value breaks the server."""
+    bundle = _crlf_bundle(tmp_path)
+    assert b"\r\n" in (bundle / "app-start.sh").read_bytes()
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_bytes(b"services: {}\r\n")
+    pem = tmp_path / "root.pem"
+    pem.write_bytes(cfg_data["acme_root"].read_bytes().replace(b"\n", b"\r\n"))
+    r = FakeRemote()
+    ctx = ctx_for(cfg_data, r, bundle_dir=bundle, overlay={"compose.yaml": overlay},
+                  acme_root=pem)
+    await st.deploy_files(ctx)
+    deployed = {k: v for k, v in r.files.items() if k.startswith("/opt/selfmcp/")}
+    assert {"/opt/selfmcp/app-start.sh", "/opt/selfmcp/compose.yaml",
+            "/opt/selfmcp/caddy/Caddyfile", "/opt/selfmcp/caddy/acme-root.pem",
+            "/opt/selfmcp/overlay/compose.yaml", "/opt/selfmcp/.env"} <= set(deployed)
+    assert [k for k, v in deployed.items() if b"\r" in v] == []
+    assert r.files["/opt/selfmcp/app-start.sh"] == st.unix_text(
+        (BUNDLE / "app-start.sh").read_bytes())
+    # Same bytes as from an LF checkout, so a second run from either OS changes nothing.
+    again = await st.deploy_files(ctx_for(cfg_data, r, overlay={"compose.yaml": overlay},
+                                          acme_root=pem))
+    assert again.status == "ok", again.detail
+
+
+async def test_host_files_never_ship_crlf(cfg_data: dict[str, Any], tmp_path: Path) -> None:
+    ctx = ctx_for(cfg_data, FakeRemote(), bundle_dir=_crlf_bundle(tmp_path))
+    for rel in ("host/00-selfmcp.conf", "host/selfmcp-docker-user.sh", "docker-user.rules",
+                "host/selfmcp-runner-fw.sh", "host/selfmcp-runner-fw.service"):
+        assert b"\r" not in ctx.bundle(rel), rel
+
+
+def test_unix_text_only_touches_line_endings() -> None:
+    assert st.unix_text(b"a\r\nb\n\r\nc") == b"a\nb\n\nc"
+    assert st.unix_text(b"plain\n") == b"plain\n"
+    assert st.unix_text(b"") == b""
 
 
 async def test_deploy_files_removes_stale_override(cfg_data: dict[str, Any]) -> None:
@@ -356,3 +406,13 @@ async def test_firewall_refuses_without_sshd_port(cfg_data: dict[str, Any]) -> N
     with pytest.raises(ProvisionError, match="sshd port"):
         await st.firewall(ctx_for(cfg_data, r), _noop)
     assert not r.ran("ufw --force enable")
+
+
+def test_overlay_binary_files_are_copied_byte_for_byte() -> None:
+    """A source archive or keystore in the overlay may contain CR LF pairs by chance."""
+    import gzip
+
+    packed = gzip.compress(b"a\r\nb" * 50) + b"\r\n\x00\xff\r\n"
+    assert st.overlay_bytes(packed) == packed
+    assert st.overlay_bytes(b"\xff\xfe\r\n") == b"\xff\xfe\r\n"
+    assert st.overlay_bytes(b"services:\r\n  app: {}\r\n") == b"services:\n  app: {}\n"

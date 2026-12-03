@@ -10,6 +10,7 @@ Shared foundation used by every other package. Owned by WS0; others request chan
 - `netdeny.py` — the one outbound deny list (orchestrator CIDRs, egress proxy, CIMD) and
   host-rule check; standard library only, so images install core with `--no-deps` (ADR 0031).
 - `scrub.py` — single scrub layer for every persisted/logged string.
+- `vault_secrets.py` — `VaultSecrets`: `SecretResolver` + `SecretSink` over any vaultd client (M3).
 - `events.py` — `LocalEventBus` (one process), `PgEventBus` (LISTEN/NOTIFY across workers).
 - `logging.py` — JSON logger with field allow-list, scrubbed.
 - `ids.py`, `clock.py` — prefixed ids, injectable clock (`FrozenClock` for tests).

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import contextvars
 import hashlib
 import io
 import itertools
@@ -24,6 +25,7 @@ import os
 import tarfile
 import threading
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,6 +83,11 @@ class RunRecord:
 
 
 RecordSource = Callable[[str], Awaitable[RunRecord]]
+OnElicit = Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
+STREAM_OPEN_TIMEOUT_S = 10.0
+STREAM_RETRIES = 3
+STREAM_RETRY_GAP_S = 0.5
+PENDING_KEY = "_bridge_pending"  # ``selfmcp_orchestrator.bridge_client.PENDING_KEY``
 SecretUpdateSink = Callable[[str, Any], Awaitable[Any]]
 
 
@@ -252,6 +259,8 @@ class _Live:
     socket: str
     token: str
     initialized: bool = False
+    asking: bool = False  # initialize declared elicitation (the stream reader is open)
+    reader: asyncio.Task[None] | None = None
 
 
 class RunnerOrchestrator:
@@ -276,6 +285,10 @@ class RunnerOrchestrator:
         self._locks: dict[str, asyncio.Lock] = {}
         self._ids = itertools.count(1)
         self._secret_cursor: dict[str, tuple[str, int]] = {}
+        # tool calls in flight per instance: request id -> the hook answering its questions
+        self._inflight: dict[str, dict[int, OnElicit | None]] = {}
+        self._tool_ids: deque[int] = deque(maxlen=2048)  # recent ``tools/call`` request ids
+        self.unrouted_questions = 0
 
     # ---- lifecycle port
     async def install(self, instance_id: str, manifest: Mapping[str, Any]) -> str:
@@ -322,7 +335,7 @@ class RunnerOrchestrator:
         from selfmcp_orchestrator.client import OrchestratorError
 
         spec = await self.run_spec(instance_id)
-        self._live.pop(instance_id, None)
+        self._forget(instance_id)
         try:
             await self.api.start(spec)
         except OrchestratorError as exc:
@@ -334,7 +347,7 @@ class RunnerOrchestrator:
     async def stop(self, instance_id: str) -> None:
         from selfmcp_orchestrator.client import OrchestratorError
 
-        self._live.pop(instance_id, None)
+        self._forget(instance_id)
         try:
             await self.api.stop(instance_id)
         except OrchestratorError as exc:
@@ -344,7 +357,7 @@ class RunnerOrchestrator:
     async def trash_volumes(self, instance_id: str) -> str | None:
         from selfmcp_orchestrator.client import OrchestratorError
 
-        self._live.pop(instance_id, None)
+        self._forget(instance_id)
         try:
             res = await self.api.remove(instance_id)
         except OrchestratorError as exc:
@@ -389,18 +402,152 @@ class RunnerOrchestrator:
                     if exc.status != 409:
                         raise
                     st = await self.api.restart(spec)  # new config or secrets since start
-                    self._live.pop(instance_id, None)
+                    self._forget(instance_id)
                     await self._register_scrub(instance_id)
             if st is None or st.state != "running" or not st.socket or not st.app_token:
                 raise RunnerUnavailable("the connector is not running")
             cur = self._live.get(instance_id)
             if cur is None or cur.token != st.app_token or cur.socket != st.socket:
+                self._forget(instance_id)  # an older child: its stream reader goes too
                 cur = _Live(socket=str(st.socket), token=str(st.app_token))
                 self._live[instance_id] = cur
             if not cur.initialized:
                 await self._wait_socket(cur)
+                await self._open_stream(instance_id, cur)
                 await self._initialize(cur)
             return cur
+
+    # ---- the connector's own messages (questions; ADR 0044)
+    def _forget(self, instance_id: str) -> None:
+        live = self._live.pop(instance_id, None)
+        if live is not None and live.reader is not None:
+            live.reader.cancel()
+
+    async def aclose(self) -> None:
+        """Stop every stream reader (shutdown)."""
+        tasks = [lv.reader for lv in self._live.values() if lv.reader is not None]
+        self._live.clear()
+        for t in tasks:
+            t.cancel()
+        for t in tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+
+    async def _open_stream(self, instance_id: str, live: _Live) -> None:
+        """Start reading the bridge's server-message stream *before* ``initialize``, and
+        declare elicitation only when that stream is really open: a connector that may ask
+        always has someone answering at once, so a question can never hang a call until
+        its timeout. A bridge client without the stream keeps the old behaviour (the
+        connector is told the client cannot be asked)."""
+        opener = getattr(self.bridge, "server_messages", None)
+        if opener is None:
+            return
+        if live.reader is not None:
+            live.reader.cancel()
+        ready: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        # An empty context: the reader outlives the call that happened to start it and
+        # must not keep that call's context variables (its relay session) alive.
+        live.reader = asyncio.get_running_loop().create_task(
+            self._read_stream(instance_id, live, opener, ready),
+            name=f"bridge-stream-{instance_id}", context=contextvars.Context())
+        try:
+            live.asking = await asyncio.wait_for(asyncio.shield(ready), STREAM_OPEN_TIMEOUT_S)
+        except TimeoutError:
+            live.asking = False
+        if not live.asking:
+            live.reader.cancel()
+            live.reader = None
+
+    async def _read_stream(self, instance_id: str, live: _Live, opener: Any,
+                           ready: asyncio.Future[bool]) -> None:
+        failures = 0
+        try:
+            while failures < STREAM_RETRIES:
+                try:
+                    async with opener(live.socket, live.token) as messages:
+                        if not ready.done():
+                            ready.set_result(True)
+                        failures = 0
+                        async for msg in messages:
+                            await self._on_server_message(instance_id, live, msg)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    log.info("bridge stream dropped", extra={"fields": {
+                        "upstream": instance_id, "error_code": type(exc).__name__}})
+                if not ready.done():  # never opened: elicitation is not declared
+                    return
+                failures += 1
+                await asyncio.sleep(STREAM_RETRY_GAP_S * failures)
+        finally:
+            if not ready.done():
+                ready.set_result(False)
+        # The stream is gone for good while the child may still believe it can ask:
+        # forget the child, so the next call initializes it again (with or without it).
+        if self._live.get(instance_id) is live:
+            del self._live[instance_id]
+
+    async def _on_server_message(self, instance_id: str, live: _Live,
+                                 msg: Mapping[str, Any]) -> None:
+        method, mid = msg.get("method"), msg.get("id")
+        if not isinstance(method, str) or isinstance(mid, bool) \
+                or not isinstance(mid, str | int):
+            return  # a notification, or not a request at all
+        reply: dict[str, Any]
+        if method == "elicitation/create":
+            reply = {"result": await self._answer_question(
+                instance_id, msg.get("params"), msg.get(PENDING_KEY))}
+        elif method == "ping":
+            reply = {"result": {}}
+        else:  # sampling, roots: never offered
+            reply = {"error": {"code": -32601, "message": "not supported by this client"}}
+        try:
+            await self.bridge.rpc(live.socket, live.token,
+                                  {"jsonrpc": "2.0", "id": mid, **reply}, 10.0)
+        except Exception as exc:
+            log.warning("could not answer the connector", extra={"fields": {
+                "upstream": instance_id, "error_code": type(exc).__name__}})
+
+    async def _answer_question(self, instance_id: str, params: Any,
+                               asked_during: Any = None) -> dict[str, Any]:
+        """One ``elicitation/create`` from a connector. stdio does not say which call a
+        question belongs to, so it is given to a call only when exactly one tool call of
+        this instance was waiting for the connector *when it asked* (``asked_during``: the
+        request ids the bridge saw pending at that moment) and that call is still in
+        flight; its relay session files the question in the Inbox (or hands over the
+        owner's stored answer). A question read late (left over from a call that timed
+        out, or queued before a reconnect) therefore never lands under another call's
+        tool and arguments. Anything else is answered at once and nothing is filed:
+        ``decline`` when no call can own it, ``cancel`` when several could. A bridge client
+        that reports no ids falls back to "exactly one call in flight now"."""
+        calls = self._inflight.get(instance_id) or {}
+        hook: OnElicit | None = None
+        if isinstance(asked_during, list):
+            asked = [r for r in asked_during
+                     if isinstance(r, int) and not isinstance(r, bool) and r in self._tool_ids]
+            several = len(asked) > 1
+            if len(asked) == 1:
+                hook = calls.get(asked[0])
+        else:
+            several = len(calls) > 1
+            if len(calls) == 1:
+                hook = next(iter(calls.values()))
+        if hook is None or not isinstance(params, Mapping):
+            self.unrouted_questions += 1
+            return {"action": "cancel" if several else "decline"}
+        try:
+            out = await hook(params)
+        except Exception as exc:
+            log.warning("connector question failed", extra={"fields": {
+                "upstream": instance_id, "error_code": type(exc).__name__}})
+            return {"action": "cancel"}
+        action = out.get("action")
+        if action not in ("accept", "decline", "cancel"):
+            return {"action": "cancel"}
+        res: dict[str, Any] = {"action": action}
+        if action == "accept" and isinstance(out.get("content"), Mapping):
+            res["content"] = dict(out["content"])
+        return res
 
     async def _wait_socket(self, live: _Live) -> None:
         """A fresh runner reports ``running`` once its container started; the bridge socket
@@ -433,7 +580,9 @@ class RunnerOrchestrator:
         stdio server requires."""
         res = await self.bridge.rpc(live.socket, live.token, {
             "jsonrpc": "2.0", "id": f"i{next(self._ids)}", "method": "initialize",
-            "params": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+            "params": {"protocolVersion": PROTOCOL_VERSION,
+                       # form elicitation only, and only with a live stream reader
+                       "capabilities": {"elicitation": {}} if live.asking else {},
                        "clientInfo": {"name": "selfmcp-hub", "version": "0"}}},
             self.call_timeout_s)
         if not isinstance(res, Mapping) or "result" not in res:
@@ -444,7 +593,7 @@ class RunnerOrchestrator:
         live.initialized = True
 
     async def rpc(self, instance_id: str, method: str, params: Mapping[str, Any],
-                  *, timeout_s: float | None = None) -> Any:
+                  *, timeout_s: float | None = None, request_id: int | None = None) -> Any:
         """One JSON-RPC request to the connector; returns ``result``. A vanished runner
         (idle stop, crash) is started again once.
 
@@ -455,7 +604,7 @@ class RunnerOrchestrator:
         may have acted fails the call instead of running it twice (ADR 0033)."""
         from selfmcp_orchestrator.bridge_client import BridgeError
 
-        msg = {"jsonrpc": "2.0", "id": next(self._ids), "method": method,
+        msg = {"jsonrpc": "2.0", "id": request_id or next(self._ids), "method": method,
                "params": dict(params)}
         idempotent = method in IDEMPOTENT_METHODS
         for attempt in (1, 2):
@@ -466,13 +615,13 @@ class RunnerOrchestrator:
                 break
             except (BridgeError, OSError) as exc:
                 status = getattr(exc, "status", 0)
-                self._live.pop(instance_id, None)
+                self._forget(instance_id)
                 retry = (idempotent and status not in (400, 413, 504)) or _not_sent(exc)
                 if attempt == 2 or not retry:
                     raise RunnerError(f"bridge: {default_scrubber.scrub(str(exc))[:300]}"
                                       ) from None
             except Exception as exc:  # httpx transport errors: socket gone
-                self._live.pop(instance_id, None)
+                self._forget(instance_id)
                 if attempt == 2 or not (idempotent or _not_sent(exc)):
                     raise RunnerUnavailable(f"connector unreachable: {type(exc).__name__}"
                                             ) from None
@@ -502,10 +651,21 @@ class RunnerOrchestrator:
             cursor = nxt
         return out[:MAX_TOOLS]
 
-    async def call_tool(self, instance_id: str, name: str, args: Mapping[str, Any]
-                        ) -> ToolResult:
-        result = await self.rpc(instance_id, "tools/call",
-                                {"name": name, "arguments": dict(args)})
+    async def call_tool(self, instance_id: str, name: str, args: Mapping[str, Any], *,
+                        on_elicit: OnElicit | None = None) -> ToolResult:
+        """``on_elicit`` answers a question the connector asks during this call (the
+        relay session of the call); None = this call cannot be asked."""
+        rid = next(self._ids)
+        self._tool_ids.append(rid)
+        calls = self._inflight.setdefault(instance_id, {})
+        calls[rid] = on_elicit
+        try:
+            result = await self.rpc(instance_id, "tools/call",
+                                    {"name": name, "arguments": dict(args)}, request_id=rid)
+        finally:
+            calls.pop(rid, None)
+            if not calls and self._inflight.get(instance_id) is calls:
+                self._inflight.pop(instance_id, None)
         return to_result(result)
 
     # ---- events (BridgeEvents port) and secret updates
@@ -607,7 +767,12 @@ class RunnerTools:
         return list(tools)
 
     async def call(self, name: str, args: dict[str, Any], ctx: CallContext) -> ToolResult:
-        return await self.orch.call_tool(self.id, name, args)
+        # Set by ``ConnectorInstanceProvider.call`` around this call (ADR 0039 #4).
+        from selfmcp_server.gateway.elicit_relay import current_session
+
+        session = current_session.get()
+        return await self.orch.call_tool(
+            self.id, name, args, on_elicit=session.on_elicit if session else None)
 
     def on_tools_changed(self, cb: ToolsChangedCallback) -> None:
         self._callbacks.append(cb)

@@ -46,6 +46,7 @@ log = logging.getLogger(__name__)
 RATE_MAX = 20  # messages per sink per window: a draft storm must not flood the owner
 RATE_WINDOW = timedelta(minutes=1)
 ACTIVITY_PATH = "/panel/activity"
+INBOX_PATH = "/panel/inbox"
 LOCAL_LINKS_NOTE = ("This SelfMCP runs on this computer only: links in notifications open "
                     "on this computer, not on a phone.")
 
@@ -248,6 +249,12 @@ class NotifyService:
 
     async def draft_expired(self, draft_id: str) -> list[Delivery]:
         return await self.emit("draft.expired", f"/i/{draft_id}")
+
+    async def inbox_question(self, *, about: str | None = None) -> list[Delivery]:
+        """A connector asked the owner a question (upstream elicitation, ADR 0036 #5b).
+        Sinks get the fixed title and the Inbox link: never the question, its form or
+        the connector's name. ``about`` only scrubs and is not sent."""
+        return await self.emit("inbox.question", INBOX_PATH, about=about)
 
     async def vault_locked(self) -> list[Delivery]:
         return await self.emit("vault.locked")

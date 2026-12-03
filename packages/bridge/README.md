@@ -8,6 +8,9 @@ Interface (`selfmcp-bridge -- <connector command>`, env from the orchestrator):
 - App side, `/run/bridge/bridge.sock`, bearer `SELFMCP_BRIDGE_APP_TOKEN` (never passed to
   the child): `POST /mcp`, `GET /mcp` (SSE), `GET /events?after=&wait=`,
   `GET /secret_updates`, `GET /healthz` (child state, own RSS, rejection counters).
+- `GET /mcp` has one reader at a time (a new one ends the older). The child's requests
+  that got no answer yet are sent again to a new reader; each message carries the ids of
+  the app's requests pending when the child sent it (SSE field `pending:`, ADR 0044).
 - Connector side, `SELFMCP_BRIDGE_URL` (127.0.0.1:8081), bearer `SELFMCP_BRIDGE_TOKEN`:
   `POST /emit` (declared types, <= 16 KB, 20/s burst 100), `POST /secret_update` (declared
   output slots only). Queues are bounded (10k events, oldest dropped).

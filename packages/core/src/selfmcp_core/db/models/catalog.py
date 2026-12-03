@@ -84,6 +84,8 @@ class ToolCatalog(Base):
     score: Mapped[float] = mapped_column(Double, server_default="0")
     long_running: Mapped[bool] = mapped_column(Boolean, server_default="false")
     secret_slots: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    # M3: needs ``msg:read`` and taints the session (manifest hint, raise-only).
+    sensitive_output: Mapped[bool] = mapped_column(Boolean, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),

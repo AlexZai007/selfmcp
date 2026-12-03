@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("setup.heading") }}</h1>
+{% if not available %}<p class="warn">{{ t("connect.unavailable") }}</p>{% endif %}
+{% if available and not rows %}<p class="muted">{{ t("setup.empty") }} <a href="/panel/connect">{{ t("home.connect") }}</a></p>{% endif %}
+{% for r in rows %}
+<article class="card">
+<h2>{{ v(r.i.title) }} <span class="tag">{{ label("state", r.i.state) }}</span> <span class="tag">{{ label("trust", r.i.trust) }}</span></h2>
+<p class="muted"><code>{{ r.i.ns }}</code>{% if r.i.account_label %} · {{ t("setup.connected_as") }} <span class="untrusted" data-v>{{ r.i.account_label }}</span>{% endif %}</p>
+{% if r.i.last_error %}<p class="err">{{ t("setup.last_error") }} {{ v(r.i.last_error) }}</p>{% endif %}
+<div class="row">
+<a class="button" href="/panel/setup/{{ r.i.id }}">{{ t("setup.continue") if r.setup else t("setup.open") }}</a>
+</div>
+{% if r.sink %}
+<details>
+<summary>{{ t("setup.sink.heading") }} <span class="tag">{{ t("setup.sink.on") if r.sink.enabled else t("setup.sink.off") }}</span></summary>
+<form method="post" action="/panel/setup/{{ r.i.id }}/notify">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% if r.sink.enabled %}
+<p class="muted">{{ t("setup.sink.previews") }}: {{ t("common.yes") if r.sink.previews else t("common.no") }}</p>
+<div class="row">
+{% if r.sink.previews %}<button name="action" value="previews_off">{{ t("setup.sink.previews_off") }}</button>
+{% else %}<label class="check"><input type="checkbox" name="accept" value="1"> {{ t("setup.sink.accept") }}</label><button name="action" value="previews_on">{{ t("setup.sink.previews_on") }}</button>{% endif %}
+<button name="action" value="test">{{ t("setup.sink.test") }}</button>
+<button name="action" value="disable">{{ t("setup.sink.disable") }}</button>
+</div>
+{% else %}
+<p class="warn">{{ t("setup.sink.warning") }}</p>
+<label class="check"><input type="checkbox" name="accept" value="1" required> {{ t("setup.sink.accept") }}</label>
+<label class="check"><input type="checkbox" name="previews" value="1"{% if r.sink.previews_default %} checked{% endif %}> {{ t("setup.sink.previews_label") }}</label>
+<button name="action" value="enable">{{ t("setup.sink.enable") }}</button>
+{% endif %}
+</form>
+</details>
+{% endif %}
+</article>
+{% endfor %}
+{% endblock %}

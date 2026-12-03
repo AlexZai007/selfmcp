@@ -40,6 +40,25 @@ def bridge(path, body):
         return e.code
 
 
+def bridge_fast(path, body):
+    """One request in about a millisecond: the rate-limit test needs a burst that outruns
+    the bridge's refill (20/s) on any host, and ``urllib`` takes ~40 ms per call under the
+    runner's CPU quota."""
+    import http.client
+
+    u = urllib.parse.urlsplit(os.environ["SELFMCP_BRIDGE_URL"])
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=5)
+    try:
+        c.request("POST", (u.path.rstrip("/") + path), body=json.dumps(body).encode(),
+                  headers={"Content-Type": "application/json", "Authorization":
+                           "Bearer " + os.environ.get("SELFMCP_BRIDGE_TOKEN", "")})
+        r = c.getresponse()
+        r.read()
+        return r.status
+    finally:
+        c.close()
+
+
 def tool(name, a):
     if name == "echo":
         return a.get("text", "")
@@ -98,7 +117,8 @@ def tool(name, a):
     if name == "emit":
         return bridge("/emit", {"type": a["type"], "data": a.get("data", {})})
     if name == "emit_many":
-        return [bridge("/emit", {"type": a["type"], "data": {"i": i}}) for i in range(a["n"])]
+        return [bridge_fast("/emit", {"type": a["type"], "data": {"i": i}})
+                for i in range(a["n"])]
     if name == "secret_update":
         return bridge("/secret_update", {"slot": a["slot"], "value": a["value"]})
     if name == "log":

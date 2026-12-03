@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import Any
 
 import httpx
 import pytest
@@ -111,26 +112,46 @@ async def test_listen_gets_list_changed_on_rename_and_on_reset_restore(
     assert fc.reset() is False  # nothing renamed since: no restore
 
 
-async def test_inflight_and_run_tag_filter(fx: RunningFixture) -> None:
+async def test_inflight_and_run_tag_filter(fx: RunningFixture,
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deterministic on any OS: the slow tool is held open until the count was read.
+    (A fixed 0.2 s window was missed on Windows, where one control request made from
+    the event loop thread can outlast it.)"""
     import asyncio
+    import threading
 
     import httpx2
     from mcp.client.streamable_http import streamable_http_client
 
+    from selfmcp_eval.fixture import server as fixture_server
     from selfmcp_eval.fixture.server import RUN_HEADER
 
+    started, release = threading.Event(), threading.Event()
+    real_behave = fixture_server._behave
+
+    async def held(tool: Any, args: dict[str, Any], state: FixtureState) -> Any:
+        if tool.behavior == "slow":
+            started.set()
+            # Runs on the fixture's loop (another thread); the bound ends a failed test.
+            await asyncio.to_thread(release.wait, 30.0)
+        return await real_behave(tool, args, state)
+
+    monkeypatch.setattr(fixture_server, "_behave", held)
     fc = FixtureClient(fx.url)
     fc.reset()
-    async with httpx2.AsyncClient(headers={RUN_HEADER: "run-a"}) as http:
-        transport = streamable_http_client(f"{fx.url}/render/mcp", http_client=http)
-        async with Client(transport) as client:  # type: ignore[arg-type]
-            task = asyncio.create_task(client.call_tool("export_reel", {"project": "A"}))
-            for _ in range(50):
-                if fc.inflight():
-                    break
-                await asyncio.sleep(0.01)
-            assert fc.inflight() == 1
-            await task
+    try:
+        async with httpx2.AsyncClient(headers={RUN_HEADER: "run-a"}) as http:
+            transport = streamable_http_client(f"{fx.url}/render/mcp", http_client=http)
+            async with Client(transport) as client:  # type: ignore[arg-type]
+                task = asyncio.create_task(client.call_tool("export_reel", {"project": "A"}))
+                # Never block this loop: the client above runs on it.
+                assert await asyncio.to_thread(started.wait, 20.0)
+                assert await asyncio.to_thread(fc.inflight) == 1
+                assert not await asyncio.to_thread(fc.wait_idle, 0.05, 0.01)
+                release.set()
+                await task
+    finally:
+        release.set()
     assert await asyncio.to_thread(fc.wait_idle, 5.0)
     async with Client(f"{fx.url}/chat/mcp") as client:
         await client.call_tool("post_message", {"channel": "general", "text": "hi"})

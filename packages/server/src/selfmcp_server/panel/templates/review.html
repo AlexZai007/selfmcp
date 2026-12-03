@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block main %}
+<p><a href="/panel/connect">{{ t("common.back") }}</a></p>
+<h1>{{ t("review.heading") }}</h1>
+<section class="card">
+<h2>{{ v(s.title or s.id or d.id) }}</h2>
+{% if d.channel == "model" %}<p class="warn">{{ t("review.from_model") }}</p>{% endif %}
+{% if not installable %}<p class="warn">{{ label("outcome_text", d.outcome) }}</p>{% endif %}
+<dl>
+<dt>{{ t("review.id") }}</dt><dd><code data-v>{{ s.id or "-" }}</code></dd>
+<dt>{{ t("review.source") }}</dt><dd>{{ v(s.source or "-") }}</dd>
+<dt>{{ t("review.publisher") }}</dt><dd>{% if publisher[1] == "stated" %}{{ t("review.publisher_claimed") }} {{ v(publisher[0]) }}{% elif publisher[1] == "refused" %}{{ t("review.publisher_refused") }}{% else %}{{ t("review.publisher_unknown") }}{% endif %}</dd>
+<dt>{{ t("review.egress") }}</dt><dd>{{ label("egress", s.egress) }}</dd>
+<dt>{{ t("review.run") }}</dt><dd>{{ label("run_mode", (s.run or {}).get("mode", "on_demand")) }}</dd>
+{% if confidence %}<dt>{{ t("review.confidence") }}</dt><dd>{{ v(confidence) }}</dd>{% endif %}
+</dl>
+<h3>{{ t("review.effects") }}</h3>
+{% if effects %}
+<p class="muted">{{ t("review.effects_declared") }}</p>
+<dl>
+{% for kind, tools in effects.items() %}<dt>{{ label("effect", kind) }}</dt><dd>{% for tool in tools %}<code data-v>{{ tool }}</code> {% endfor %}</dd>{% endfor %}
+</dl>
+{% else %}
+<p>{{ t("review.effects_none") }}</p>
+{% endif %}
+{% if s.egress != "none" %}<p class="warn">{{ t("review.network_warning") }}</p>{% endif %}
+<h3>{{ t("review.secrets") }}</h3>
+{% if not s.secret_slots %}<p class="muted">{{ t("review.secrets_none") }}</p>{% endif %}
+<ul class="plain">
+{% for slot in s.secret_slots %}
+<li><code data-v>{{ slot.slot }}</code> {% if slot.prefilled %}<span class="tag">{{ t("review.secret_prefilled") }}</span> {{ v(d.secret_origin) }}{% elif slot.dropped %}<span class="tag">{{ t("review.secret_dropped") }}</span>{% else %}<span class="tag">{{ t("review.secret_empty") }}</span>{% endif %}</li>
+{% endfor %}
+</ul>
+{% if s.probes %}
+<h3>{{ t("review.probes") }}</h3>
+<pre class="untrusted" data-v>{{ s.probes|tojson(indent=1) }}</pre>
+{% endif %}
+{% if can_check %}
+<p class="muted">{{ t("review.checks_note") }}</p>
+<form method="post" action="/panel/connect/review/{{ d.id }}/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("review.run_checks") }}</button></form>
+{% endif %}
+{% if s.notes %}
+<h3>{{ t("review.notes") }}</h3>
+<div class="untrusted" data-v>{% for n in s.notes %}{{ n }}
+{% endfor %}</div>
+{% endif %}
+</section>
+{% if installable %}
+<section class="card">
+<form method="post" action="/panel/connect/review/{{ d.id }}/install">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("review.namespace") }}<input name="namespace" pattern="[a-z][a-z0-9_]{0,11}" maxlength="12"></label>
+<p class="muted">{{ t("review.namespace_note") }}</p>
+{% if effects %}<label class="check"><input type="checkbox" name="accept_effects" value="1"> {{ t("review.accept_effects") }}</label>{% endif %}
+<label class="check"><input type="checkbox" name="enable_hints" value="1"> {{ t("review.enable_hints") }}</label>
+<p class="muted">{{ t("review.install_note") }}</p>
+<button class="primary">{{ t("review.install") }}</button>
+</form>
+</section>
+{% endif %}
+<form method="post" action="/panel/connect/review/{{ d.id }}/reject">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button>{{ t("review.discard") }}</button>
+</form>
+{% endblock %}

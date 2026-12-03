@@ -11,7 +11,8 @@ from urllib.parse import urlsplit
 from selfmcp_server.connectors import policy
 
 NotificationKind = Literal["draft.created", "draft.expiring", "draft.expired", "vault.locked",
-                           "connector.error", "connector.update", "event.rule", "test"]
+                           "connector.error", "connector.update", "event.rule",
+                           "inbox.question", "auth.new_network", "test"]
 
 # Titles are written by core only. Nothing a model, a connector or an event can influence
 # ever becomes a title (ADR 0020 #22, #24).
@@ -23,6 +24,8 @@ TITLES: dict[NotificationKind, str] = {
     "connector.error": "A connector needs attention",
     "connector.update": "A connector update is waiting",
     "event.rule": "New activity",
+    "inbox.question": "A connector asked you a question",
+    "auth.new_network": "A connection was used from a new network",  # IMP-9, ADR 0045
     "test": "SelfMCP test notification",
 }
 KINDS: frozenset[str] = frozenset(get_args(NotificationKind))

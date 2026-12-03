@@ -20,7 +20,7 @@ color:#1b1b1f;background:#fafafa}
 label{display:block;margin:.75rem 0 .25rem}input,select{width:100%;padding:.5rem;
 font-size:1rem;box-sizing:border-box}
 .row{display:flex;gap:.5rem;margin-top:1rem}button{flex:1;padding:.6rem;font-size:1rem}
-small{color:#555}
+small{color:#555}label.tick{margin:.25rem 0}label.tick input{width:auto}
 </style></head><body><div class="card">
 <p>An application wants to connect to your SelfMCP server.</p>
 <p class="who">{{ client.identity if client.kind == 'cimd' or client.verified else
@@ -51,7 +51,19 @@ Returns to: {{ redirect_host }}{% if req %}<br>Request from: {{ req.ip }} (count
 need your approval)</option>
 <option value="read-only" {{ 'selected' if preset == 'read-only' }}>Read-only
 (read tools and notes; no writes, no sends)</option>
+<option value="custom" {{ 'selected' if preset == 'custom' }}>Custom (only what is
+ticked below)</option>
 </select>
+{% if choices %}<details {{ 'open' if preset == 'custom' }}><summary>Custom
+permissions</summary><small>Used only when Access is Custom.</small>
+{% for scope, text in choices %}<label class="tick"><input type="checkbox" name="scope"
+value="{{ scope }}" {{ 'checked' if scope in picked }}> {{ text }}</label>
+{% endfor %}</details>{% endif %}
+<label for="upstreams">Only these connectors (optional)</label>
+<input id="upstreams" name="upstreams" maxlength="2000" value="{{ upstreams }}"
+placeholder="all connectors" autocomplete="off">
+<small>Names of connectors this connection may use, separated by spaces (for example
+<code>notes mail_work</code>). Empty means all of them.</small>
 <label for="mode">Tool list</label>
 <select id="mode" name="mode">
 <option value="compact" {{ 'selected' if mode == 'compact' }}>Compact (search on demand)</option>
@@ -133,6 +145,9 @@ def consent_page(**kw: Any) -> str:
     kw.setdefault("devices", False)
     kw.setdefault("req", None)
     kw.setdefault("ttl_min", 10)
+    kw.setdefault("choices", ())
+    kw.setdefault("picked", frozenset())
+    kw.setdefault("upstreams", "")
     return _page.render(**kw)
 
 

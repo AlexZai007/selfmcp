@@ -16,6 +16,10 @@ dependencies = [
     "jsonschema>=4.23",
 ]
 
+[project.optional-dependencies]
+# claude.ai runner (runners/claude_web.py, M3): import playwright lazily.
+web = ["playwright>=1.55"]
+
 [project.scripts]
 selfmcp-eval = "selfmcp_eval.cli:main"
 

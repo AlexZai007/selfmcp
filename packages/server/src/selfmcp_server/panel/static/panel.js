@@ -1,0 +1,146 @@
+// SelfMCP panel behaviour. Every text shown to the owner comes from data attributes that
+// the server filled from the strings table; this file holds no wording.
+(function () {
+  "use strict";
+
+  function b64urlToBytes(s) {
+    var pad = "=".repeat((4 - (s.length % 4)) % 4);
+    var raw = atob((s + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToB64url(buf) {
+    var bytes = new Uint8Array(buf), s = "";
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function requestOptions(json) {
+    if (window.PublicKeyCredential && PublicKeyCredential.parseRequestOptionsFromJSON) {
+      return PublicKeyCredential.parseRequestOptionsFromJSON(json);
+    }
+    var o = Object.assign({}, json, { challenge: b64urlToBytes(json.challenge) });
+    o.allowCredentials = (json.allowCredentials || []).map(function (c) {
+      return Object.assign({}, c, { id: b64urlToBytes(c.id) });
+    });
+    return o;
+  }
+
+  function credentialJSON(cred) {
+    if (cred.toJSON) return cred.toJSON();
+    var r = cred.response;
+    return {
+      id: cred.id, rawId: bytesToB64url(cred.rawId), type: cred.type,
+      response: {
+        clientDataJSON: bytesToB64url(r.clientDataJSON),
+        authenticatorData: bytesToB64url(r.authenticatorData),
+        signature: bytesToB64url(r.signature),
+        userHandle: r.userHandle ? bytesToB64url(r.userHandle) : null
+      },
+      clientExtensionResults: cred.getClientExtensionResults()
+    };
+  }
+
+  // ---- approval step: passkey assertion for exactly the challenge on this page
+  function passkey() {
+    var form = document.getElementById("passkey-form");
+    var button = document.getElementById("passkey-button");
+    if (!form || !button) return;
+    var error = document.getElementById("passkey-error");
+    button.addEventListener("click", function () {
+      button.disabled = true;
+      error.hidden = true;
+      var options;
+      try {
+        options = requestOptions(JSON.parse(form.dataset.options));
+      } catch (e) {
+        options = null;
+      }
+      if (!options || !navigator.credentials) {
+        error.textContent = form.dataset.failed;
+        error.hidden = false;
+        button.disabled = false;
+        return;
+      }
+      navigator.credentials.get({ publicKey: options }).then(function (cred) {
+        form.elements.credential.value = JSON.stringify(credentialJSON(cred));
+        form.submit();
+      }).catch(function () {
+        error.textContent = form.dataset.failed;
+        error.hidden = false;
+        button.disabled = false;
+      });
+    });
+  }
+
+  // ---- "are you sure" on buttons that revoke something
+  function confirms() {
+    document.addEventListener("click", function (ev) {
+      var el = ev.target.closest ? ev.target.closest("[data-confirm]") : null;
+      if (el && !window.confirm(el.dataset.confirm)) ev.preventDefault();
+    });
+  }
+
+  // ---- Web Push: subscribe this browser
+  function push() {
+    var button = document.getElementById("push-enable");
+    if (!button) return;
+    var status = document.getElementById("push-status");
+    function say(text) {
+      status.textContent = text;
+      status.hidden = false;
+    }
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      button.disabled = true;
+      return;
+    }
+    button.addEventListener("click", function () {
+      button.disabled = true;
+      Notification.requestPermission().then(function (perm) {
+        if (perm !== "granted") throw new Error("denied");
+        return navigator.serviceWorker.register("/panel/sw.js", { scope: "/panel/" });
+      }).then(function () {
+        return navigator.serviceWorker.ready;
+      }).then(function (reg) {
+        return reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: b64urlToBytes(button.dataset.key)
+        });
+      }).then(function (sub) {
+        return fetch("/panel/push/subscribe", {
+          method: "POST", credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": document.body.dataset.csrf || ""
+          },
+          body: JSON.stringify({ subscription: sub.toJSON() })
+        });
+      }).then(function (resp) {
+        if (!resp.ok) throw new Error("refused");
+        return resp.json();
+      }).then(function (reply) {
+        // nothing is stored yet: the server asks for the passkey or a code first
+        if (!reply.confirm || reply.confirm.indexOf("/panel/confirm/") !== 0) {
+          throw new Error("refused");
+        }
+        window.location.assign(reply.confirm);
+      }).catch(function () {
+        say(button.dataset.failed);
+        button.disabled = false;
+      });
+    });
+  }
+
+  function init() {
+    passkey();
+    confirms();
+    push();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

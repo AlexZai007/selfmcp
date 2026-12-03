@@ -18,8 +18,8 @@ Interface:
   events, never loses them (over 1000 waiting → newest dropped, counted in `__health`).
   `instance.lock` refuses a second copy, for setup too.
 - Notification bot (`provides: notify`): the owner sends `/start <code>` (one-time, 10 min,
-  private chat); bare `/start` is ignored. `__notify(title, deep_link[, preview])` sends plain
-  text + an `https` link button. `__health` shows `bot: failing` when the bot does not answer.
+  private chat, wrong codes counted per sender); bare `/start` is ignored. `__notify(title,
+  deep_link[, preview])` = text + `https` link button. `__health` shows a failing bot.
 - `deny_values` (`deny.py`): the bot's chat and messages are refused in every tool argument
   and removed from every result, event and cache row.
 - Egress: Telegram's published IPv4 ranges only (`net.py` = manifest `network.hosts`), no DNS;

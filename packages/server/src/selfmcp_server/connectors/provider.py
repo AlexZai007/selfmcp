@@ -84,6 +84,16 @@ class ConnectorInstanceProvider:
     def title(self) -> str:
         return self._inst.title
 
+    @property
+    def egress(self) -> str:
+        """Network access of the approved manifest (``none`` = no network); session taint
+        holds calls to networked instances below ``curated``. Unknown reads as networked."""
+        if self._conn.source_kind == "remote":
+            return "remote"  # someone else's server: networked whatever the manifest says
+        net = (self._conn.manifest_json or {}).get("network")
+        mode = net.get("egress") if isinstance(net, Mapping) else None
+        return mode if isinstance(mode, str) else ("none" if net is None else "unknown")
+
     async def refresh(self) -> None:
         inst = await self.registry.instance(self._inst.id)
         conn = await self.registry.connector(self._conn.id)
@@ -107,6 +117,9 @@ class ConnectorInstanceProvider:
             out.append(replace(
                 t, effect=effect_for(t.name, effects),
                 long_running=bool(h.get("long_running", False)),
+                # raise-only hint, honoured at every trust level (ARCH §4.10): the tool
+                # needs ``msg:read`` and its result taints the session
+                sensitive_output=t.sensitive_output or h.get("sensitive_output") is True,
                 secret_slots=tuple(str(p) for p in h.get("secret_args") or ())))
         return out
 
@@ -129,16 +142,47 @@ class ConnectorInstanceProvider:
         # (ARCH §4.6, ADR 0036). ``self`` is the instance view: id, title, derived trust.
         from selfmcp_server.gateway.elicit_relay import current_session
 
+        if ctx.input_response is not None:
+            # The retry of a question relayed to the calling client (ADR 0044): store the
+            # owner's answer for this call; the session below hands it to the upstream.
+            early = await self._accept_answer(relay, ctx)
+            if early is not None:
+                return early
         session = relay.session(self, name, args, ctx)
         token = current_session.set(session)
         try:
             result = await self.inner.call(name, args, ctx)
+        except Exception:
+            if not session.waiting:
+                await session.settle()  # answers handed to a failed call wait for the retry
+                raise
+            # The upstream was told to wait for the owner and then failed (many treat
+            # ``cancel`` as an error). The question is filed: the caller gets the Inbox
+            # notice, not "the service failed" (ADR 0044).
+            result = ToolResult.text("")
         except BaseException:
-            await session.settle()  # answers handed to a failed call wait for the retry
+            await session.settle()
             raise
         finally:
             current_session.reset(token)
         return cast(ToolResult, await session.finish(result))
+
+    async def _accept_answer(self, relay: Any, ctx: CallContext) -> ToolResult | None:
+        """None = the answer is stored (or declined) and the upstream call goes ahead."""
+        from selfmcp_server.gateway.elicit_relay import RelayError, waiting_notice
+
+        resp = ctx.input_response
+        assert resp is not None
+        try:
+            item = await relay.accept_response(resp, inst=self, principal=ctx.principal)
+        except RelayError as exc:
+            return ToolResult.text(f"Rejected: {exc}.", structured={"error": {
+                "code": exc.code, "message": str(exc)}}, is_error=True)
+        if resp.action == "cancel" and item.status == "pending":
+            # No choice made at the client: the question keeps waiting in the Inbox and
+            # the upstream is not called again just to hear the same question.
+            return waiting_notice(self, [item.id])
+        return None
 
     def on_tools_changed(self, cb: ToolsChangedCallback) -> None:
         self.inner.on_tools_changed(cb)

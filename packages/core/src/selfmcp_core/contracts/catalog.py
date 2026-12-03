@@ -32,6 +32,7 @@ class CatalogEntry:
     pinned_auto: bool
     long_running: bool
     secret_slots: list[str]
+    sensitive_output: bool = False  # M3: needs ``msg:read``, taints the session
 
 
 @dataclass
