@@ -6,6 +6,8 @@ connector: `selfmcp.connector.yaml`, its own `pyproject.toml` + `uv.lock` (or
 members: they are built in the install container from their own lock.
 
 - `mail/` — first-party mail (IMAP/SMTP), M2a.
+- `telegram/` — first-party Telegram (user account + optional notification bot), M2b;
+  own targets in `mk/telegram.mk` (its Telethon test runs in the connector's own env).
 - `_templates/{python,node}` — starting points for user/AI connectors (M4 scaffolder).
 - `_fixtures/` — test-only connectors used by core tests (see its README).
 

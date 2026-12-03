@@ -1,0 +1,105 @@
+# First-party Telegram connector (ARCH §4.15, ADR 0038). One instance = one user account.
+schema: selfmcp.connector/v1
+id: telegram
+title: Telegram
+description: Read, search and send Telegram messages from your own account, and get told about new messages.
+version: 0.1.0
+publisher: {name: SelfMCP project}
+instances: single
+source:
+  kind: local
+  path: connectors/telegram
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint:
+  command: python
+  # one argv item per flag: a value such as "-1001,-1002" must never look like an option
+  args: ["-m", "selfmcp_tg", "--api-id={config.api_id}",
+         "--cache-chats={config.cache_chats}", "--cache-backfill={config.cache_backfill}",
+         "--events-from={config.events_from}", "--state-dir=/var/lib/connector"]
+config:
+  type: object
+  properties:
+    api_id:
+      type: integer
+      title: "API ID"
+      description: "Your own application id from my.telegram.org (API development tools)."
+      x-help-url: "https://my.telegram.org/apps"
+      minimum: 1
+    cache_chats:
+      type: string
+      title: "Chats to keep for fast search (ids or @usernames, comma-separated)"
+      description: "Messages of these chats are stored as plain text on the server."
+      default: ""
+      maxLength: 2000
+    cache_backfill:
+      type: integer
+      title: "Messages to load per cached chat at first start"
+      default: 500
+      minimum: 0
+      maximum: 5000
+    events_from:
+      type: string
+      title: "Announce new messages from"
+      enum: [private, groups, all]
+      enumNames: [Private chats, Private chats and groups, Everything incl. channels]
+      default: private
+  required: [api_id]
+secrets:
+  - {name: api_hash, label: "API hash", inject: env, env: TG_API_HASH, required: true,
+     description: "The api_hash shown next to the API ID on my.telegram.org."}
+  - {name: session, label: "Login session (created by setup)", inject: env, env: TG_SESSION,
+     output: true, required: false}
+  - {name: bot_token, label: "Bot token (optional, notifications)", inject: env,
+     env: TG_BOT_TOKEN, required: false,
+     description: "A token from @BotFather if you want approval notifications in Telegram."}
+  - {name: bot_owner, label: "Notification chat (created by setup)", inject: env,
+     env: TG_BOT_OWNER_ID, output: true, required: false}
+auth:
+  - {kind: interactive}
+run:
+  mode: service
+  # measured in a runner (ADR 0038 #12): about 105 MB idle with Telethon loaded + the bridge
+  limits: {memory_mb: 160, cpus: 0.25, pids: 64}
+volumes:
+  - {name: cache, path: /var/lib/connector, size_mb: 200, backup: false}
+network:
+  egress: allow
+  # Telegram's published ranges only: MTProto datacenters and the Bot API. No host names,
+  # so the runner needs no DNS and no proxy. Must equal selfmcp_tg.net.CIDRS.
+  hosts: ["91.108.56.0/22", "91.108.4.0/22", "91.108.8.0/22", "91.108.16.0/22",
+          "91.108.12.0/22", "149.154.160.0/20", "91.105.192.0/23", "91.108.20.0/22",
+          "185.76.151.0/24"]
+effects:
+  read: [chats, history, search, get_media]
+  send: [send, reply, forward]
+tool_hints:
+  search: {cold_start_pin: true, sensitive_output: true, tags_en: [telegram, messages, chat, messenger], tags_ru: [телеграм, сообщения, переписка, чат]}
+  history: {sensitive_output: true}
+  chats: {sensitive_output: true}
+  get_media: {sensitive_output: true, long_running: true}
+events:
+  - type: message.received
+    sensitive: true
+    schema:
+      type: object
+      properties:
+        chat: {type: string, maxLength: 200}
+        chat_id: {type: string, maxLength: 32}
+        message_id: {type: integer}
+        from: {type: string, maxLength: 200}
+        preview: {type: string, maxLength: 280}
+provides: [notify]
+help_hosts: [my.telegram.org]
+account_kind: telegram-user
+supersedes:
+  - {pypi: telegram-mcp}
+  - {pypi: mcp-telegram}
+  - {npm: "@chaindead/telegram-mcp"}
+  - {npm: "@overpod/mcp-telegram"}
+  - {git: "https://github.com/chigwell/telegram-mcp"}
+  - {git: "https://github.com/chaindead/telegram-mcp"}
+  - {git: "https://github.com/sparfenyuk/mcp-telegram"}
+requires_core: ">=0.1,<1"
+placement: server

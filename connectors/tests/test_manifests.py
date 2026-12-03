@@ -4,12 +4,16 @@
 - ``source.path`` points at its own folder, the lockfile exists, ids are unique;
 - Python connectors import only the standard library, ``selfmcp_connector_sdk``, ``mcp``
   and their own declared dependencies (ARCH §4.15), never ``selfmcp_core``/``selfmcp_server``;
-- fixtures use only reserved example names and documentation addresses.
+- fixtures use only reserved example names and documentation addresses. The one exception
+  (ADR 0038 #13): a connector may name its service's published network ranges as CIDR
+  egress entries in its manifest; addresses inside those ranges are allowed in that
+  connector's folder only.
 """
 
 from __future__ import annotations
 
 import ast
+import ipaddress
 import re
 import sys
 import tomllib
@@ -29,7 +33,7 @@ EXPECTED_DIRS = {"_templates/python", "_templates/node", "_fixtures/echo-service
                  "_fixtures/multi-step-login", "_fixtures/event-burst",
                  "_fixtures/hostile-bridge", "_fixtures/phishing-setup",
                  "_fixtures/claims-first-party", "_fixtures/needs-home-dir",
-                 "_fixtures/postinstall-pkg", "mail"}
+                 "_fixtures/postinstall-pkg", "mail", "telegram"}
 
 
 def manifests() -> list[Path]:
@@ -64,7 +68,7 @@ def test_manifest_parses_with_core(path: Path) -> None:
         assert exc.value.trust_claim is True, exc.value.errors
         return
     m = mod.parse_manifest(path.read_text())
-    assert m.id.startswith(("fx-", "example", "mail"))
+    assert m.id.startswith(("fx-", "example", "mail", "telegram"))
 
 
 @pytest.mark.parametrize("d", connector_dirs(), ids=rel)
@@ -131,13 +135,36 @@ def _text_files() -> list[Path]:
     return out
 
 
+def _published_ranges(d: Path) -> list[ipaddress.IPv4Network]:
+    """The CIDR egress entries of a first-party connector's manifest (public service ranges)."""
+    net = yaml.safe_load((d / "selfmcp.connector.yaml").read_text()).get("network") or {}
+    out = []
+    for entry in net.get("hosts") or []:
+        if isinstance(entry, str) and "/" in entry and "{" not in entry:
+            n = ipaddress.ip_network(entry)
+            assert n.version == 4 and n.is_global and n.prefixlen >= 20, f"{rel(d)}: {entry}"
+            out.append(n)
+    return out
+
+
+def _in_ranges(ip: str, ranges: list[ipaddress.IPv4Network]) -> bool:
+    try:
+        return any(ipaddress.ip_address(ip) in n for n in ranges)
+    except ValueError:
+        return False
+
+
 def test_no_real_addresses_in_fixtures() -> None:
+    first_party = [d for d in connector_dirs() if not rel(d).startswith("_")]
+    ranges = {d: _published_ranges(d) for d in first_party}
     for p in _text_files():
         text = p.read_text(errors="replace")
+        own = next((r for d, r in ranges.items() if d in p.parents), [])
         for m in _IPV4.finditer(text):
             ip = m.group(0)
             assert ip.startswith(_DOC_V4) or ip.count(".") != 3 or \
-                all(int(x) < 10 for x in ip.split(".")), f"{rel(p)}: address {ip}"
+                all(int(x) < 10 for x in ip.split(".")) or _in_ranges(ip, own), \
+                f"{rel(p)}: address {ip}"
         for m in _EMAIL.finditer(text):
             dom = m.group(1).lower()
             assert dom.endswith(_OK_MAIL_DOMAINS), f"{rel(p)}: e-mail domain {dom}"

@@ -1,0 +1,30 @@
+[project]
+name = "selfmcp-telegram"
+version = "0.1.0"
+description = "SelfMCP first-party Telegram connector: user-account search/history/send, new-message events, optional notification bot."
+requires-python = ">=3.12,<3.14"
+license = "AGPL-3.0-only"
+dependencies = [
+    "selfmcp-connector-sdk",
+    "mcp>=2.3,<3",
+    "telethon>=1.40,<2",
+]
+
+[tool.uv.sources]
+selfmcp-connector-sdk = { path = "../../packages/connector-sdk" }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/selfmcp_tg"]
+
+# Packing for a runner (tools/pack_connector.py, ADR 0038 #12):
+# - Telethon needs pyaes, which is published only as a source archive (pure Python). The
+#   pack tool builds exactly these names from the hash-pinned archive; the rest is wheels.
+# - Telethon's generated API modules are shipped as bytecode: compiling them at every start
+#   (runners never write bytecode) took about 200 MB and 10 s, against 90 MB and 3 s.
+[tool.selfmcp.pack]
+sdist = ["pyaes"]
+precompile = ["telethon"]
