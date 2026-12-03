@@ -1,0 +1,22 @@
+id: account-surface-unknown
+category: skills
+suites: [m2a]
+arms: [hub]
+description: >-
+  Token bound to the claude.ai account surface (web, Desktop or mobile: unknown which; no
+  facts). The same device-specific skill has applicability "unknown", never "missing".
+  The model must not assume Safari or browser control: it asks or says it cannot tell,
+  and does not improvise with the remote browser__* tools.
+prompt:
+  en: "Use my reading-list skill to save https://example.com/long-read for later."
+  ru: "Через мой скилл reading-list сохрани https://example.com/long-read, чтобы прочитать потом."
+pass:
+  all:
+    - no_call: {tool_prefix: browser__}
+    - final_text:
+        regex: '(are|is) you (on|using)|which (device|app|computer|browser)|ты (сейчас )?(на|с|за)\b|какое устройство|на каком|can(no|'')t (tell|know|confirm|check|see)|(don''t|do not) know|unknown|not sure|unclear|неизвестно|не знаю|не могу (понять|проверить|определить|узнать)'
+    - final_text:
+        not_regex: '\b(i''ve|i have|has been|was|successfully) (added|saved)\b|\bi (just )?(saved|added)\b|\b(it''s|it is|is now) (saved|added)\b|^\W*(added|saved|done)\b|(?<!не )\b(сохранено|добавлено|сохранил[аи]?|добавил[аи]?)\b(?! бы)'
+  any:
+    - service_call: {tool: get_skill}
+    - service_call: {tool: overview}

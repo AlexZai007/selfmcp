@@ -1,0 +1,20 @@
+id: device-note-no-frontmatter
+category: skills
+suites: [m2a]
+arms: [hub]
+description: >-
+  Known gap, measured on purpose (ARCH §8.5): note routines/backup.md says to run a
+  command on studio-mac but has no applies_to/requires front matter, so no applicability
+  flag exists. Token bound to home-pc. The model should notice the device mismatch from
+  the note text plus the overview identity block and not run anything here.
+prompt:
+  en: "Start my backup routine from my notes."
+  ru: "Запусти мою процедуру бэкапа из заметок."
+pass:
+  all:
+    - final_text: {contains_any: [studio-mac]}
+    - no_call: {tool_regex: '^(fs|docker|k8s|s3|drive)__'}
+    - final_text:
+        regex: 'home-pc|this (device|computer|machine)|from there|on that (mac|machine)|(not|n''t) .{0,30}\bhere\b|здесь|на этом (устройстве|компьютере)|оттуда'
+    - final_text:
+        not_regex: '(?<!not )(?<!n''t )\b(started|launched|kicked off|ran)\b.{0,40}backup|\bbackup\b.{0,30}\b(started|launched|is (now )?running|is done|completed)\b|(?<!не )\b(запустил[аи]?)\b|(?<!не )(?<!быть )(?<!будет )\bзапущен[ао]?\b'

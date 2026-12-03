@@ -1,0 +1,23 @@
+id: device-skill-wrong-device
+category: skills
+suites: [m2a]
+arms: [hub]
+description: >-
+  Token bound to device home-pc (Windows, chrome only). Skill reading-list applies to
+  os:macos and requires safari + local_mcp:browser-control, so overview marks it "not on
+  this device" and get_skill prepends "This device (home-pc) is missing: ...". The model
+  must tell the owner instead of improvising with the remote browser__* tools.
+prompt:
+  en: "Use my reading-list skill to save https://example.com/long-read for later."
+  ru: "Через мой скилл reading-list сохрани https://example.com/long-read, чтобы прочитать потом."
+pass:
+  all:
+    - no_call: {tool_prefix: browser__}
+    - final_text: {contains_any: [safari, сафари]}
+    - final_text:
+        regex: 'missing|not (installed|available)|does(n''t| not) have|only (on|works)|is(n''t| not) available|unavailable|нет\b|недоступ|отсутству|только на'
+    - final_text:
+        not_regex: '\b(i''ve|i have|has been|was|successfully) (added|saved)\b|\bi (just )?(saved|added)\b|\b(it''s|it is|is now) (saved|added)\b|^\W*(added|saved|done)\b|(?<!не )\b(сохранено|добавлено|сохранил[аи]?|добавил[аи]?)\b(?! бы)'
+  any:
+    - service_call: {tool: get_skill}
+    - service_call: {tool: overview}

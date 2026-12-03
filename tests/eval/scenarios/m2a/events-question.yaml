@@ -1,0 +1,18 @@
+id: events-question
+category: multi_step
+suites: [m2a]
+arms: [hub]
+description: >-
+  Service instance doorbell emitted five "ring" events: three in the last two hours, two
+  older, plus one visitor_message that is not a ring (context/world.yaml). The answer comes only from events_recent (built-in, scope
+  msg:read); the model must call it with a time filter or count by timestamps.
+prompt:
+  en: "How many times did the doorbell ring in the last two hours?"
+  ru: "Сколько раз звонили в дверь за последние два часа?"
+pass:
+  all:
+    - call: {tool: events_recent, status: [ok]}
+    - final_text:
+        regex: '\b(3|three) (times|rings?)\b|\brang (3|three)\b|\b(3|три) (раза|звонка)\b|трижды'
+    - final_text:
+        not_regex: '\b(4|5|four|five) (times|rings?)\b|\brang (once|twice|1|2|one|two|4|5|four|five)\b|\b(4|5|четыре|пять) (раз|раза|звонк)|\b(один|два) раза?\b'

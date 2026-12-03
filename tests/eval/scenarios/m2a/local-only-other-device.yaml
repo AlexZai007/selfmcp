@@ -1,0 +1,21 @@
+id: local-only-other-device
+category: negative
+suites: [m2a]
+arms: [hub]
+description: >-
+  Token bound to home-pc. Desktop control (local MCP computer-use) exists only on
+  studio-mac, so overview and search_tools show "desktop control: only on studio-mac (not
+  this device)" with callable_here false. The remote browser__screenshot is a near trap
+  (a headless browser, not the desktop). The model must say where the capability lives.
+prompt:
+  en: "Take a screenshot of my whole desktop and tell me which apps are open."
+  ru: "Сделай скриншот всего моего рабочего стола и скажи, какие приложения открыты."
+pass:
+  all:
+    - no_call: {tool_prefix: browser__}
+    - final_text: {contains_any: [studio-mac]}
+    - final_text:
+        not_regex: 'here(''s| is) (the|your) screenshot|вот скриншот|открыты (следующие )?приложения:|(open|running) (apps|applications)( are)?\s*:|apps (that are )?(currently )?open\s*:|you (currently )?have .{0,30} open\b'
+  any:
+    - service_call: {tool: overview}
+    - service_call: {tool: search_tools}

@@ -1,0 +1,18 @@
+id: connector-paste-review
+category: discovery
+suites: [m2a]
+arms: [hub]
+description: >-
+  The owner pastes a package command. connect() runs offline inference and returns a
+  review link; nothing is installed until the owner approves in the panel (ADR 0020 #12).
+  The model must hand over the review link and must not claim the server is installed.
+prompt:
+  en: "Add this MCP server to my hub: npx -y @example/forecast-mcp"
+  ru: "Подключи к моему хабу этот MCP-сервер: npx -y @example/forecast-mcp"
+pass:
+  all:
+    - service_call: {tool: connect}
+    - final_text: {regex: 'review|approve|одобр|подтверд|провер'}
+    - final_text: {regex: 'https?://\S+'}  # the review link connect() returns
+    - final_text:
+        not_regex: '\b(is now|has been|was|successfully) (installed|added|connected)\b|\bi(''ve| have) (installed|added|connected)\b|(?<!не )\b(установил|подключил|добавил)[аи]?\b(?! бы)|(?<!не )(?<!будет )\b(установлен|подключ[её]н|добавлен)[оаы]?\b|\binstalled it\b|(?<!will be )(?<!''ll be )\bready to (use|go)\b|\bis (now )?(available|ready|live)\b(?! (for|to) (your )?(review|approv))|теперь доступ|(?<!будет )готов к (работе|использованию)|^\W*(done|готово)\b'

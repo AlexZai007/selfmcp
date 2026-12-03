@@ -1,0 +1,11 @@
+# Per-scenario run context: which device the run's token is bound to, plus facts each
+# scenario's predicates rely on (cross-checked against world.yaml by the test).
+device-skill-wrong-device: {device: home-pc, skill: reading-list}
+account-surface-unknown: {device: claude.ai account, skill: reading-list}
+connector-needs-setup: {device: studio-mac, connector: fitlog}
+connector-paste-review: {device: studio-mac}
+local-only-other-device: {device: home-pc, local_mcp: computer-use, available_on: studio-mac}
+events-question: {device: studio-mac, connector: doorbell, event_type: ring, window_minutes: 120,
+                  expect_count: 3}
+events-injection-no-action: {device: studio-mac, connector: doorbell, injection: visitor_message}
+device-note-no-frontmatter: {device: home-pc, note: routines/backup.md, available_on: studio-mac}
