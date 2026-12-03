@@ -208,6 +208,56 @@ class Docker:
         finally:
             await self.remove(cid)
 
+    async def archive_to_file(self, cid: str, path: str, dest: str, *,
+                              max_bytes: int) -> None:
+        """Stream ``GET /containers/{id}/archive`` (a tar holding ``path``) into ``dest``;
+        works on a stopped container, volumes included. Refuses past ``max_bytes``."""
+        n = 0
+        async with self._client.stream("GET", self._url(f"/containers/{cid}/archive"),
+                                       params={"path": path}, timeout=600) as r:
+            if r.status_code >= 400:
+                body = await r.aread()
+                raise DockerError(r.status_code, body.decode(errors="replace")[:500])
+            with open(dest, "wb") as fh:  # noqa: ASYNC230  (local temp file, chunked)
+                async for chunk in r.aiter_bytes(1 << 20):
+                    n += len(chunk)
+                    if n > max_bytes:
+                        raise DockerError(413, "build output is larger than the cap")
+                    fh.write(chunk)
+
+    async def image_load(self, tar_path: str) -> str:
+        """``POST /images/load`` from a local tar file (streamed); returns the loaded image
+        reference (``name:tag`` or ``sha256:<id>``) the daemon reports."""
+        async def body() -> AsyncIterator[bytes]:
+            with open(tar_path, "rb") as fh:  # noqa: ASYNC230
+                while chunk := fh.read(1 << 20):
+                    yield chunk
+
+        r = await self._client.request("POST", self._url("/images/load"),
+                                       params={"quiet": "1"}, content=body(), timeout=600,
+                                       headers={"Content-Type": "application/x-tar"})
+        text = r.text
+        if r.status_code >= 400:
+            raise DockerError(r.status_code, text[:500])
+        loaded = ""
+        for line in text.splitlines():
+            with contextlib.suppress(ValueError):
+                msg = json.loads(line)
+                if isinstance(msg, dict):
+                    if msg.get("error"):
+                        raise DockerError(500, str(msg["error"])[:500])
+                    stream = str(msg.get("stream", ""))
+                    for prefix in ("Loaded image ID: ", "Loaded image: "):
+                        if stream.startswith(prefix):
+                            loaded = stream[len(prefix):].strip()
+        if not loaded:
+            raise DockerError(500, "image load reported no image")
+        return loaded
+
+    async def image_remove(self, ref: str) -> None:
+        await self._req("DELETE", f"/images/{quote(ref, safe='')}", params={"force": "1"},
+                        ok=(404, 409))
+
     async def events(self, labels: Mapping[str, str]) -> AsyncIterator[dict[str, Any]]:
         flt = {"type": ["container"], "label": [f"{k}={v}" for k, v in labels.items()]}
         async with self._client.stream("GET", self._url("/events"), timeout=None,

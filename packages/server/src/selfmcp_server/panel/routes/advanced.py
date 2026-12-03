@@ -18,7 +18,10 @@ from selfmcp_core.contracts.vault import (
     DEFAULT_RELOCK_S,
     MAX_RELOCK_S,
     MIN_RELOCK_S,
+    VaultBadCredentials,
     VaultError,
+    policy_target,
+    policy_widens,
 )
 from selfmcp_server.panel.core import Panel, Rq
 from selfmcp_server.panel.push import PushError
@@ -29,15 +32,10 @@ SPANS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(d
 DAY = 24 * 3600
 RELOCK_CHOICES = (3600, 8 * 3600, DAY, 7 * DAY, 30 * DAY, 90 * DAY)  # ARCH §6.3: 1 h-90 d
 # Absolute unlock lifetime (ADR 0002 Q2). 0 = off is not offered: vaultd wants the vault
-# password for it, and the panel asks for that password on Home only.
+# password for it and no approval stands in for that.
 LIFETIME_CHOICES = (DAY, 7 * DAY, 30 * DAY, 90 * DAY)
 assert RELOCK_CHOICES[0] == MIN_RELOCK_S and RELOCK_CHOICES[-1] == MAX_RELOCK_S
 assert DEFAULT_RELOCK_S in RELOCK_CHOICES and DEFAULT_MAX_UNLOCK_S in LIFETIME_CHOICES
-
-
-def _looser(new: int, old: int) -> bool:
-    """Lifetime: is ``new`` a longer unlock than ``old`` (0 = never ends)?"""
-    return new != old and (new == 0 or (old != 0 and new > old))
 
 
 def add(p: Panel) -> None:
@@ -210,22 +208,29 @@ def add(p: Panel) -> None:
         if lifetime not in LIFETIME_CHOICES and lifetime != cur.max_unlock_s:
             return p.go(SETTINGS, "settings_bad")
 
-        async def apply(_token: ApprovalToken | None = None) -> str:
+        new_max = lifetime if lifetime != cur.max_unlock_s else None
+
+        async def apply(token: ApprovalToken | None = None, password: str | None = None) -> str:
             try:
-                await vault.set_policy(
-                    relock_after_s=seconds,
-                    max_unlock_s=lifetime if lifetime != cur.max_unlock_s else None)
+                await vault.set_policy(relock_after_s=seconds, max_unlock_s=new_max,
+                                       password=password, approval=token)
+            except VaultBadCredentials:
+                return SETTINGS + "?m=vault_wrong"
             except VaultError:
                 return SETTINGS + "?m=settings_bad"
             return SETTINGS + "?m=settings_saved"
 
-        if seconds <= cur.relock_after_s and not _looser(lifetime, cur.max_unlock_s):
+        if not policy_widens(seconds, new_max, current_relock_s=cur.relock_after_s,
+                             current_max_s=cur.max_unlock_s):
             return p.go(await apply())  # a shorter timer needs no extra factor
-        # Keeping secrets unlocked longer is a widening: the session alone is not enough.
-        # No approval action names vault policy yet, so the target carries it (ADR 0047).
+        # Keeping secrets unlocked longer is a widening: the session alone is not enough,
+        # and vaultd, not the app, checks the proof (``vault.policy``, ADR 0051).
+        typed = rq.field("password")
+        if typed:
+            return p.go(await apply(password=typed))
         return await p.confirm(
-            rq, "connection.widen", f"vault-policy:{seconds}:{lifetime}", back=SETTINGS,
-            run=apply, summary=p.t("confirm.relock"),
+            rq, "vault.policy", policy_target(seconds, new_max), back=SETTINGS,
+            run=apply, consume=False, summary=p.t("confirm.relock"),
             details=[(p.t("settings.relock"), p.label("relock", seconds)),
                      (p.t("settings.lifetime"), p.label("lifetime", lifetime))])
 

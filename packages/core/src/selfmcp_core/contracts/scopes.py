@@ -17,10 +17,13 @@ from selfmcp_core.contracts.auth import Principal
 Scope = Literal[
     "mcp", "notes:read", "notes:write", "tools", "tools:read", "send", "msg:read",
     "vault:use", "vault:reveal", "connectors:write", "device:facts", "deploy", "fed", "admin",
+    "git",  # M4: owner git remote /git/notes.git, static token, only alone (ADR 0050)
 ]
 ALL_ACCESS = "mcp"
 ADMIN = "admin"  # panel session only; never granted to an MCP client or a static token
 DEVICE_FACTS = "device:facts"  # helper token: exactly this scope (ADR 0020 #30)
+GIT = "git"  # notes git remote token: exactly this scope (ADR 0050)
+SOLO_SCOPES: frozenset[str] = frozenset({DEVICE_FACTS, GIT})
 ALL_SCOPES: frozenset[str] = frozenset(get_args(Scope))
 # What ``mcp`` stands for, and what a client may be granted one by one.
 GRANULAR: tuple[str, ...] = (
@@ -46,6 +49,7 @@ TOOL_SCOPES: dict[str, str] = {
     "events_recent": "msg:read",
     "connectors_scaffold": "connectors:write", "connectors_write_file": "connectors:write",
     "connectors_test": "connectors:write", "connectors_install": "connectors:write",
+    "catalog_annotate": "tools",  # M4: words-only catalog write (ARCH §3.8)
 }
 
 
@@ -55,7 +59,7 @@ class ScopeError(ValueError):
 
 def expand(scopes: Iterable[str]) -> frozenset[str]:
     """``mcp`` spelled out. ``tools`` implies ``tools:read``; ``notes:write`` implies
-    ``notes:read``. ``admin`` and ``device:facts`` are never implied."""
+    ``notes:read``. ``admin``, ``device:facts`` and ``git`` are never implied."""
     s = set(scopes)
     if ALL_ACCESS in s:
         s |= MCP_EXPANSION
@@ -75,14 +79,16 @@ def preset_of(scopes: Iterable[str]) -> Preset:
 
 
 def validate_grant(scopes: Iterable[str]) -> frozenset[str]:
-    """Scopes a client connection or static token may hold. ``device:facts`` only alone."""
+    """Scopes a client connection or static token may hold. ``device:facts`` and ``git``
+    only alone."""
     s = frozenset(scopes)
     if unknown := s - ALL_SCOPES:
         raise ScopeError(f"unknown scopes: {sorted(unknown)}")
     if s & NEVER_FOR_CLIENTS:
         raise ScopeError("admin is a panel scope and cannot be granted to a client")
-    if DEVICE_FACTS in s and s != {DEVICE_FACTS}:
-        raise ScopeError("device:facts cannot be combined with other scopes")
+    for solo in sorted(SOLO_SCOPES):
+        if solo in s and s != {solo}:
+            raise ScopeError(f"{solo} cannot be combined with other scopes")
     return s
 
 

@@ -73,6 +73,8 @@ from selfmcp_core.contracts.vault import (
     VaultUninitialized,
     bind_target,
     check_role,
+    policy_target,
+    policy_widens,
 )
 from selfmcp_core.scrub import Scrubber
 
@@ -456,14 +458,20 @@ class FakeVault:
     @_rpc
     async def set_policy(self, *, relock_after_s: int | None = None,
                          max_unlock_s: int | None = None,
-                         password: str | None = None) -> VaultStatus:
+                         password: str | None = None,
+                         approval: ApprovalToken | None = None) -> VaultStatus:
         s = self.state
         if relock_after_s is not None and not MIN_RELOCK_S <= relock_after_s <= MAX_RELOCK_S:
             raise VaultInvalidParams("relock_after_s out of range (1 h - 90 d)")
         if max_unlock_s not in (None, 0) and not MIN_RELOCK_S <= max_unlock_s <= MAX_RELOCK_S:
             raise VaultInvalidParams("max_unlock_s out of range (1 h - 90 d)")
-        if max_unlock_s == 0 and s.max_unlock_s != 0 and password != s.password:
-            raise VaultBadCredentials("switching the absolute limit off needs the password")
+        if max_unlock_s == 0 and s.max_unlock_s != 0:
+            if password != s.password:
+                raise VaultBadCredentials("switching the absolute limit off needs the password")
+        elif policy_widens(relock_after_s, max_unlock_s, current_relock_s=s.relock_after_s,
+                           current_max_s=s.max_unlock_s):
+            self._owner_proof(password, approval, "vault.policy",
+                              policy_target(relock_after_s, max_unlock_s))
         if relock_after_s is not None:
             s.relock_after_s = relock_after_s
         if max_unlock_s is not None:

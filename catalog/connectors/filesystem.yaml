@@ -1,0 +1,44 @@
+# Curated catalog entry (PLAN M4, ADR 0052). Trust `curated` comes from this path +
+# the release digests, never from this file. Review record: filesystem.catalog.yaml.
+schema: selfmcp.connector/v1
+id: filesystem
+title: Filesystem
+description: Read, search and edit files inside one folder of the server.
+version: 2025.8.21
+source:
+  kind: npm
+  identifier: '@modelcontextprotocol/server-filesystem'
+  version: 2025.8.21
+  lock: filesystem.lock
+  runtime_hint: npx
+transport: stdio
+entrypoint:
+  args:
+  - /data/files
+run:
+  mode: on_demand
+  limits:
+    memory_mb: 160
+    cpus: 0.5
+    pids: 64
+  idle_stop_min: 15
+volumes:
+- name: files
+  path: /data/files
+  size_mb: 1024
+effects:
+  read:
+  - read_text_file
+  - read_media_file
+  - read_multiple_files
+  - list_directory
+  - list_directory_with_sizes
+  - directory_tree
+  - search_files
+  - get_file_info
+  - list_allowed_directories
+  write:
+  - write_file
+  - edit_file
+  - create_directory
+  - move_file

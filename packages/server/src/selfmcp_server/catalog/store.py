@@ -18,7 +18,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from selfmcp_core.contracts import CatalogDiff, CatalogEntry, ToolDef
-from selfmcp_server.catalog.core import CatalogBase, EntryFields, Snapshot, plan_sync
+from selfmcp_server.catalog.core import (
+    CatalogBase,
+    EntryFields,
+    HeldTool,
+    HoldDetail,
+    Snapshot,
+    check_release,
+    plan_sync,
+)
 
 _COLS = """t.id, t.upstream_id, u.ns, t.name, t.exposed_name, t.description, t.purpose_line,
 t.schema_json, t.effect, t.tags_en, t.tags_ru, t.status, t.def_hash, t.pinned_manual,
@@ -30,18 +38,19 @@ _TSV = ("to_tsvector('simple', :doc) || to_tsvector('english', :doc) "
 _INSERT = (
     "INSERT INTO tool_catalog (upstream_id, name, exposed_name, description, purpose_line, "
     "schema_json, annotations, effect, effect_source, tags_en, tags_ru, tsv, def_hash, status, "
-    "long_running, secret_slots, sensitive_output) "
+    "long_running, secret_slots, sensitive_output, hold_reason, held_previous) "
     "VALUES (:u, :name, :exp, :description, :purpose_line, "
     "CAST(:schema AS jsonb), CAST(:annotations AS jsonb), :effect, :effect_source, :tags_en, "
-    ":tags_ru, " + _TSV + ", :def_hash, 'active', :long_running, :secret_slots, "
-    ":sensitive_output)")
+    ":tags_ru, " + _TSV + ", :def_hash, :status, :long_running, :secret_slots, "
+    ":sensitive_output, :hold_reason, CAST(:held_previous AS jsonb))")
 _UPDATE = (
     "UPDATE tool_catalog SET name = :name, description = :description, "  # noqa: S608
     "purpose_line = :purpose_line, schema_json = CAST(:schema AS jsonb), "
     "annotations = CAST(:annotations AS jsonb), effect = :effect, "
     "effect_source = :effect_source, tags_en = :tags_en, tags_ru = :tags_ru, "
-    "tsv = " + _TSV + ", def_hash = :def_hash, status = 'active', "
+    "tsv = " + _TSV + ", def_hash = :def_hash, status = :status, "
     "long_running = :long_running, secret_slots = :secret_slots, "
+    "hold_reason = :hold_reason, held_previous = CAST(:held_previous AS jsonb), "
     # raise-only: once a tool is known to return sensitive content it stays marked
     "sensitive_output = (sensitive_output OR :sensitive_output), updated_at = now() "
     "WHERE id = :id")
@@ -66,7 +75,10 @@ def _params(f: EntryFields) -> dict[str, Any]:
             "effect": f.effect, "effect_source": f.effect_source, "tags_en": f.tags_en,
             "tags_ru": f.tags_ru, "def_hash": f.def_hash, "long_running": f.long_running,
             "secret_slots": f.secret_slots, "sensitive_output": f.sensitive_output,
-            "doc": f.search_doc[:20000]}
+            "status": f.status, "doc": f.search_doc[:20000],
+            "hold_reason": f.hold_reason if f.status != "active" else None,
+            "held_previous": json.dumps(f.held_previous, ensure_ascii=False)
+            if f.held_previous is not None and f.status != "active" else None}
 
 
 class PgCatalogStore(CatalogBase):
@@ -138,10 +150,11 @@ class PgCatalogStore(CatalogBase):
         return int(v)
 
     async def sync_upstream(self, upstream_id: str, namespace: str,
-                            tools: list[ToolDef], *, kind: str = "builtin") -> CatalogDiff:
+                            tools: list[ToolDef], *, kind: str | None = None) -> CatalogDiff:
         async with self._lock, self.sessions() as s:
             async with s.begin():
-                await self._ensure_upstream(s, upstream_id, namespace, kind)
+                # an unknown upstream is recorded guarded unless the caller says builtin
+                await self._ensure_upstream(s, upstream_id, namespace, kind or "remote")
                 version = (await s.execute(text(
                     "SELECT version FROM catalog_state WHERE id = 1 FOR UPDATE"))).scalar_one()
                 rows = (await s.execute(text(
@@ -149,8 +162,17 @@ class PgCatalogStore(CatalogBase):
                     "WHERE t.upstream_id = :u"), {"u": upstream_id})).all()
                 taken = set((await s.execute(text(
                     "SELECT exposed_name FROM tool_catalog"))).scalars())
+                # the upstream row's kind, not the caller's default: builtins are ours
+                ukind = (await s.execute(text("SELECT kind FROM upstream WHERE id = :u"),
+                                         {"u": upstream_id})).scalar_one_or_none()
+                guarded = ukind != "builtin"
+                others = list((await s.execute(text(
+                    "SELECT name FROM tool_catalog WHERE upstream_id <> :u "
+                    "AND status = 'active'"), {"u": upstream_id})).scalars()) if guarded else []
                 plan = plan_sync(upstream_id, namespace, tools, [_row_entry(r) for r in rows],
-                                 taken, self.thesaurus)
+                                 taken, self.thesaurus,
+                                 scan=self.scanner if guarded else None, other_tools=others,
+                                 pin_changes=guarded)
                 for exp, f in plan.insert:
                     await s.execute(text(_INSERT), {"u": upstream_id, "exp": exp, **_params(f)})
                 for old, f in plan.update:
@@ -167,7 +189,81 @@ class PgCatalogStore(CatalogBase):
             if not diff.is_empty:
                 self.invalidate()
                 await self._publish(diff.version)
-            return diff
+        # outside the catalog lock: a slow or re-entrant Inbox callback blocks no sync
+        await self._report_held(plan.held)
+        return diff
+
+    async def release_tool(self, exposed_name: str, *, actor: str,
+                           approval: Any | None = None) -> bool:
+        async with self._lock, self.sessions() as s:
+            async with s.begin():
+                row = (await s.execute(text(
+                    "SELECT id, status, def_hash FROM tool_catalog WHERE exposed_name = :n "
+                    "AND status IN ('quarantined', 'changed') FOR UPDATE"),
+                    {"n": exposed_name})).one_or_none()
+                if row is None:
+                    return False
+                check_release(row.status, exposed_name, row.def_hash, approval)
+                await s.execute(text(
+                    "UPDATE tool_catalog SET status = 'active', hold_reason = NULL, "
+                    "held_previous = NULL, updated_at = now() WHERE id = :id"), {"id": row.id})
+                version = await self._bump(s, remap=True)
+            self.invalidate()
+            await self._publish(version)
+            return True
+
+    async def hold_detail(self, exposed_name: str) -> HoldDetail | None:
+        async with self.sessions() as s:
+            r = (await s.execute(text(
+                "SELECT exposed_name, status, hold_reason, description, def_hash, "
+                "held_previous FROM tool_catalog WHERE exposed_name = :n "
+                "AND status IN ('quarantined', 'changed')"), {"n": exposed_name})).one_or_none()
+        if r is None:
+            return None
+        prev = r.held_previous if isinstance(r.held_previous, dict) else (
+            json.loads(r.held_previous) if r.held_previous else {})
+        return HoldDetail(r.exposed_name, r.status, r.hold_reason or "", r.description,
+                          r.def_hash, prev.get("description"), prev.get("def_hash"))
+
+    async def rescan(self) -> list[HeldTool]:
+        held: list[HeldTool] = []
+        if self.scanner is None:
+            return held
+        async with self._lock, self.sessions() as s:
+            async with s.begin():
+                rows = (await s.execute(text(
+                    "SELECT t.id, t.upstream_id, t.name, t.exposed_name, t.description, "
+                    "t.schema_json, t.annotations, t.status, u.kind FROM tool_catalog t "
+                    "JOIN upstream u ON u.id = t.upstream_id WHERE t.status = 'active' "
+                    "ORDER BY t.id FOR UPDATE OF t"))).all()
+                names: dict[str, set[str]] = {}
+                for r in rows:
+                    names.setdefault(r.upstream_id, set()).add(r.name)
+                for r in rows:
+                    if r.kind == "builtin":
+                        continue
+                    own = names[r.upstream_id]
+                    others = [n for u, ns in names.items() if u != r.upstream_id
+                              for n in ns if n not in own]
+                    schema = r.schema_json if isinstance(r.schema_json, dict) else json.loads(
+                        r.schema_json or "{}")
+                    ann = r.annotations if isinstance(r.annotations, dict) or \
+                        r.annotations is None else json.loads(r.annotations)
+                    reason = self.scanner(ToolDef(r.name, r.description, schema,
+                                                  annotations=ann), others)
+                    if not reason:
+                        continue
+                    await s.execute(text(
+                        "UPDATE tool_catalog SET status = 'quarantined', hold_reason = :r, "
+                        "pinned_auto = false, updated_at = now() WHERE id = :id"),
+                        {"r": reason, "id": r.id})
+                    held.append(HeldTool(r.upstream_id, r.exposed_name, "quarantined", reason))
+                version = await self._bump(s, remap=True) if held else None
+            if version is not None:
+                self.invalidate()
+                await self._publish(version)
+        await self._report_held(held)
+        return held
 
     async def apply_pins(self, auto: set[str] | None, scores: dict[str, float],
                          now: datetime) -> int:

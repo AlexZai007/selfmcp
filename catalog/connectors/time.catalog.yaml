@@ -1,0 +1,36 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: time
+title: Time
+reviewed_at: ''
+server_json_lossless: true
+summary_words:
+- time
+- timezone
+- clock
+- date
+tools:
+- name: get_current_time
+  effect: read
+  tags_en:
+  - current time
+  - what time
+  - now
+  - timezone
+  tags_ru:
+  - текущее время
+  - который час
+  - сейчас
+  - часовой пояс
+- name: convert_time
+  effect: read
+  tags_en:
+  - convert time
+  - time zone
+  - timezone difference
+  - meeting time
+  tags_ru:
+  - перевести время
+  - часовой пояс
+  - разница во времени
+  - время встречи

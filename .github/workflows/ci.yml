@@ -88,6 +88,9 @@ jobs:
         env:
           SELFMCP_REQUIRE_BROWSER: "1"
         run: uv run pytest tests/integration -q -m m3
+      # M4 (ADR 0050): exit code 5 = no M4 integration test collected yet (foundation only).
+      - name: integrated M4 tests
+        run: uv run pytest tests/integration -q -m m4 || test $? -eq 5
 
   secrets:
     runs-on: ubuntu-latest

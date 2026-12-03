@@ -14,6 +14,7 @@ import base64
 import contextlib
 import json
 import logging
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -32,17 +33,21 @@ from selfmcp_orchestrator.egress import (
     policy_json,
 )
 from selfmcp_orchestrator.models import (
+    IMAGE_ID_RE,
     InstallResult,
     InstallSpec,
     RemoveResult,
     RunnerStatus,
     RunSpec,
+    SandboxResult,
+    SandboxSpec,
 )
 from selfmcp_orchestrator.scrub import LogScrubber, ValueScrubber
 
 log = logging.getLogger("selfmcp.orchestrator")
 RESULT_PREFIX = "SELFMCP_INSTALL_RESULT "
 LOG_KEEP = 4096
+LAUNCHER_RE = re.compile(r"^[A-Za-z0-9._@+-]{1,128}$")
 
 
 class OrchError(Exception):
@@ -130,6 +135,7 @@ class Orchestrator:
         self.locks: dict[str, asyncio.Lock] = {}
         self.installs: dict[str, _Install] = {}
         self.install_sem = asyncio.Semaphore(1)
+        self.sandbox_sem = asyncio.Semaphore(1)
         self.net_lock = asyncio.Lock()
         self.policy_lock = asyncio.Lock()
         self.proxy_rules: dict[str, ProxyRule] = {}
@@ -335,7 +341,7 @@ class Orchestrator:
                              "without it allow runners reach host names via the proxy only")
         image = B.runtime_image(self.s, spec.runtime)
         if spec.runtime == "oci":
-            image = await self._oci_runnable(spec.image or "")
+            image = await self._oci_runnable(spec.image or "", spec.approved_registries)
         self._check_budget(spec)
         await self._make_room(spec)
         r = cur or Runner(spec=spec)
@@ -380,18 +386,20 @@ class Orchestrator:
                  spec.network.egress)
         return r.status()
 
-    async def _oci_runnable(self, image: str) -> str:
-        """M2a runs only OCI images built on a SelfMCP runner base (they carry the bridge);
-        arbitrary third-party images need an attach bridge and arrive with third-party
-        registries in M4 (ADR 0020 #38, ADR 0029)."""
-        self._check_oci(image)
+    async def _oci_runnable(self, image: str, approved: tuple[str, ...] = ()) -> str:
+        """Runs only OCI images built on a SelfMCP runner base (they carry the bridge):
+        pulled from an allowed or owner-approved registry, or built here from an approved
+        Dockerfile (image id). Arbitrary images without the bridge stay refused: they need
+        an attach bridge, not built in alpha (ADR 0029, ADR 0057)."""
+        if not IMAGE_ID_RE.match(image):  # an image id = built here (ADR 0057)
+            self._check_oci(image, approved)
         info = await self.docker.image_inspect(image)
         if info is None:
             raise Conflict(f"image {image} is not installed (pull it with an oci install)")
         labels = (info.get("Config") or {}).get("Labels") or {}
         if labels.get(B.RUNNER_BASE_LABEL) not in ("python", "node"):
             raise BadRequest("this image is not built on a SelfMCP runner base (no bridge); "
-                             "arbitrary OCI images are M4")
+                             "build it with a Dockerfile FROM a runner base")
         return image
 
     async def _stop_locked(self, r: Runner, final: str) -> None:
@@ -735,9 +743,14 @@ class Orchestrator:
 
     async def install(self, spec: InstallSpec) -> InstallResult:
         if spec.kind == "oci":
-            self._check_oci(spec.image or "")
+            self._check_oci(spec.image or "", spec.approved_registries)
         else:
             self._install_hosts(spec)
+            for h in spec.build_hosts:
+                if not (host_allowed(self.s.install_hosts, h)
+                        or h in self.s.oci_registries or h in spec.approved_registries):
+                    raise BadRequest(f"build host {h} is neither an install host nor an "
+                                     "approved registry")
         pending = sum(1 for i in self.installs.values()
                       if i.result.state in ("queued", "running"))
         if pending >= self.s.install_queue_max:
@@ -764,13 +777,16 @@ class Orchestrator:
                 await asyncio.wait_for(asyncio.shield(rec.task), timeout_s)
         return rec.result
 
-    def _check_oci(self, image: str) -> None:
-        first = image.split("/", 1)[0]
+    def _check_oci(self, image: str, approved: tuple[str, ...] = ()) -> None:
+        """The operator's allow-list (``SELFMCP_ORCH_OCI_REGISTRIES``: the GHCR mirror, test
+        registries) plus third-party hosts the owner approved (``registry.allow``, sent by
+        core per install, ADR 0057)."""
+        first = image.split("/", 1)[0].lower()
         if "/" not in image or not ("." in first or ":" in first or first == "localhost"):
             raise BadRequest("oci images need an explicit registry host")
-        if first not in self.s.oci_registries:
-            raise BadRequest(f"registry {first} is not on the allow-list (M2a: local test "
-                             "registry only; third-party registries need the owner, M4)")
+        if first not in self.s.oci_registries and first not in approved:
+            raise BadRequest(f"registry {first} is not on the allow-list; a third-party "
+                             "registry needs the owner's approval (registry.allow)")
 
     async def _run_install(self, rec: _Install) -> None:
         res = rec.result
@@ -781,6 +797,8 @@ class Orchestrator:
                     await self._install_oci(rec.spec, res)
                 else:
                     await self._install_artifact(rec.spec, res)
+                    if rec.spec.build == "dockerfile" and rec.spec.build_approval:
+                        await self._build(rec.spec, res)
                 res.state = "done"
             except (OrchError, DockerError) as e:
                 res.state = "error"
@@ -848,6 +866,9 @@ class Orchestrator:
             res.artifact, res.pin = key, str(result["pin"])
             res.lock_name, res.lock_sha256 = result.get("lock_name"), result.get("lock_sha256")
             res.lock_text = result.get("lock_text")
+            launcher = result.get("launcher")
+            if isinstance(launcher, str) and LAUNCHER_RE.match(launcher):
+                res.launcher = launcher
             ok = True
         finally:
             self.proxy_rules.pop(res.id, None)
@@ -861,6 +882,33 @@ class Orchestrator:
             if not ok:  # a failed build output is not user data
                 with contextlib.suppress(DockerError):
                     await self.docker.volume_remove(vol)
+
+    async def _build(self, spec: InstallSpec, res: InstallResult) -> None:
+        """Approved Dockerfile build over the fetched source (ADR 0057). The Dockerfile the
+        install read must be the one the owner approved; the source volume is dropped after."""
+        from selfmcp_orchestrator.build import BuildRefused, build_image
+
+        key = res.artifact
+        assert key
+        try:
+            if res.lock_sha256 != spec.dockerfile_sha256:
+                raise BadRequest("the Dockerfile differs from the approved one")
+            try:
+                image = await build_image(self, spec, key, res)
+            except BuildRefused as e:
+                raise BadRequest(str(e)) from None
+            res.image, res.pin = image, f"{res.pin}+image:{image}"
+        finally:
+            res.artifact = None
+            with contextlib.suppress(DockerError):
+                await self.docker.volume_remove(B.artifact_volume(self.s, key))
+
+    async def sandbox(self, spec: SandboxSpec) -> SandboxResult:
+        """``connectors_test``: one run at a time per orchestrator, no network (ADR 0057)."""
+        from selfmcp_orchestrator.build import sandbox_run
+
+        async with self.sandbox_sem:
+            return await sandbox_run(self, spec)
 
     async def drop_artifact(self, key: str) -> None:
         if any(r.spec.artifact == key and r.state not in ("stopped", "error")

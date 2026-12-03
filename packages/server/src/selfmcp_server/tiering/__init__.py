@@ -80,7 +80,8 @@ def register(ctx: AppContext) -> None:
                      clock=ctx.clock,
                      # cold_start_pin hints from the connector registry once it fills a
                      # ``connectors`` slot (WS-C3); absent -> built-in cold start only.
-                     hints=lambda: getattr(ctx.services, "connectors", None))
+                     hints=lambda: getattr(ctx.services, "connectors", None),
+                     devices=lambda: getattr(ctx.services, "devices", None))
     ctx.provide("tiering", engine)
     ctx.add_cli(_cli(ctx, engine), "pins")
     if settings.schedule and not ctx.settings.use_fakes and ctx.settings.env != "test":

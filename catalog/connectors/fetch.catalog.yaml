@@ -1,0 +1,24 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: fetch
+title: Fetch
+reviewed_at: ''
+server_json_lossless: false
+summary_words:
+- web
+- fetch
+- page
+- markdown
+tools:
+- name: fetch
+  effect: read
+  tags_en:
+  - fetch page
+  - open url
+  - web page
+  - download page
+  tags_ru:
+  - загрузить страницу
+  - открыть ссылку
+  - веб страница
+  - скачать страницу

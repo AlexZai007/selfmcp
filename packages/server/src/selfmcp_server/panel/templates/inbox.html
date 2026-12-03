@@ -114,6 +114,7 @@
 <p class="muted">{{ dt(n.created_at) }}{% if n.upstream_id %} · {{ v(n.upstream_id) }}{% endif %}{% if n.body.get("network") %} · {{ v(n.body.get("network")) }}{% endif %}</p>
 <div class="row">
 {% if n.body.get("draft_id") %}<a class="button" href="/i/{{ n.body.get('draft_id') }}">{{ t("inbox.notice.open_draft") }}</a>{% endif %}
+{% if n.topic == "catalog.hold" and n.body.get("tool") %}<form method="post" action="/panel/catalog/release"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ n.body.get('tool') }}"><button>{{ t("inbox.notice.review_tool") }}</button></form>{% endif %}
 {% if n.topic in ("connector.error", "connector.update") and n.upstream_id %}<a class="button" href="/panel/setup/{{ n.upstream_id }}">{{ t("inbox.notice.open_service") }}</a>{% endif %}
 <form method="post" action="/panel/inbox/notice/{{ n.id }}/dismiss" hx-post="/panel/inbox/notice/{{ n.id }}/dismiss" hx-target="#notice-{{ n.id }}" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.notice.dismiss") }}</button></form>
 </div>

@@ -24,6 +24,11 @@ InboxTopic = Literal[
     "connector.error", "connector.update",
     "auth.new_network",    # IMP-9: a token used from a network not seen before
     "device.pending",
+    # M4 (ADR 0050)
+    "catalog.effects",     # effect proposals waiting for a (bulk) review
+    "registry.snapshot",   # registry snapshot import failed / is stale
+    "scaffold.install",    # an AI-scaffolded connector waits for install review
+    "catalog.hold",        # a tool was quarantined or its definition changed (M4 integration)
 ]
 TaintReason = Literal["untrusted_content", "sensitive_output", "scaffold_write"]
 

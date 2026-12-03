@@ -87,7 +87,9 @@ async def test_vault_relocks_after_configured_inactivity_and_absolute_lifetime(
 
         # Absolute lifetime: activity every day does not keep it open past 30 days.
         await app.unlock(password=password)
-        await app.set_policy(relock_after_s=7 * 86400)
+        with pytest.raises(VaultBadCredentials):  # longer needs the owner (ADR 0051)
+            await app.set_policy(relock_after_s=7 * 86400)
+        await app.set_policy(relock_after_s=7 * 86400, password=password)
         for _day in range(29):
             clock.advance(DAY)
             assert (await app.touch()).state == "unlocked"

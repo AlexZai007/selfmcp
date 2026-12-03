@@ -165,8 +165,9 @@ _METHODS: tuple[RpcMethod, ...] = (
     _m("lock", "app", "none", "reason", "VaultStatus"),
     # app only: activity is an owner tool call, never a background job (ARCH §6.3)
     _m("touch", "app", "none", "", "VaultStatus"),
-    _m("set_policy", "app", "unlocked", "relock_after_s? max_unlock_s? password?",
-       "VaultStatus", hide="password"),
+    # a longer timer needs the password or a ``vault.policy`` approval (``policy_target``)
+    _m("set_policy", "app", "unlocked", "relock_after_s? max_unlock_s? password? approval?",
+       "VaultStatus", hide="password approval", approval="vault.policy"),
     _m("change_password", "app", "unlocked", "old new drop_wraps?", "{prf_passkeys,recovery}",
        hide="old new"),
     # ---- owner factors pinned in vaultd (ARCH §6.4, §7.1)
@@ -221,6 +222,25 @@ def bind_target(upstream_id: str, slot: str, item: str, field: str) -> ApprovalT
     """What a ``vault.bind`` approval covers: this field of this item, for this slot of this
     connector instance and nothing else."""
     return ApprovalTarget(item, f"{field}>{upstream_id}/{slot}")
+
+
+def policy_target(relock_after_s: int | None, max_unlock_s: int | None) -> ApprovalTarget:
+    """What a ``vault.policy`` approval covers: exactly these new timer values (``-`` =
+    unchanged). A longer inactivity timer or absolute lifetime is a widening (ADR 0051)."""
+    def one(v: int | None) -> str:
+        return "-" if v is None else str(int(v))
+
+    return ApprovalTarget(f"vault-policy:{one(relock_after_s)}:{one(max_unlock_s)}")
+
+
+def policy_widens(relock_after_s: int | None, max_unlock_s: int | None, *,
+                  current_relock_s: int, current_max_s: int) -> bool:
+    """True when the new values keep the vault unlocked longer than now (0 = no limit)."""
+    if relock_after_s is not None and relock_after_s > current_relock_s:
+        return True
+    if max_unlock_s is None or current_max_s == 0:
+        return False
+    return max_unlock_s == 0 or max_unlock_s > current_max_s
 
 
 def check_role(method: str, role: str) -> RpcMethod:
@@ -328,10 +348,12 @@ class VaultClient(Protocol):
                      recovery_phrase: str | None = None) -> VaultStatus: ...
     async def lock(self, reason: LockReason = "manual") -> VaultStatus: ...
     async def touch(self) -> VaultStatus: ...  # every owner tool call; resets inactivity
-    # max_unlock_s: 0 (off, needs ``password``) or 1 h - 90 d
+    # max_unlock_s: 0 (off, needs ``password``) or 1 h - 90 d. Any widening needs
+    # ``password`` or a ``vault.policy`` approval for ``policy_target`` (ADR 0051).
     async def set_policy(self, *, relock_after_s: int | None = None,
                          max_unlock_s: int | None = None,
-                         password: str | None = None) -> VaultStatus: ...
+                         password: str | None = None,
+                         approval: ApprovalToken | None = None) -> VaultStatus: ...
     # -> {"prf_passkeys": n, "recovery": bool}: the other ways in that still open the vault
     async def change_password(self, old: str, new: str, *,
                               drop_wraps: bool = False) -> Mapping[str, Any]: ...

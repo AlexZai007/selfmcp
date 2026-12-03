@@ -24,6 +24,16 @@ class Settings:
     runner_node_image: str = "selfmcp-runner-node:dev"
     egress_image: str = "selfmcp-egress-proxy:dev"
     oci_registries: tuple[str, ...] = ()
+    # M4 build path (ADR 0057): rootless BuildKit, pinned by digest in production.
+    buildkit_image: str = ("moby/buildkit:v0.20.0-rootless@sha256:"
+                           "fb1eebae6d812e6ac49e95e23155120b7242b790588081404693ddac32385328")
+    build_memory_mb: int = 1024
+    build_timeout_s: float = 900.0
+    build_image_max_mb: int = 4096
+    # Plain-HTTP registries BuildKit may pull a base from (test registries only).
+    build_insecure_registries: tuple[str, ...] = ()
+    scaffold_python_image: str = "selfmcp-scaffold-python:dev"
+    scaffold_node_image: str = "selfmcp-scaffold-node:dev"
     allow_pool: str = "10.214.0.0/16"
     public_pool: str = "10.213.0.0/16"
     subnet_prefix: int = 28
@@ -76,6 +86,12 @@ class Settings:
             runner_node_image=g("RUNNER_NODE_IMAGE", d.runner_node_image),
             egress_image=g("EGRESS_IMAGE", d.egress_image),
             oci_registries=_csv(g("OCI_REGISTRIES", "")),
+            buildkit_image=g("BUILDKIT_IMAGE", d.buildkit_image),
+            build_memory_mb=int(g("BUILD_MEMORY_MB", d.build_memory_mb)),
+            build_timeout_s=float(g("BUILD_TIMEOUT_S", d.build_timeout_s)),
+            build_insecure_registries=_csv(g("BUILD_INSECURE_REGISTRIES", "")),
+            scaffold_python_image=g("SCAFFOLD_PYTHON_IMAGE", d.scaffold_python_image),
+            scaffold_node_image=g("SCAFFOLD_NODE_IMAGE", d.scaffold_node_image),
             allow_pool=g("ALLOW_POOL", d.allow_pool),
             public_pool=g("PUBLIC_POOL", d.public_pool),
             service_budget_mb=int(e.get("SELFMCP_SERVICE_BUDGET_MB", d.service_budget_mb)),

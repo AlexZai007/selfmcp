@@ -1,0 +1,8 @@
+# Unresolved lock stub: the exact package pin without the dependency tree.
+# `python -m selfmcp_server.catalog.curated resolve` (owner-run, network) fills it (ADR 0052).
+format: selfmcp.lock/v1
+ecosystem: pypi
+package: mcp-server-git
+version: 2025.7.1
+resolved: false
+files: {}

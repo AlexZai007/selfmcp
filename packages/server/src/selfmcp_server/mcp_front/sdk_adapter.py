@@ -64,6 +64,12 @@ LIST_TTL_MS = 60_000
 CATALOG_URI = "self://catalog"
 
 
+class SkillGetParams(types.RequestParams):
+    """``skills/get`` params (Skills extension, SEP-2640)."""
+
+    uri: str
+
+
 # ------------------------------------------------------------------ auth
 
 class PrincipalUser(AuthenticatedUser):
@@ -225,7 +231,8 @@ class SdkFront:
         self.server = _DualEraServer(
             SERVER_NAME, version=version, title="SelfMCP",
             on_list_tools=self._list_tools, on_call_tool=self._call_tool,
-            on_list_prompts=self._list_prompts, on_list_resources=self._list_resources,
+            on_list_prompts=self._list_prompts, on_get_prompt=self._get_prompt,
+            on_list_resources=self._list_resources,
             on_read_resource=self._read_resource, on_subscriptions_listen=self.listen,
             cache_hints={"tools/list": CacheHint(ttl_ms=LIST_TTL_MS, scope="private"),
                          "prompts/list": CacheHint(ttl_ms=LIST_TTL_MS, scope="private"),
@@ -235,6 +242,10 @@ class SdkFront:
             get_tool_input_schema=lambda _name: None,
         )
         self.server.add_request_handler("server/discover", types.RequestParams, self._discover)
+        # Skills extension (SEP-2640, ADR 0053): advertised once the skills slot is filled.
+        self.server.add_request_handler("skills/list", types.PaginatedRequestParams,
+                                        self._skills_list)
+        self.server.add_request_handler("skills/get", SkillGetParams, self._skills_get)
         self.server.middleware.append(self._middleware)
         self.manager = StreamableHTTPSessionManager(
             app=self.server, session_idle_timeout=session_idle_timeout,
@@ -263,6 +274,9 @@ class SdkFront:
             yield
 
     async def start(self) -> None:
+        from selfmcp_server.modules.skills import front as skills_front
+
+        self.server.extensions.update(skills_front.extension_capability(self.front.services))
         self._stack = AsyncExitStack()
         await self._stack.enter_async_context(self.running())
 
@@ -399,16 +413,58 @@ class SdkFront:
     async def _list_prompts(self, ctx: ServerRequestContext[Any, Any],
                             params: types.PaginatedRequestParams | None
                             ) -> types.ListPromptsResult:
-        self._require(ctx)
-        return types.ListPromptsResult(prompts=[])  # skills as prompts: M4
+        from selfmcp_server.modules.skills import front as skills_front
+
+        p = self._require(ctx)
+        prompts = await skills_front.list_prompts(self.front.services, p,
+                                                  await self.front.skill_device(p))
+        return types.ListPromptsResult.model_validate({"prompts": prompts})
+
+    async def _get_prompt(self, ctx: ServerRequestContext[Any, Any],
+                          params: types.GetPromptRequestParams) -> types.GetPromptResult:
+        from mcp.shared.exceptions import MCPError
+
+        from selfmcp_server.modules.skills import front as skills_front
+
+        p = self._require(ctx)
+        got = await skills_front.get_prompt(self.front.services, p, params.name,
+                                            await self.front.skill_device(p))
+        if got is None:
+            raise MCPError(code=types.INVALID_PARAMS, message="unknown prompt")
+        return types.GetPromptResult.model_validate(got)
 
     async def _list_resources(self, ctx: ServerRequestContext[Any, Any],
                               params: types.PaginatedRequestParams | None
                               ) -> types.ListResourcesResult:
-        self._require(ctx)
+        from selfmcp_server.modules.skills import front as skills_front
+
+        p = self._require(ctx)
+        extra = await skills_front.list_resources(self.front.services, p,
+                                                  await self.front.skill_device(p))
         return types.ListResourcesResult.model_validate({"resources": [{
             "uri": CATALOG_URI, "name": "catalog", "mimeType": "text/markdown",
-            "description": "SelfMCP: the tools this connection may call, one line each."}]})
+            "description": "SelfMCP: the tools this connection may call, one line each."},
+            *extra]})
+
+    async def _skills_list(self, ctx: ServerRequestContext[Any, Any],
+                           params: types.PaginatedRequestParams) -> dict[str, Any]:
+        from selfmcp_server.modules.skills import front as skills_front
+
+        p = self._require(ctx)
+        return await skills_front.skills_list(self.front.services, p,
+                                              await self.front.skill_device(p))
+
+    async def _skills_get(self, ctx: ServerRequestContext[Any, Any],
+                          params: SkillGetParams) -> dict[str, Any]:
+        from mcp.shared.exceptions import MCPError
+
+        from selfmcp_server.modules.skills import front as skills_front
+
+        got = await skills_front.skills_get(self.front.services, self._require(ctx),
+                                            params.uri)
+        if got is None:
+            raise MCPError(code=types.INVALID_PARAMS, message="unknown skill")
+        return got
 
     async def _read_resource(self, ctx: ServerRequestContext[Any, Any],
                              params: types.ReadResourceRequestParams
@@ -417,7 +473,13 @@ class SdkFront:
         if str(params.uri) != CATALOG_URI:
             from mcp.shared.exceptions import MCPError
 
-            raise MCPError(code=types.INVALID_PARAMS, message="unknown resource")
+            from selfmcp_server.modules.skills import front as skills_front
+
+            content = await skills_front.read_resource(self.front.services, principal,
+                                                       str(params.uri))
+            if content is None:
+                raise MCPError(code=types.INVALID_PARAMS, message="unknown resource")
+            return types.ReadResourceResult.model_validate({"contents": [content]})
         text = await self.front.catalog_markdown(principal)  # F1: filtered view
         return types.ReadResourceResult.model_validate({"contents": [{
             "uri": CATALOG_URI, "mimeType": "text/markdown", "text": text}]})

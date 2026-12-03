@@ -68,7 +68,11 @@ class CatalogDiff:
 
 class CatalogStore(Protocol):
     async def sync_upstream(self, upstream_id: str, namespace: str,
-                            tools: list[ToolDef]) -> CatalogDiff: ...
+                            tools: list[ToolDef], *, kind: str | None = None
+                            ) -> CatalogDiff:
+        """``kind`` = the upstream's kind; guarding (poisoning scan, definition pinning) is
+        off only for ``builtin``, and ``None`` never turns it off (ADR 0052 #5)."""
+        ...
     async def get(self, exposed_name: str) -> CatalogEntry | None: ...
     async def resolve(self, raw_name: str, *, principal: Principal | None = None
                       ) -> Resolution:

@@ -1,0 +1,32 @@
+[project]
+name = "selfmcp-embedder"
+version = "0.1.0.dev0"
+description = "SelfMCP embedder process: multilingual sentence vectors for search re-ranking (ARCH §3.8)."
+requires-python = ">=3.12,<3.14"
+license = "AGPL-3.0-only"
+# The process imports only ``selfmcp_core.contracts`` (stdlib-only) from core. The model
+# runtime is the ``model`` extra: the app image and the unit tests never install it, and the
+# model weights are not shipped until the B2 RAM measurement (ADR 0050).
+dependencies = [
+    "selfmcp-core",
+    "starlette>=0.48",
+    "uvicorn>=0.35",
+    "httpx>=0.28",
+]
+
+[project.optional-dependencies]
+model = [
+    "onnxruntime>=1.22",
+    "tokenizers>=0.21",
+    "numpy>=2.1",
+]
+
+[project.scripts]
+selfmcp-embedder = "selfmcp_embedder:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/selfmcp_embedder"]

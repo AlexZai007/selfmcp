@@ -6,7 +6,8 @@ tools and the reveal flow. No key and no policy lives here: vaultd decides every
 Interface:
 - `register(ctx)` → `get(ctx)` returns `VaultModule`: `client` (`VaultClient`, real
   `selfmcp_vaultd.client.VaultdClient` or `FakeVault` with fakes), `secrets`
-  (`VaultSecrets` = `SecretResolver` + `SecretSink`), `service`, `provider`, `subject`.
+  (`VaultSecrets` = `SecretResolver` + `SecretSink`), `service`, `provider`, `subject`,
+  `awake` (`KeepAwake`: which connection last kept the vault awake, shown on Home).
 - Tools (namespace `vault`, owner only): `vault_list(query?, type?)` (metadata, never
   values), `vault_add(title, type, fields, tags?)` (class `personal`; values go to the
   scrubber first), `vault_reveal(item, field, request_id?)`, `vault_totp(item, request_id?)`.

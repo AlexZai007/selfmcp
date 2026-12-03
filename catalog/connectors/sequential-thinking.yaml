@@ -1,0 +1,24 @@
+# Curated catalog entry (PLAN M4, ADR 0052). Trust `curated` comes from this path +
+# the release digests, never from this file. Review record: sequential-thinking.catalog.yaml.
+schema: selfmcp.connector/v1
+id: sequential-thinking
+title: Sequential Thinking
+description: A scratchpad for step-by-step reasoning; keeps no data.
+version: 2025.7.1
+source:
+  kind: npm
+  identifier: '@modelcontextprotocol/server-sequential-thinking'
+  version: 2025.7.1
+  lock: sequential-thinking.lock
+  runtime_hint: npx
+transport: stdio
+run:
+  mode: on_demand
+  limits:
+    memory_mb: 160
+    cpus: 0.5
+    pids: 64
+  idle_stop_min: 15
+effects:
+  read:
+  - sequentialthinking

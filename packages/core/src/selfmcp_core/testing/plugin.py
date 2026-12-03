@@ -84,3 +84,17 @@ async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
     async with session_factory(db_engine)() as session:
         yield session
         await session.rollback()
+
+
+LIVE_ENV = "SELFMCP_LIVE"
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """M4 (ADR 0050): ``live`` tests talk to real third-party accounts (Telegram, mail; B5).
+    They never run by default, in CI or in ``make ci-local``; ``SELFMCP_LIVE=1`` opts in."""
+    if os.environ.get(LIVE_ENV) == "1":
+        return
+    skip = pytest.mark.skip(reason=f"live account test (B5); set {LIVE_ENV}=1 to run")
+    for item in items:
+        if "live" in item.keywords:
+            item.add_marker(skip)

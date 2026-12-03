@@ -36,8 +36,8 @@ def fill(text: str, config: Mapping[str, Any], secrets: Mapping[str, str]) -> st
 def runtime_of(manifest: Mapping[str, Any]) -> str:
     source = manifest.get("source") or {}
     kind = source.get("kind")
-    if kind == "oci":
-        return "oci"
+    if kind == "oci" or source.get("build") == "dockerfile":
+        return "oci"  # pulled, or built here from an approved Dockerfile (image id)
     if kind == "npm" or source.get("build") == "node":
         return "node"
     if kind == "pypi" or source.get("build") == "python":
@@ -47,14 +47,24 @@ def runtime_of(manifest: Mapping[str, Any]) -> str:
 
 def run_spec(manifest: Mapping[str, Any], *, instance: str, artifact: str | None,
              image: str | None = None, config: Mapping[str, Any] | None = None,
-             secrets: Mapping[str, str] | None = None) -> RunSpec:
+             secrets: Mapping[str, str] | None = None, launcher: str | None = None,
+             approved_registries: tuple[str, ...] | list[str] = ()) -> RunSpec:
+    """``launcher``: what the install found as the package's default program (its single
+    bin / console script, the npx/uvx rule), used when ``entrypoint.command`` is empty.
+    ``approved_registries``: owner-approved third-party OCI hosts (ADR 0057)."""
     config, secrets = dict(config or {}), dict(secrets or {})
     if manifest.get("transport", "stdio") != "stdio":
         raise MappingError("only stdio connectors run behind the bridge in M2a")
     ep = manifest.get("entrypoint") or {}
-    command = [fill(str(ep.get("command", "")), config, {})]
+    program = fill(str(ep.get("command") or ""), config, {}) or (launcher or "")
+    if not program:
+        raise MappingError("no entrypoint.command and the install found no single "
+                           "launcher in the package")
+    command = [program]
     command += [fill(str(a), config, secrets) for a in ep.get("args") or []]
-    env: dict[str, str] = {}
+    # entrypoint.env: plain values (config templates allowed, secrets go through slots)
+    env: dict[str, str] = {str(k): fill(str(v), config, {})
+                           for k, v in (ep.get("env") or {}).items()}
     secret_env: dict[str, str] = {}
     for slot in manifest.get("secrets") or []:
         name = slot.get("name")
@@ -83,6 +93,7 @@ def run_spec(manifest: Mapping[str, Any], *, instance: str, artifact: str | None
     return RunSpec.model_validate({
         "instance": instance, "connector": manifest["id"], "mode": mode,
         "runtime": runtime_of(manifest), "artifact": artifact, "image": image,
+        "approved_registries": list(approved_registries),
         "command": command, "env": env, "secret_env": secret_env,
         "limits": limits, "tmpfs_mb": run.get("tmpfs_mb", 64),
         "idle_stop_min": run.get("idle_stop_min") or 15,

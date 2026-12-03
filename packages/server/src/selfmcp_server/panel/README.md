@@ -11,9 +11,8 @@ Interface:
   taint) at registration and again at startup. `build_panel(PanelDeps(...))` builds it
   from explicit parts; every dependency is optional and a screen says when one is missing.
 - Screens: Home `/panel/`, Inbox (drafts, questions, update proposals, effects review,
-  notices), Connect -> Review (paste box, catalog, review), Setup (generic config form and
-  connector steps, notify-sink switches), Activity, Devices, Advanced (connections,
-  analytics, settings). Sign-in `/panel/login` = password + authenticator code; passkey
+  notices; `catalog.hold` -> release, bulk effects, ADR 0059), Connect -> Review (paste
+  box, curated catalog, review), Setup, Notes link, Activity, Devices, Advanced. Sign-in `/panel/login` = password + authenticator code; passkey
   sign-in is `/i/login` (approvals module), same session cookie.
 - `core.Panel`: session lookup, CSRF + `Origin` + `Sec-Fetch-Site` on every POST, strict
   CSP, and `confirm(rq, action, target, run=...)`: the action is parked behind an

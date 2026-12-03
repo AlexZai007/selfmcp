@@ -89,12 +89,16 @@ def build_gateway(ctx: AppContext, *, store: GatewayStore,
 
     def activity() -> Any:
         """``VaultSecrets.touch`` of the vault module, at most every ``TOUCH_EVERY_S``:
-        the relock timer counts hours, so one RPC per burst of calls is enough."""
+        the relock timer counts hours, so one RPC per burst of calls is enough. Every call
+        is noted per connection for Home (``KeepAwake``)."""
         module = getattr(ctx, "vault_module", None)
         if module is None:
             return None
 
-        async def touch() -> None:
+        async def touch(principal: Any) -> None:
+            awake = getattr(module, "awake", None)
+            if awake is not None:
+                awake.note(principal.connection_id, principal.client_label, ctx.clock.now())
             now = time.monotonic()
             if now - last_touch[0] < TOUCH_EVERY_S:
                 return

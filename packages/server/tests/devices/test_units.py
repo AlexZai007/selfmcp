@@ -368,3 +368,37 @@ def test_overview_unknown_device_still_lists_local_only() -> None:
     assert data["local_only"] == [
         "browser-control — only on work-laptop (not this device)",
         "computer-use — only on home-desktop (not this device)"]
+
+
+async def test_git_only_token_refused_except_on_the_git_remote() -> None:
+    """ADR 0053 #7: a ``{git}`` token belongs to /git/notes.git only; the device-aware
+    verifier (MCP front and every other owner surface) refuses it, ``for_git()`` admits it."""
+    from mcp.server.auth.provider import AccessToken
+
+    from selfmcp_server.devices.identity import PRINCIPAL_CLAIM, DeviceAwareVerifier
+
+    by_token = {"g": principal(scopes=frozenset({"git"})), "m": principal()}
+
+    class Inner:
+        service: Any = None
+
+        async def verify_token(self, token: str) -> AccessToken | None:
+            p = by_token.get(token)
+            return None if p is None else AccessToken(
+                token=token, client_id="c", scopes=sorted(p.scopes),
+                claims={PRINCIPAL_CLAIM: p})
+
+    class Registry:
+        async def connection_identity(self, _: Any) -> None:
+            return None
+
+        async def get(self, _: Any) -> None:
+            return None
+
+        async def list(self, _: str) -> list[Any]:
+            return []
+
+    v = DeviceAwareVerifier(Inner(), Registry())  # type: ignore[arg-type]
+    assert await v.verify_token("g") is None
+    assert await v.verify_token("m") is not None
+    assert await v.for_git().verify_token("g") is not None

@@ -12,10 +12,11 @@ M2A_TABLES = {"device", "device_fact", "connector", "connector_source", "connect
 M3_TABLES = {"vault_meta", "vault_item", "vault_blob", "vault_slot", "passkey", "approval",
              "panel_session", "inbox_item", "push_subscription", "upstream_oauth_state",
              "connection_network"}
-
+M4_TABLES = {"registry_snapshot", "registry_entry", "catalog_annotation", "file",
+             "scaffold_project", "scaffold_test_run", "oci_registry_allow"}
 
 def test_all_tables_in_metadata():
-    assert set(Base.metadata.tables) == M1_TABLES | M2A_TABLES | M3_TABLES
+    assert set(Base.metadata.tables) == M1_TABLES | M2A_TABLES | M3_TABLES | M4_TABLES
 
 
 def test_tool_call_partitioned_and_argless():
@@ -26,4 +27,4 @@ def test_tool_call_partitioned_and_argless():
 
 
 def test_single_linear_head():
-    assert migrate.heads(Settings()) == ["0006_m3_auth_code_upstream_allow"]
+    assert migrate.heads(Settings()) == ["0008_m4_catalog_holds"]

@@ -1,0 +1,24 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: markitdown
+title: MarkItDown
+reviewed_at: ''
+server_json_lossless: true
+summary_words:
+- documents
+- convert
+- markdown
+- pdf
+tools:
+- name: convert_to_markdown
+  effect: read
+  tags_en:
+  - convert document
+  - pdf to text
+  - to markdown
+  - word document
+  tags_ru:
+  - конвертировать документ
+  - документ в текст
+  - в разметку
+  - документ ворд

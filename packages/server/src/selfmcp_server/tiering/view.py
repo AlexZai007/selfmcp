@@ -20,6 +20,7 @@ from selfmcp_core.contracts import (
     SecretResolver,
     ToolView,
 )
+from selfmcp_core.contracts.devices import DeviceView
 from selfmcp_server.catalog.core import CatalogBase, Snapshot
 from selfmcp_server.mcp_front.instructions import render_instructions
 from selfmcp_server.mcp_front.service_tools import service_tool_defs
@@ -38,17 +39,32 @@ def vault_state(resolver: SecretResolver | None) -> str:
     return "locked" if getattr(resolver, "locked", False) else "unlocked"
 
 
+def _may_read_profile(principal: Principal) -> bool:
+    from selfmcp_server.modules.skills.front import allowed  # M4 (ADR 0053 #7)
+
+    return allowed(principal)
+
+
+def _device_key(device: DeviceView | None) -> str:
+    if device is None:
+        return ""
+    last = device.last_reported
+    return f":{device.id}:{device.os}:{len(device.facts)}:{last.observed_at if last else ''}"
+
+
 class Tiering:
     def __init__(self, catalog: CatalogBase, *, settings: TieringSettings | None = None,
                  calllog: Getter | None = None, profile: Getter | None = None,
                  secrets: Getter | None = None, canary: str | None = None,
-                 clock: Clock = system_clock, hints: Getter | None = None) -> None:
+                 clock: Clock = system_clock, hints: Getter | None = None,
+                 devices: Getter | None = None) -> None:
         self.catalog = catalog
         self.settings = settings or TieringSettings()
         self._calllog = calllog or (lambda: None)
         self._profile = profile or (lambda: None)
         self._secrets = secrets or (lambda: None)
         self._hints = hints or (lambda: None)  # ColdStartHintSource (connector registry)
+        self._devices = devices or (lambda: None)  # device registry (skills applicability)
         self.canary = canary
         self.clock = clock
         # key: (mode, family, catalog version, visibility key) -> (t, view, direct, map)
@@ -70,8 +86,31 @@ class Tiering:
             cached = self._maps[key] = self.catalog.render_capability_map(entries)
         return cached
 
+    async def _request_device(self, principal: Principal) -> DeviceView | None:
+        """Device for the skill list in instructions, read like the front's
+        ``skill_device``: the registry record (never another principal's or a revoked
+        one), else the snapshot the verifier put on this request's token."""
+        if principal.device_id is None:
+            return None
+        registry = self._devices()
+        view: DeviceView | None = None
+        if registry is not None:
+            try:
+                view = await registry.get(principal.device_id)
+            except Exception:
+                log.exception("device lookup failed")
+            if view is not None and (view.principal_id != principal.principal_id
+                                     or view.revoked):
+                return None
+        if view is None:
+            from selfmcp_server.devices.identity import device_from_token
+
+            got = device_from_token()
+            view = got if got is not None and got.id == principal.device_id else None
+        return view
+
     async def _build(self, principal: Principal, family: ClientFamily,
-                     ) -> tuple[ToolView, set[str], str]:
+                     device: DeviceView | None = None) -> tuple[ToolView, set[str], str]:
         snap = await self.catalog.snapshot()
         mode: Mode = "full" if principal.mode == "full" else "compact"
         entries = visible(principal, snap.active())
@@ -80,7 +119,8 @@ class Tiering:
         tools = service_tool_defs(cap_map)
         tools += [modes.render(e, mode) for e in chosen]
         instructions = await self.instructions(family, cap_map,
-                                               len({e.namespace for e in entries}))
+                                               len({e.namespace for e in entries}),
+                                               principal=principal, device=device)
         return (ToolView(tools=tools, instructions=instructions, version=snap.version),
                 {e.exposed_name for e in chosen}, cap_map)
 
@@ -88,12 +128,14 @@ class Tiering:
                       ) -> tuple[ToolView, set[str], str]:
         fam: ClientFamily = family or principal.client_family
         version = (await self.catalog.snapshot()).version
-        key = (principal.mode, fam, version, view_key(principal))
+        device = await self._request_device(principal)
+        key = (principal.mode, fam, version,
+               view_key(principal) + _device_key(device))
         hit = self._cache.get(key)
         now = time.monotonic()
         if hit is not None and now - hit[0] < self.settings.view_ttl_s:
             return hit[1], hit[2], hit[3]
-        view, direct, cap_map = await self._build(principal, fam)
+        view, direct, cap_map = await self._build(principal, fam, device)
         if len(self._cache) > 64:
             self._cache.clear()
         self._cache[key] = (now, view, direct, cap_map)
@@ -117,13 +159,22 @@ class Tiering:
         return visible(principal, (await self.catalog.snapshot()).active())
 
     async def instructions(self, family: ClientFamily, capability_map: str,
-                           n_services: int) -> str:
+                           n_services: int, *, principal: Principal | None = None,
+                           device: DeviceView | None = None) -> str:
+        """``principal`` None = no principal check (direct callers, tests). With a principal,
+        profile and skills need an owner holding an MCP scope (ADR 0053 #7), and a profile
+        source with ``skills_for(device)`` hides skills that do not apply (ADR 0004 #4)."""
         profile: ProfileSource | None = self._profile()
-        summary, skills = "", []
+        summary = ""
+        skills: list[tuple[str, str]] = []
+        if principal is not None and not _may_read_profile(principal):
+            profile = None
         if profile is not None:
             try:
                 summary = await profile.summary(PROFILE_IN_INSTRUCTIONS)
-                skills = await profile.skills()
+                skills_for = getattr(profile, "skills_for", None)
+                skills = (list(await skills_for(device)) if skills_for is not None
+                          else await profile.skills())
             except Exception:  # profile is optional context; never break tools/list
                 log.exception("profile source failed")
         return render_instructions(

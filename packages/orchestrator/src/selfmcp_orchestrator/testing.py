@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from selfmcp_orchestrator.config import Settings
-from selfmcp_orchestrator.docker import DockerError
+from selfmcp_orchestrator.docker import DockerError, tar_of
 from selfmcp_orchestrator.engine import OrchError, Orchestrator
 from selfmcp_orchestrator.models import (
     InstallResult,
@@ -27,6 +27,8 @@ from selfmcp_orchestrator.models import (
     RemoveResult,
     RunnerStatus,
     RunSpec,
+    SandboxResult,
+    SandboxSpec,
 )
 from selfmcp_orchestrator.scrub import ValueScrubber
 
@@ -51,6 +53,12 @@ class FakeDocker:
     api: tuple[int, int] = (1, 45)
     engine_version: str = "27.0.0-fake"
     install_result: Callable[[dict[str, Any]], tuple[int, dict[str, Any]]] | None = None
+    # M4 (ADR 0057): what a sandbox run exits with + prints, and what a build container
+    # produces (exit code; labels of the image it "loads").
+    sandbox_result: tuple[int, bytes] = (0, b"1 passed\n")
+    build_exit: int = 0
+    build_labels: dict[str, str] = field(
+        default_factory=lambda: {"io.selfmcp.runner-base": "python"})
 
     def __post_init__(self) -> None:
         self.containers_: dict[str, FakeContainer] = {}
@@ -59,6 +67,7 @@ class FakeDocker:
         self.files: dict[str, dict[str, bytes]] = {}  # volume -> relpath -> content
         self.images: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, Any]] = []
+        self.created: dict[str, dict[str, Any]] = {}  # container name -> create body
         self.fail_verify = False
         self._ids = itertools.count(1)
         self._ip = itertools.count(2)
@@ -109,9 +118,13 @@ class FakeDocker:
             raise DockerError(404, f"network {net} not found")
         cid = f"c{next(self._ids):04d}"
         c = FakeContainer(cid, name, json.loads(json.dumps(body)))
+        if body.get("Labels", {}).get("selfmcp.role") == "build":
+            c.exit_code = self.build_exit
+            c.logs = b"#1 [internal] load build definition\n"
         if net not in ("none", "default"):
             self._attach(net, c)
         self.containers_[cid] = c
+        self.created[name] = dict(body)
         self.calls.append(("create", name))
         return cid
 
@@ -197,6 +210,9 @@ class FakeDocker:
             role = body.get("Labels", {}).get("selfmcp.role")
             if role == "helper":
                 return self._helper(c)
+            if role == "sandbox":
+                code, out = self.sandbox_result
+                return code, out, b""
             if role == "install":
                 spec = json.loads(c.body.get("_archive", {}).get("src/spec.json", b"{}"))
                 code, res = (self.install_result or _default_install)(spec)
@@ -204,6 +220,29 @@ class FakeDocker:
             return 0, b"", b""
         finally:
             await self.remove(cid)
+
+    async def archive_to_file(self, cid: str, path: str, dest: str, *,
+                              max_bytes: int) -> None:
+        c = self._c(cid)
+        assert c is not None
+        self.calls.append(("archive", path))
+        inner = tar_of({"manifest.json": json.dumps(
+            [{"RepoTags": [c.body["Cmd"][-1]]}]).encode()})
+        with open(dest, "wb") as fh:  # noqa: ASYNC230  (test fake, tiny file)
+            fh.write(tar_of({path.rsplit("/", 1)[-1]: inner}))
+
+    async def image_load(self, tar_path: str) -> str:
+        with open(tar_path, "rb") as fh:  # noqa: ASYNC230  (test fake, tiny file)
+            digest = hashlib.sha256(fh.read()).hexdigest()
+        image_id = "sha256:" + digest
+        self.images[image_id] = {"Id": image_id,
+                                 "Config": {"Labels": dict(self.build_labels)}}
+        self.calls.append(("load", image_id))
+        return image_id
+
+    async def image_remove(self, ref: str) -> None:
+        self.calls.append(("rmi", ref))
+        self.images.pop(ref, None)
 
     def _mounts(self, c: FakeContainer) -> dict[str, str]:
         return {m["Target"]: m["Source"] for m in c.body["HostConfig"].get("Mounts", [])}
@@ -399,6 +438,9 @@ class FakeOrchestrator:
     async def register_scrub(self, instance: str, values: list[str],
                              ttl_s: float | None = None) -> None:
         self.engine.register_scrub(instance, values, ttl_s)
+
+    async def sandbox(self, spec: SandboxSpec) -> SandboxResult:
+        return await self._wrap(self.engine.sandbox(spec))  # type: ignore[no-any-return]
 
 
 if __debug__:  # static check that the fake satisfies the client protocol

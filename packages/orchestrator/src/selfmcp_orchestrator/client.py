@@ -16,6 +16,8 @@ from selfmcp_orchestrator.models import (
     RemoveResult,
     RunnerStatus,
     RunSpec,
+    SandboxResult,
+    SandboxSpec,
 )
 
 
@@ -40,6 +42,7 @@ class OrchestratorAPI(Protocol):
     async def logs(self, instance: str, tail: int = 200) -> str: ...
     async def register_scrub(self, instance: str, values: list[str],
                              ttl_s: float | None = None) -> None: ...
+    async def sandbox(self, spec: SandboxSpec) -> SandboxResult: ...
 
 
 class OrchestratorClient:
@@ -119,3 +122,7 @@ class OrchestratorClient:
                              ttl_s: float | None = None) -> None:
         await self._call("POST", f"/runners/{instance}/scrub",
                          {"values": values, "ttl_s": ttl_s})
+
+    async def sandbox(self, spec: SandboxSpec) -> SandboxResult:
+        return SandboxResult.model_validate(
+            await self._call("POST", "/sandbox", spec.model_dump_json()))

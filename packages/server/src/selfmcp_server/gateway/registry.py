@@ -197,7 +197,9 @@ class GatewayRegistry:
             if provider.kind == "builtin":
                 await self.store.upsert_upstream(UpstreamRecord(
                     id=uid, ns=provider.namespace, kind="builtin"))
-            diff = await self._catalog().sync_upstream(uid, provider.namespace, tools)
+            # the provider's kind: guarding (poisoning scan, pinning) is off for builtins only
+            diff = await self._catalog().sync_upstream(uid, provider.namespace, tools,
+                                                       kind=provider.kind)
             if own_state:
                 await self.store.set_upstream_state(uid, "active", None)
         if not diff.is_empty:

@@ -1,0 +1,44 @@
+# Curated catalog entry (PLAN M4, ADR 0052). Trust `curated` comes from this path +
+# the release digests, never from this file. Review record: git.catalog.yaml.
+schema: selfmcp.connector/v1
+id: git
+title: Git
+description: Read and change one git repository kept on the server.
+version: 2025.7.1
+source:
+  kind: pypi
+  identifier: mcp-server-git
+  version: 2025.7.1
+  lock: git.lock
+  runtime_hint: uvx
+transport: stdio
+entrypoint:
+  args:
+  - --repository
+  - /data/repo
+run:
+  mode: on_demand
+  limits:
+    memory_mb: 160
+    cpus: 0.5
+    pids: 64
+  idle_stop_min: 15
+volumes:
+- name: repo
+  path: /data/repo
+  size_mb: 1024
+effects:
+  read:
+  - git_status
+  - git_diff_unstaged
+  - git_diff_staged
+  - git_diff
+  - git_log
+  - git_show
+  - git_branch
+  write:
+  - git_commit
+  - git_add
+  - git_reset
+  - git_create_branch
+  - git_checkout

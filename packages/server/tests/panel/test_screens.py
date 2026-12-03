@@ -52,6 +52,25 @@ async def test_home_vault_relocks_by_itself(owner: Env) -> None:
     assert "Locked" in (await owner.get("/panel/")).text
 
 
+async def test_home_names_who_keeps_the_vault_awake(owner: Env) -> None:
+    """M3 final review, minor 4: Home shows, per connection, when an owner tool call last
+    counted as vault activity. The label is the client's own: shown as data, escaped."""
+    import uuid
+
+    from selfmcp_server.modules.vault.activity import KeepAwake
+
+    assert 'id="vault-awake"' not in (await owner.get("/panel/")).text
+    awake = KeepAwake()
+    owner.deps.vault_awake = awake
+    awake.note(uuid.uuid4(), "Laptop <b>client</b>", owner.clock.now())
+    owner.clock.advance(timedelta(minutes=5))
+    awake.note(uuid.uuid4(), "Phone client", owner.clock.now())
+    text = (await owner.get("/panel/")).text
+    assert "Kept unlocked by tool calls from:" in text and 'id="vault-awake"' in text
+    assert text.index("Phone client") < text.index("Laptop &lt;b&gt;client")
+    assert "<b>client</b>" not in text
+
+
 async def test_unknown_flash_is_ignored(owner: Env) -> None:
     text = (await owner.get("/panel/?m=%3Cscript%3E")).text
     assert 'class="flash"' not in text and "<script>" not in text
@@ -488,9 +507,27 @@ async def test_settings_relock_relay_and_push_list(full: Env) -> None:
         assert (st.relock_after_s, st.max_unlock_s) == (3600, day), form
     page = (await full.get(r.headers["location"])).text
     assert "Keep the vault unlocked for longer" in page and "7 days" in page
-    assert flash_of(await full.approve(r, totp=True)) == "settings_saved"
+    # vault.policy is verified by vaultd (ADR 0051): a code only the app knows is not
+    # enough, the passkey vaultd pinned is
+    assert full.approvals.challenges[r.headers["location"].rsplit("/", 1)[1]].action \
+        == "vault.policy"
+    assert flash_of(await full.approve(r, totp=True)) == "vault_wrong"
+    assert (await full.vault.status()).relock_after_s == 3600
+    await full.vault.passkey_pin(full.passkey.credential_id, full.passkey.public_key, 0,
+                                 "laptop", password="correct horse")
+    r = await full.post("/panel/advanced/settings/relock",
+                        {"relock_after_s": str(day), "max_unlock_s": str(7 * day)})
+    assert flash_of(await full.approve(r)) == "settings_saved"
     st = await full.vault.status()
     assert (st.relock_after_s, st.max_unlock_s) == (day, 7 * day)
+    # no passkey at hand: the vault password typed on the form, checked by the vault
+    r = await full.post("/panel/advanced/settings/relock",
+                        {"relock_after_s": str(7 * day), "password": "wrong horse"})
+    assert flash_of(r) == "vault_wrong" and (await full.vault.status()).relock_after_s == day
+    r = await full.post("/panel/advanced/settings/relock",
+                        {"relock_after_s": str(7 * day), "password": "correct horse"})
+    assert flash_of(r) == "settings_saved"
+    assert (await full.vault.status()).relock_after_s == 7 * day
     text = (await full.get("/panel/advanced/settings")).text
     assert "90 days" in text and "Always lock after this long" in text
     # switching the absolute limit off needs the vault password: not offered here

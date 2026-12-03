@@ -234,9 +234,10 @@ def test_install_spec_per_source_kind(sources: Path) -> None:
     oci = install_spec({"id": "o", "source": {"kind": "oci", "image": "r/x",
                                               "digest": "sha256:" + "a" * 64}}, ls)
     assert oci["image"] == "r/x@sha256:" + "a" * 64
-    with pytest.raises(RunnerError, match="M4"):
-        install_spec({"id": "g", "source": {"kind": "git", "url": "https://h.test/r",
-                                            "build": "dockerfile"}}, ls)
+    # build: dockerfile -> the fetch-only spec (the build needs connector.build, ADR 0057)
+    df = install_spec({"id": "g", "source": {"kind": "git", "url": "https://h.test/r",
+                                             "build": "dockerfile"}}, ls)
+    assert df["build"] == "dockerfile" and "build_approval" not in df
     with pytest.raises(RunnerError, match="sha256"):
         install_spec({**raw, "source": {**raw["source"], "sha256": "0" * 64}}, ls)
 

@@ -65,14 +65,21 @@ DEFAULT_MODULES: tuple[str, ...] = (
     # before connectors (their secrets live in vaultd once it is on) and approvals
     "selfmcp_server.modules.vault",    # WS-Vault -> vault (vaultd client), vault_* tools
     "selfmcp_server.connectors",       # WS-C3 -> connectors (connect, cold-start hints)
+    "selfmcp_server.connectors.scaffold",  # WS-Scaffold -> connectors_* tools, push, builds
     "selfmcp_server.catalog",          # WS3  -> CatalogStore
     "selfmcp_server.tiering",          # WS3  -> TieringEngine
     "selfmcp_server.modules.outbox",   # WS4  -> Outbox, Inbox (notices)
     "selfmcp_server.gateway",          # WS4  -> Dispatcher, UpstreamRegistry, SecretResolver
     "selfmcp_server.modules.notes",    # WS5  -> builtin ToolProvider
+    # M4 content (ADR 0053): before mcp_front (prompts, resources, instructions)
+    "selfmcp_server.modules.skills",   # WS-Content -> skills (prompts, get_skill)
+    "selfmcp_server.modules.profile",  # WS-Content -> profile (self://profile)
+    "selfmcp_server.modules.files",    # WS-Content -> files (/files/<id>, GC job)
     # after auth + devices (wraps token_verifier), before mcp_front (consumes it)
     "selfmcp_server.modules.approvals",  # WS-Approve -> approvals, panel_sessions, /i/*
     "selfmcp_server.panel",            # WS-Panel -> /panel
+    # after notes + panel (panel session, notes lock): /notes/*, /git/notes.git
+    "selfmcp_server.modules.notes_web",  # WS-Content -> notes viewer, owner git remote
     "selfmcp_server.mcp_front",        # WS1  -> /mcp (last: consumes everything)
 )
 
@@ -107,6 +114,9 @@ class Services:
     inbox: Any = None  # contracts.inbox.Inbox
     taint: Any = None  # contracts.inbox.TaintTracker
     panel_sessions: Any = None  # contracts.panel.PanelSessions
+    # M4 (ADR 0050/0053): skills store and files store
+    skills: Any = None  # contracts.skills.SkillStore
+    files: Any = None  # contracts.files.FileStore
     builtin_providers: list[ToolProvider] = field(default_factory=list)
     # Live provider lists that change at run time (connector instances, F7); the gateway
     # reads them on every lookup.

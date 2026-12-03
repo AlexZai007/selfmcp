@@ -18,8 +18,8 @@ Interface:
 - Keys (`crypto.py`): password → Argon2id (256 MiB) → KEK → VK; also VK under a passkey-PRF
   key and under the 24-word recovery phrase. `server.key` → SK for the `service` class
   (connector slots, secret outputs, `seal`/`unseal`): works while locked and after restart.
-- Relock: 7 d without `touch`, 30 d absolute (ADR 0002), `lock` now, always locked after a
-  restart. Keys are `mlock`ed and zeroed; no core dumps; no swap (compose: 320 MiB).
+- Relock: 7 d without `touch`, 30 d absolute (ADR 0002); longer needs password or a
+  `vault.policy` approval (ADR 0051); `lock` now, always locked after a restart. Keys are `mlock`ed and zeroed; no core dumps; no swap (compose: 320 MiB).
 - Approvals (`factors.py`): the raw WebAuthn assertion or TOTP code over a nonce vaultd
   issued, verified against the factors it pinned, once. Changing a factor (`passkey_*`,
   `prf_enroll`, `totp_set`) or binding a personal item needs the password or an approval.

@@ -20,7 +20,9 @@ margin-top:.6rem}dd{margin:0;white-space:pre-wrap;word-break:break-word}
 .warn{color:#7a4b00;font-weight:600}.err{color:#a40e26;font-weight:600}.ok{color:#0a6b2b;
 font-weight:600}.row{display:flex;gap:.5rem;margin-top:1rem}
 button{flex:1;padding:.7rem;font-size:1rem}input{width:100%;padding:.5rem;font-size:1rem;
-box-sizing:border-box}small{color:#555}details{margin-top:1rem}"""
+box-sizing:border-box}small{color:#555}details{margin-top:1rem}
+h2{font-size:1rem;margin:1.2rem 0 .2rem}.args{border-left:3px solid #ccc;padding-left:.7rem}
+dd details{margin-top:.3rem}dd details div{white-space:pre-wrap;margin-top:.3rem}"""
 
 _PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -30,6 +32,12 @@ _PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 with your passkey{% if 'totp' in methods %} or authenticator code{% endif %}.</small></p>
 <h1>{{ p.title }}</h1>
 <dl>{% for label, value in p.summary %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+{% if p.args or p.args_note %}<h2>Written by the assistant</h2>
+<p><small>Names and values below come from the AI client, not from your server.</small></p>
+<dl class="args" id="args">{% for a in p.args %}<dt>{{ a.name }}</dt><dd>{{ a.shown }}
+{% if a.full %}<details><summary>Show all {{ a.size }} characters</summary>
+<div>{{ a.full }}</div></details>{% endif %}</dd>{% endfor %}</dl>
+{% if p.args_note %}<p><small>{{ p.args_note }}</small></p>{% endif %}{% endif %}
 {% if p.warning %}<p class="warn">{{ p.warning }}</p>{% endif %}
 {% if error %}<p class="err">{{ error }}</p>{% endif %}
 <p id="msg" class="err" role="alert"></p>

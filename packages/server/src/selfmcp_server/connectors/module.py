@@ -127,6 +127,36 @@ class ConnectorModule:
     file_secrets: FileSecretStore | None = None  # the M2a file, kept for the migration
 
 
+def curated_lock_files(root: Path | None = None) -> Callable[[Mapping[str, Any]],
+                                                              dict[str, str]]:
+    """Approved manifest -> the shipped catalog's resolved lockfiles (``InstallSpec.files``)
+    for a connector installed from the curated catalog; ``{}`` otherwise or while the lock
+    is unresolved. The catalog is loaded on first use (ADR 0052, ADR 0057)."""
+    from selfmcp_server.connectors.registry import REVIEW_KEY
+
+    holder: dict[str, Any] = {}
+
+    def files(manifest: Mapping[str, Any]) -> dict[str, str]:
+        review = manifest.get(REVIEW_KEY) or {}
+        if not isinstance(review, Mapping) or review.get("origin") != "catalog":
+            return {}
+        if "c" not in holder:
+            from selfmcp_server.catalog.curated import FileCuratedCatalog
+
+            try:
+                holder["c"] = FileCuratedCatalog(root)
+            except Exception:  # no catalog shipped: plain installs
+                log.warning("curated catalog not loadable", exc_info=True)
+                holder["c"] = None
+        cat = holder["c"]
+        cid = str(manifest.get("id") or "")
+        if cat is None or cid not in cat.ids():
+            return {}
+        return dict(cat.install_files(cid))
+
+    return files
+
+
 def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Cipher,
                  signer: Signer, secrets_file: Path, base_url: str,
                  derive_trust: DeriveTrust, drafts: DraftStore | None = None,
@@ -185,6 +215,7 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
                                                         secrets_file.with_name(
                                                             "artifacts.json")),
                                     sources=sources, scrub=scrubber.add_permanent)
+        runner.lock_files = curated_lock_files()
         orchestrator = orchestrator or runner
         bridge_events = bridge_events or runner
     registry = ConnectorService(store, derive_trust=derive_trust, orchestrator=orchestrator,

@@ -1,0 +1,34 @@
+# Curated catalog entry (PLAN M4, ADR 0052). Trust `curated` comes from this path +
+# the release digests, never from this file. Review record: everything.catalog.yaml.
+schema: selfmcp.connector/v1
+id: everything
+title: Everything (test server)
+description: 'The MCP reference test server: echo, add, sample resources and prompts.'
+version: 2025.8.18
+source:
+  kind: npm
+  identifier: '@modelcontextprotocol/server-everything'
+  version: 2025.8.18
+  lock: everything.lock
+  runtime_hint: npx
+transport: stdio
+run:
+  mode: on_demand
+  limits:
+    memory_mb: 160
+    cpus: 0.5
+    pids: 64
+  idle_stop_min: 15
+effects:
+  read:
+  - echo
+  - add
+  - longRunningOperation
+  - printEnv
+  - sampleLLM
+  - getTinyImage
+  - annotatedMessage
+  - getResourceReference
+tool_hints:
+  printEnv:
+    sensitive_output: true

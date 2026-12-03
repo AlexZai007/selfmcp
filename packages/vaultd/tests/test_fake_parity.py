@@ -9,7 +9,7 @@ import pytest
 
 from selfmcp_core.clock import FrozenClock
 from selfmcp_core.contracts.approvals import TOKEN_TTL, ApprovalTarget, ApprovalToken
-from selfmcp_core.contracts.vault import bind_target
+from selfmcp_core.contracts.vault import bind_target, policy_target
 from selfmcp_core.testing.m3_fakes import FakeAuthenticator, FakeVault
 from selfmcp_vaultd.testing import SoftPasskey, make_engine, nonces, running_vaultd
 
@@ -74,6 +74,25 @@ async def scenario(app, approve, key, clock, password) -> list:
     await step("unpin bad password", app.passkey_unpin(cid, password=password + "x"))
     await step("totp_set without proof", app.totp_set("JBSWY3DPEHPK3PXP" * 2, "000000"))
     await step("policy off without password", app.set_policy(max_unlock_s=0))
+    await step("policy shorter, no proof", app.set_policy(relock_after_s=86400))
+    await step("policy longer, no proof", app.set_policy(relock_after_s=2 * 86400))
+    await step("policy longer lifetime, no proof", app.set_policy(max_unlock_s=60 * 86400))
+    await step("policy longer, approval for other values", app.set_policy(
+        relock_after_s=2 * 86400,
+        approval=approve("vault.policy", policy_target(3 * 86400, None))))
+    await step("policy longer, other action", app.set_policy(
+        relock_after_s=2 * 86400,
+        approval=approve("vault.reveal", policy_target(2 * 86400, None))))
+    await step("policy longer, bad password", app.set_policy(
+        relock_after_s=2 * 86400, password=password + "x"))
+    token = approve("vault.policy", policy_target(2 * 86400, None))
+    await step("policy longer, approval", app.set_policy(relock_after_s=2 * 86400,
+                                                         approval=token))
+    await step("policy approval replay", app.set_policy(relock_after_s=3 * 86400,
+                                                        approval=token))
+    await step("policy longer, password", app.set_policy(relock_after_s=7 * 86400,
+                                                         password=password))
+    log.append(("policy", (await app.status()).relock_after_s))
     await step("policy too long", app.set_policy(max_unlock_s=10**12))
     await step("worker touch", worker.touch())
     token = approve("vault.reveal", t)
@@ -183,3 +202,14 @@ async def test_fake_and_real_vault_agree(password):
     assert len(fake_log) == len(real_log) > 40
     for f, r in zip(fake_log, real_log, strict=True):
         assert f == r, (f, r)
+    # ADR 0051: a longer timer needs the owner, a shorter one does not
+    got = {e[0]: e[1] for e in real_log if e[0].startswith("policy")}
+    assert got["policy shorter, no proof"] == "ok"
+    for name in ("policy longer, no proof", "policy longer lifetime, no proof",
+                 "policy longer, bad password"):
+        assert got[name] == "bad_credentials", name
+    assert got["policy longer, approval for other values"] not in ("ok", "bad_credentials")
+    assert got["policy longer, other action"] not in ("ok", "bad_credentials")
+    assert got["policy longer, approval"] == got["policy longer, password"] == "ok"
+    assert got["policy approval replay"] not in ("ok", "bad_credentials")
+    assert ("policy", 7 * 86400) in real_log

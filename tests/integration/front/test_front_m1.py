@@ -67,7 +67,8 @@ async def clean_db(db_settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Se
         monkeypatch.setenv(f"SELFMCP_{k}_STORE", "postgres")
     engine = create_engine(db_settings)
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE tool_catalog, upstream CASCADE"))
+        # pins are scored from call history: other suites leave tool_call rows behind
+        await conn.execute(text("TRUNCATE tool_catalog, upstream, tool_call CASCADE"))
         await conn.execute(text("UPDATE catalog_state SET version = 0, capability_map = '', "
                                 "pins_published_at = NULL WHERE id = 1"))
     await engine.dispose()
@@ -129,7 +130,7 @@ async def test_front_on_real_catalog_tiering_and_gateway(clean_db: Settings,
                     async for _ in sub:
                         break
             listed = [t.name for t in (await modern.list_tools()).tools]
-            assert {"notes_search", "notes_read", "notes_write"} <= set(listed[7:])
+            assert {"notes_search", "notes_read", "notes_write"} <= set(listed[7:]), listed
 
             r = await modern.call_tool("search_tools", {"query": "видео"})
             assert "media__veo_create" in [t["name"] for t in r.structured_content["tools"]]

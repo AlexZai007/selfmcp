@@ -208,10 +208,11 @@ def test_presets_and_expansion():
     assert sc.preset_of(sc.PRESETS["read-only"]) == "read-only"
     assert sc.preset_of({"tools"}) == "custom"
     full = sc.expand(sc.PRESETS["full"])
-    assert not full & {"admin", "device:facts"}
+    assert not full & {"admin", "device:facts", "git"}
     assert {"connectors:write", "msg:read", "vault:use", "vault:reveal"} <= sc.expand({"mcp"})
     assert sc.PRESETS["read-only"] == {"notes:read", "tools:read"}
-    assert set(sc.GRANULAR) | {"mcp", "admin", "device:facts"} == sc.ALL_SCOPES
+    # M4 adds ``git`` (ADR 0050): a solo scope like device:facts, never in ``mcp``
+    assert set(sc.GRANULAR) | {"mcp", "admin", "device:facts", "git"} == sc.ALL_SCOPES
 
 
 def test_grant_rules():

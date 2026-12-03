@@ -1,0 +1,24 @@
+# Curated catalog entry (PLAN M4, ADR 0052). Trust `curated` comes from this path +
+# the release digests, never from this file. Review record: calculator.catalog.yaml.
+schema: selfmcp.connector/v1
+id: calculator
+title: Calculator
+description: Evaluate arithmetic expressions exactly; no network, no data.
+version: 0.2.0
+source:
+  kind: pypi
+  identifier: mcp-server-calculator
+  version: 0.2.0
+  lock: calculator.lock
+  runtime_hint: uvx
+transport: stdio
+run:
+  mode: on_demand
+  limits:
+    memory_mb: 160
+    cpus: 0.5
+    pids: 64
+  idle_stop_min: 15
+effects:
+  read:
+  - calculate

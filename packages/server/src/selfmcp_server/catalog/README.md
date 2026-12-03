@@ -1,27 +1,28 @@
-# catalog (WS3)
+# catalog (WS3, M4 WS-Catalog)
 
-Purpose: the tool catalog (ARCH §3.2, §3.8). Stores every upstream tool under a stable
-exposed name, derives tags, keeps the capability map, searches in RU/EN, resolves loose names.
+Purpose: the tool catalog (ARCH §3.2, §3.8, §4.4). Stable exposed names, RU/EN tags and
+search, capability map, loose-name resolution; M4: curated entries, registry snapshot,
+poisoning quarantine, definition pinning, bulk effects review, `catalog_annotate`, LLM
+tagging and the semantic re-rank flag (ADR 0013, 0050, 0052).
 
 Interface: slot `catalog` = `PgCatalogStore` (`MemoryCatalogStore` with `SELFMCP_USE_FAKES=1`),
-both `CatalogBase` (`core.py`):
-- `sync_upstream(upstream_id, ns, tools, kind=)` -> `CatalogDiff`; bumps `catalog_state.version`,
-  regenerates the map and publishes `catalog_changed` only when something changed.
-- `search(query, upstream=, limit=, principal=)`, `resolve(raw, principal=)` (exact ->
-  prefix/dotted -> case -> native -> fuzzy, else candidates; repairs only onto tools the
-  principal may see, F1), `get`, `active`, `capability_map`, `version`.
-- `apply_pins`, `set_manual_pin`, `scores` (used by tiering).
-Files: `synonyms.py` + `/catalog/synonyms.yaml` (concept thesaurus, RU/EN, >=500 pairs),
-`tags.py` (stemming, tags = vocabulary labels only), `search.py` (in-process index),
-`capability_map.py` (template-only map, <=1000 chars), `purpose.py`, `defhash.py`,
-`fixtures.py` (300-tool synthetic catalog with traps), `store.py`, `memory.py`.
-Builtin providers are synced by the gateway registry; this module does it only when no
-`upstreams` slot exists. Settings: `SELFMCP_CATALOG_*`; synonyms path
-`SELFMCP_CATALOG_SYNONYMS_PATH` (default: packaged copy of repo `catalog/synonyms.yaml`; edit
-the repo file and copy it into this folder, a test checks they match; prod/fakevps refuse
-to start without it). Re-sync never releases `quarantined`/`changed` rows and never lowers
-`sensitive_output` (M3, ADR 0041: needs `msg:read`, taints the session).
-Design notes: `docs/decisions/0013-ws1-ws3-front-catalog-tiering.md`.
+both `CatalogBase` (`core.py`): `sync_upstream` -> `CatalogDiff` (bumps the version, map,
+`catalog_changed`); `search`, `resolve` (F1), `get`, `active`, `capability_map`, pins.
+Non-builtin upstreams (`kind=None` = guarded): a poisoning hit -> `quarantined`, a changed
+`def_hash` -> `changed`; hidden until `release_tool()` (quarantined: passkey token);
+`held()`, `hold_detail()`, `rescan()`, `on_hold` (outside the lock). Never re-released by sync.
+M4 files: `poisoning.py` (rules; corpus `/catalog/poisoning/corpus.yaml`), `curated.py`
+(`FileCuratedCatalog` over `/catalog/connectors`, `python -m ...curated check|resolve`),
+`registry.py` (`import_snapshot`, offline/HTTP sources, `PgRegistrySnapshots`),
+`effects.py` (`PgEffectsReview`, panel route `add_panel_routes`), `annotate.py`
+(`AnnotateProvider`, `PgAnnotations`), `tagger.py` (`HttpTagger`, `tag_upstream`),
+`semantic.py` (`SemanticSettings`, `HttpEmbedder`, `rerank`).
+M1 files: `synonyms.py` + `/catalog/synonyms.yaml` (thesaurus; packaged copy must match),
+`tags.py`, `search.py`, `capability_map.py`, `purpose.py`, `defhash.py`, `fixtures.py`.
+Settings: `SELFMCP_CATALOG_*`, `SELFMCP_REGISTRY_*` (off by default), `SELFMCP_SEMANTIC_*`.
+Not wired yet (ADR 0052 "Not done"): Inbox for held tools, annotate provider, registry job,
+curated tags on sync, `rerank` in `search`.
 
-Test: `uv run pytest packages/server/tests/catalog -q` (memory; `-m perf` for p95 < 50 ms);
-Postgres cases run with `SELFMCP_TEST_DATABASE_URL=postgresql://selfmcp:selfmcp@127.0.0.1:55432/selfmcp`.
+Test: `uv run pytest packages/server/tests/catalog -q` (`-m perf` for p95 < 50 ms); Postgres
+cases need `SELFMCP_TEST_DATABASE_URL=postgresql://selfmcp:selfmcp@127.0.0.1:55432/selfmcp`;
+M4 acceptance: `uv run pytest tests/integration/catalog -m m4 -q`.

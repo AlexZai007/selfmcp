@@ -40,3 +40,18 @@ def inbox_question_id() -> str:
 
 def inbox_notice_id() -> str:
     return new_id("n")
+
+
+# ---- M4 (ADR 0050)
+
+def file_id() -> str:
+    """Files store id; matches ``contracts.files.FILE_ID_RE``."""
+    return new_id("f", 16)
+
+
+def registry_snapshot_id() -> str:
+    return new_id("rs")
+
+
+def annotation_id() -> str:
+    return new_id("an")

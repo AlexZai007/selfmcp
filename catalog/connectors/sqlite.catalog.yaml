@@ -1,0 +1,84 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: sqlite
+title: SQLite
+reviewed_at: ''
+server_json_lossless: true
+summary_words:
+- database
+- sql
+- sqlite
+- tables
+tools:
+- name: read_query
+  effect: read
+  tags_en:
+  - sql query
+  - select
+  - read database
+  - query data
+  tags_ru:
+  - запрос к базе
+  - выборка
+  - прочитать базу
+  - запрос данных
+- name: write_query
+  effect: write
+  tags_en:
+  - sql update
+  - insert rows
+  - change database
+  - delete rows
+  tags_ru:
+  - изменить базу
+  - вставить строки
+  - обновить данные
+  - удалить строки
+- name: create_table
+  effect: write
+  tags_en:
+  - create table
+  - new table
+  - schema
+  - database
+  tags_ru:
+  - создать таблицу
+  - новая таблица
+  - схема
+  - база данных
+- name: list_tables
+  effect: read
+  tags_en:
+  - list tables
+  - tables
+  - schema
+  - database
+  tags_ru:
+  - список таблиц
+  - таблицы
+  - схема
+  - база данных
+- name: describe_table
+  effect: read
+  tags_en:
+  - describe table
+  - columns
+  - schema
+  - table structure
+  tags_ru:
+  - описание таблицы
+  - столбцы
+  - схема
+  - структура таблицы
+- name: append_insight
+  effect: write
+  tags_en:
+  - add insight
+  - memo
+  - business insight
+  - note
+  tags_ru:
+  - добавить вывод
+  - заметка
+  - бизнес вывод
+  - запись

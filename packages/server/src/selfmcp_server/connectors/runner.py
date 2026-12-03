@@ -132,15 +132,43 @@ class ArtifactIndex:
             got = self._load().get(pin)
         return got if isinstance(got, dict) else None
 
-    def put(self, pin: str, *, artifact: str | None, image: str | None) -> None:
+    def put(self, pin: str, *, artifact: str | None, image: str | None,
+            launcher: str | None = None) -> None:
         with self._lock:
             data = self._load()
-            data[pin] = {"artifact": artifact, "image": image}
+            data[pin] = {"artifact": artifact, "image": image, "launcher": launcher}
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=1, sort_keys=True), "utf-8")
             os.chmod(tmp, 0o600)
             os.replace(tmp, self.path)
+
+    def put_build(self, connector_id: str, context_sha256: str, *, pin: str,
+                  image: str) -> None:
+        """An approved Dockerfile build: the image under its pin, and the pin under the
+        source it was built from (read by ``RunnerOrchestrator.install``)."""
+        self.put(pin, artifact=None, image=image)
+        with self._lock:
+            data = self._load()
+            data[build_key(connector_id, context_sha256)] = {"artifact": None, "image": image,
+                                                             "pin": pin}
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=1, sort_keys=True), "utf-8")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self.path)
+
+
+def build_key(connector_id: str, context_sha256: str) -> str:
+    """Index key of an approved Dockerfile build of one source (ADR 0057)."""
+    return f"build:{connector_id}:{context_sha256}"
+
+
+def build_context_sha(spec: Mapping[str, Any]) -> str:
+    """What a Dockerfile build was approved over: the local tarball sha256, or the git
+    url + commit (the same value the builder binds into the approval target)."""
+    if spec.get("source_sha256"):
+        return str(spec["source_sha256"])
+    return hashlib.sha256(f"{spec.get('url')}#{spec.get('commit')}".encode()).hexdigest()
 
 
 class LocalSources:
@@ -202,8 +230,12 @@ def _host(url: str | None) -> str | None:
     return f"{parts.hostname}:{parts.port}" if parts.port else parts.hostname
 
 
-def install_spec(manifest: Mapping[str, Any], sources: LocalSources) -> dict[str, Any]:
-    """Approved manifest -> ``InstallSpec`` body (validated again by the orchestrator)."""
+def install_spec(manifest: Mapping[str, Any], sources: LocalSources,
+                 files: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Approved manifest -> ``InstallSpec`` body (validated again by the orchestrator).
+    ``files``: lockfiles of an npm/pypi install (the curated entry's resolved lock).
+    ``build: dockerfile`` gives the fetch-only spec: without ``build_approval`` the
+    orchestrator only fetches the source and returns its Dockerfile (ADR 0057)."""
     src = manifest.get("source") or {}
     kind = src.get("kind")
     cid = manifest["id"]
@@ -211,17 +243,15 @@ def install_spec(manifest: Mapping[str, Any], sources: LocalSources) -> dict[str
     if kind == "npm":
         return {"kind": "npm", "connector": cid, "identifier": src["identifier"],
                 "version": src.get("version"), "registry_url": src.get("registry_base_url"),
-                "allow_scripts": scripts,
+                "allow_scripts": scripts, "files": dict(files or {}),
                 "hosts": [h for h in [_host(src.get("registry_base_url"))] if h]}
     if kind == "pypi":
         return {"kind": "pypi", "connector": cid, "identifier": src["identifier"],
                 "version": src.get("version"), "index_url": src.get("registry_base_url"),
-                "allow_scripts": scripts,
+                "allow_scripts": scripts, "files": dict(files or {}),
                 "hosts": [h for h in [_host(src.get("registry_base_url"))] if h]}
     if kind == "git":
         build = src.get("build") or "python"
-        if build == "dockerfile":
-            raise RunnerError("Dockerfile builds arrive in M4")
         return {"kind": "git", "connector": cid, "url": src["url"], "commit": src.get("commit"),
                 "build": build, "allow_scripts": scripts,
                 "hosts": [h for h in [_host(src.get("url"))] if h]}
@@ -231,8 +261,6 @@ def install_spec(manifest: Mapping[str, Any], sources: LocalSources) -> dict[str
         return {"kind": "oci", "connector": cid, "image": ref}
     if kind == "local":
         build = src.get("build") or "python"
-        if build == "dockerfile":
-            raise RunnerError("Dockerfile builds arrive in M4")
         data = sources.pack(str(src["path"]))
         digest = hashlib.sha256(data).hexdigest()
         if src.get("sha256") and src["sha256"] != digest:
@@ -289,12 +317,38 @@ class RunnerOrchestrator:
         self._inflight: dict[str, dict[int, OnElicit | None]] = {}
         self._tool_ids: deque[int] = deque(maxlen=2048)  # recent ``tools/call`` request ids
         self.unrouted_questions = 0
+        # curated entry -> its resolved lockfiles (``InstallSpec.files``); set by the module
+        self.lock_files: Callable[[Mapping[str, Any]], Mapping[str, str]] | None = None
+        # owner-approved third-party OCI hosts (``registry.allow``); set by the scaffold
+        # module (ADR 0057)
+        self.approved_registries: Callable[[], Awaitable[list[str]]] | None = None
+
+    async def _oci_hosts(self, image: str) -> list[str]:
+        if self.approved_registries is None or not image:
+            return []
+        from selfmcp_core.contracts.scaffold import oci_registry
+
+        host = oci_registry(image)
+        return [host] if host in await self.approved_registries() else []
 
     # ---- lifecycle port
     async def install(self, instance_id: str, manifest: Mapping[str, Any]) -> str:
         from selfmcp_orchestrator.models import InstallSpec
 
-        spec = InstallSpec.model_validate(install_spec(manifest, self.sources))
+        files = self.lock_files(manifest) if self.lock_files is not None else None
+        body = install_spec(manifest, self.sources, files)
+        if body.get("build") == "dockerfile":
+            # built only by `selfmcp connector build` after the owner approved the
+            # Dockerfile (connector.build); the install picks up that image by its pin
+            got = self.index.get(build_key(str(manifest["id"]), build_context_sha(body)))
+            if not got or not got.get("image") or not got.get("pin"):
+                raise RunnerError("no approved image built from this source yet: run "
+                                  f"`selfmcp connector build {manifest['id']}`, then "
+                                  "retry the install")
+            return str(got["pin"])
+        if body["kind"] == "oci":
+            body["approved_registries"] = await self._oci_hosts(str(body.get("image") or ""))
+        spec = InstallSpec.model_validate(body)
         res = await self.api.install(spec)
         deadline = time.monotonic() + self.install_timeout_s
         while res.state in ("queued", "running"):
@@ -304,7 +358,8 @@ class RunnerOrchestrator:
         if res.state != "done" or not res.pin:
             msg = default_scrubber.scrub(str(res.error or "install failed"))[:500]
             raise RunnerError(f"install failed: {msg}")
-        self.index.put(res.pin, artifact=res.artifact, image=res.image)
+        self.index.put(res.pin, artifact=res.artifact, image=res.image,
+                       launcher=getattr(res, "launcher", None))
         return str(res.pin)
 
     async def run_spec(self, instance_id: str) -> Any:
@@ -315,9 +370,12 @@ class RunnerOrchestrator:
         if art is None:
             raise RunnerError("the approved artifact is not installed on this server "
                               "(selfmcp connector retry-install)")
+        image = art.get("image")
+        approved = await self._oci_hosts(image) if image and "@" in image else []
         try:
             return run_spec(rec.manifest, instance=instance_id, artifact=art.get("artifact"),
-                            image=art.get("image"), config=rec.config, secrets=rec.secrets)
+                            image=image, config=rec.config, secrets=rec.secrets,
+                            launcher=art.get("launcher"), approved_registries=approved)
         except (MappingError, ValueError) as exc:
             raise RunnerError(f"cannot build the run: {default_scrubber.scrub(str(exc))[:300]}"
                               ) from None

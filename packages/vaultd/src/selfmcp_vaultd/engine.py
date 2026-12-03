@@ -43,6 +43,8 @@ from selfmcp_core.contracts.vault import (
     VaultUninitialized,
     bind_target,
     check_role,
+    policy_target,
+    policy_widens,
 )
 from selfmcp_vaultd import crypto
 from selfmcp_vaultd.crypto import CryptoError, KdfParams, Key
@@ -365,7 +367,7 @@ class Engine:
 
     def rpc_set_policy(self, role: str, relock_after_s: int | None = None,
                        max_unlock_s: int | None = None,
-                       password: str | None = None) -> dict[str, Any]:
+                       password: str | None = None, approval: Any = None) -> dict[str, Any]:
         # Everything is validated before anything is saved: a value the clock arithmetic
         # cannot carry must never reach ``vault_meta``.
         for name, value in (("relock_after_s", relock_after_s), ("max_unlock_s", max_unlock_s)):
@@ -373,11 +375,21 @@ class Engine:
             if value is not None and not off and (
                     not _is_int(value) or not MIN_RELOCK_S <= value <= MAX_RELOCK_S):
                 raise VaultInvalidParams(f"{name} out of range (1 h - 90 d)")
+        v: Verified | None = None
         if max_unlock_s == 0 and self.meta.max_unlock_s != 0:
             # Switching the absolute limit off is the owner's call, not the app's.
             if password is None:
                 raise VaultBadCredentials("switching the absolute limit off needs the password")
             self._vk_from_password(_str(password, "password"))
+        elif policy_widens(relock_after_s, max_unlock_s,
+                           current_relock_s=self.meta.relock_after_s,
+                           current_max_s=self.meta.max_unlock_s):
+            # Keeping secrets unlocked longer is a widening (ADR 0051): the app's say-so is
+            # not enough, only the password or an approval for exactly these values.
+            v = self._owner_proof(password, approval, "vault.policy",
+                                  policy_target(relock_after_s, max_unlock_s))
+        if v is not None:
+            self._commit(v)
         if relock_after_s is not None:
             self.meta.relock_after_s = relock_after_s
         if max_unlock_s is not None:

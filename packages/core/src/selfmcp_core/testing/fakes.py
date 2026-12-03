@@ -74,6 +74,24 @@ from selfmcp_core.testing.m3_fakes import (
     FakeVault,
     fake_totp,
 )
+from selfmcp_core.testing.m4_fakes import (
+    ApprovalRequired,
+    FakeAnnotations,
+    FakeCuratedCatalog,
+    FakeEffectsReview,
+    FakeEmbedder,
+    FakeFileStore,
+    FakeImageBuilder,
+    FakePreReceive,
+    FakeProfileStore,
+    FakeRegistrySnapshots,
+    FakeRegistrySource,
+    FakeSandbox,
+    FakeScaffold,
+    FakeSkillStore,
+    FakeTagger,
+    curated_entry,
+)
 
 SERVICE_TOOLS = ("overview", "search_tools", "get_tool", "call_tool", "connect", "status",
                  "get_skill")
@@ -236,7 +254,8 @@ class FakeCatalogStore:
         return entry
 
     async def sync_upstream(self, upstream_id: str, namespace: str,
-                            tools: list[ToolDef]) -> CatalogDiff:
+                            tools: list[ToolDef], *, kind: str | None = None
+                            ) -> CatalogDiff:
         diff = CatalogDiff(upstream_id=upstream_id)
         seen: set[str] = set()
         for t in tools:
@@ -595,8 +614,24 @@ class FakeServices:
     inbox: FakeInbox = field(default_factory=FakeInbox)
     taint: FakeTaint = field(default_factory=FakeTaint)
     panel_sessions: FakePanelSessions = field(default_factory=FakePanelSessions)
+    # M4 (ADR 0050). ``skills`` shares ``applicability``; ``profile_store`` is the M4 profile
+    # (``profile`` stays the M1 ``StaticProfile`` for existing callers).
+    curated: FakeCuratedCatalog = field(default_factory=FakeCuratedCatalog)
+    registry_source: FakeRegistrySource = field(default_factory=FakeRegistrySource)
+    registry_snapshots: FakeRegistrySnapshots = field(default_factory=FakeRegistrySnapshots)
+    effects_review: FakeEffectsReview = field(default_factory=FakeEffectsReview)
+    annotations: FakeAnnotations = field(default_factory=FakeAnnotations)
+    embedder: FakeEmbedder = field(default_factory=FakeEmbedder)
+    tagger: FakeTagger = field(default_factory=FakeTagger)
+    skills: FakeSkillStore = field(init=False)
+    profile_store: FakeProfileStore = field(default_factory=FakeProfileStore)
+    files: FakeFileStore = field(default_factory=FakeFileStore)
+    pre_receive: FakePreReceive = field(default_factory=FakePreReceive)
+    scaffold: FakeScaffold = field(default_factory=FakeScaffold)
+    image_builder: FakeImageBuilder = field(default_factory=FakeImageBuilder)
 
     def __post_init__(self) -> None:
+        self.skills = FakeSkillStore(self.applicability)
         self.approvals.add_passkey(self.passkey)
         self.vault.state.passkeys.setdefault(
             self.passkey.credential_id, (self.passkey.public_key, self.passkey.label))
@@ -618,9 +653,11 @@ class FakeServices:
 
 __all__ = [
     "SERVICE_TOOLS",
+    "ApprovalRequired",
     "AutoOutbox",
     "DictSecretResolver",
     "DictSecretSink",
+    "FakeAnnotations",
     "FakeApplicability",
     "FakeApprovals",
     "FakeAuthenticator",
@@ -629,12 +666,25 @@ __all__ = [
     "FakeConnectorEvents",
     "FakeConnectorProvider",
     "FakeConnectorRegistry",
+    "FakeCuratedCatalog",
     "FakeDeviceRegistry",
     "FakeDispatcher",
+    "FakeEffectsReview",
+    "FakeEmbedder",
+    "FakeFileStore",
+    "FakeImageBuilder",
     "FakeInbox",
     "FakeManifest",
     "FakePanelSessions",
+    "FakePreReceive",
+    "FakeProfileStore",
+    "FakeRegistrySnapshots",
+    "FakeRegistrySource",
+    "FakeSandbox",
+    "FakeScaffold",
     "FakeServices",
+    "FakeSkillStore",
+    "FakeTagger",
     "FakeTaint",
     "FakeTiering",
     "FakeUpstreamRegistry",
@@ -644,6 +694,7 @@ __all__ = [
     "StaticToolProvider",
     "call_context",
     "clean_facts",
+    "curated_entry",
     "def_hash",
     "device_view",
     "fake_manifest",

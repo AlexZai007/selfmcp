@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block main %}
+<link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
+<p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a>{% for c in crumbs %} / <a href="/notes/tree/{{ c.href }}">{{ v(c.name) }}</a>{% endfor %}</p>
+<h1>{{ v(note.path) }}</h1>
+<p><a href="/notes/edit/{{ note.path | urlencode }}">{{ t("notes_web.edit") }}</a> · <a href="/notes/history/{{ note.path | urlencode }}">{{ t("notes_web.history") }}</a></p>
+{% if note.ai_hidden %}<p class="warn">{{ t("notes_web.ai_hidden_note") }}</p>{% endif %}
+{% if front %}<details><summary>{{ t("notes_web.front_matter") }}</summary><pre>{{ front }}</pre></details>{% endif %}
+<article class="card note" data-v>{{ html }}</article>
+<section class="card">
+<h2>{{ t("notes_web.backlinks") }}</h2>
+{% if backlinks %}<ul class="plain">{% for b in backlinks %}<li><a href="/notes/view/{{ b | urlencode }}">{{ v(b) }}</a></li>{% endfor %}</ul>{% else %}<p class="muted">{{ t("notes_web.no_backlinks") }}</p>{% endif %}
+</section>
+{% endblock %}

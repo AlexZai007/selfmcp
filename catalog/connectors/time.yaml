@@ -1,0 +1,29 @@
+# Curated catalog entry (PLAN M4, ADR 0052). Trust `curated` comes from this path +
+# the release digests, never from this file. Review record: time.catalog.yaml.
+schema: selfmcp.connector/v1
+id: time
+title: Time
+description: Current time and time zone conversion; no network.
+version: 2025.8.4
+source:
+  kind: pypi
+  identifier: mcp-server-time
+  version: 2025.8.4
+  lock: time.lock
+  runtime_hint: uvx
+transport: stdio
+entrypoint:
+  args:
+  - --local-timezone
+  - UTC
+run:
+  mode: on_demand
+  limits:
+    memory_mb: 160
+    cpus: 0.5
+    pids: 64
+  idle_stop_min: 15
+effects:
+  read:
+  - get_current_time
+  - convert_time

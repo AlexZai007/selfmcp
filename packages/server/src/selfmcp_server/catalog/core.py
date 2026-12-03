@@ -105,6 +105,13 @@ class EntryFields:
     secret_slots: list[str]
     search_doc: str
     sensitive_output: bool = False  # manifest hint: needs ``msg:read``, taints the session
+    # M4 (WS-Catalog): ``quarantined`` on a poisoning hit, ``changed`` when a pinned
+    # definition changed; both hidden from search and calls until the owner releases them
+    status: str = "active"
+    hold_reason: str | None = None  # core-written (rule names), never upstream text
+    # what the owner had accepted before a ``changed`` hold (description, def_hash), so the
+    # release screen can show the difference; None for new tools
+    held_previous: dict[str, Any] | None = None
 
 
 def entry_fields(tool: ToolDef, namespace: str, thesaurus: Thesaurus) -> EntryFields:
@@ -128,19 +135,107 @@ def entry_fields(tool: ToolDef, namespace: str, thesaurus: Thesaurus) -> EntryFi
     )
 
 
+# (tool, names of other upstreams' tools) -> quarantine reason or None (catalog/poisoning.py)
+Scanner = Callable[[ToolDef, Iterable[str]], "str | None"]
+HELD_STATUSES = frozenset({"quarantined", "changed"})
+
+
+@dataclass(frozen=True)
+class HeldTool:
+    """A tool the sync put on hold; the owner releases it (``release_tool``)."""
+
+    upstream_id: str
+    exposed_name: str
+    status: str  # quarantined | changed
+    reason: str
+
+
+HoldCallback = Callable[[list[HeldTool]], Awaitable[None]]
+
+# Releasing a ``quarantined`` tool raises trust over a scan hit: it needs a passkey approval
+# for exactly this row and definition (ARCH §4.4 "until approved"). ``changed`` holds are
+# released by the owner from the panel session alone (nothing was flagged).
+RELEASE_ACTION = "connector.update"
+
+
+def release_target(exposed_name: str, def_hash: str) -> str:
+    return f"catalog:release:{exposed_name}:{def_hash[:16]}"
+
+
+class ReleaseNeedsApproval(PermissionError):
+    """A quarantined tool was released without a passkey approval for it: nothing changed."""
+
+    def __init__(self, target: str) -> None:
+        super().__init__("releasing a quarantined tool needs a passkey approval")
+        self.target = target
+
+
+def check_release(status: str, exposed_name: str, def_hash: str, approval: Any) -> None:
+    if status != "quarantined":
+        return
+    from selfmcp_core.contracts.approvals import ApprovalToken
+
+    target = release_target(exposed_name, def_hash)
+    if not isinstance(approval, ApprovalToken) or approval.method != "passkey" \
+            or not approval.covers(RELEASE_ACTION, target):  # type: ignore[arg-type]
+        raise ReleaseNeedsApproval(target)
+
+
+@dataclass(frozen=True)
+class HoldDetail:
+    """What the release screen shows: the core-written reason, and for a ``changed`` hold
+    the description the owner had accepted before (upstream text, shown as data only)."""
+
+    exposed_name: str
+    status: str
+    reason: str
+    description: str
+    def_hash: str
+    previous_description: str | None = None
+    previous_def_hash: str | None = None
+
+
 @dataclass
 class SyncPlan:
     insert: list[tuple[str, EntryFields]] = field(default_factory=list)  # (exposed, fields)
     update: list[tuple[CatalogEntry, EntryFields]] = field(default_factory=list)
     gone: list[CatalogEntry] = field(default_factory=list)
+    held: list[HeldTool] = field(default_factory=list)
     diff: CatalogDiff | None = None
 
 
 def plan_sync(upstream_id: str, namespace: str, tools: Iterable[ToolDef],
               existing: Iterable[CatalogEntry], taken: set[str],
-              thesaurus: Thesaurus) -> SyncPlan:
-    """Diff the upstream's reported tools against its rows. ``taken`` = all exposed names."""
+              thesaurus: Thesaurus, *, scan: Scanner | None = None,
+              other_tools: Iterable[str] = (), pin_changes: bool = False) -> SyncPlan:
+    """Diff the upstream's reported tools against its rows. ``taken`` = all exposed names.
+
+    ``scan`` (poisoning, ARCH §4.4) runs on every new or changed definition: a hit holds
+    the tool as ``quarantined``. ``pin_changes`` (definition pinning, S5; every upstream
+    that is not builtin): a changed ``def_hash`` holds the tool as ``changed``."""
+    tools = list(tools)
+    # a name this upstream reports itself is a sibling, not a cross-tool reference: a
+    # second instance of the same connector ("use read_text_file instead") is not held
+    own = {t.name for t in tools}
+    others = [o for o in other_tools if o not in own]
+
+    def hold(f: EntryFields, exposed: str, *, changed: bool) -> None:
+        reason = scan(tool_by_name[f.name], others) if scan is not None else None
+        if reason:
+            f.status, f.hold_reason = "quarantined", reason
+        elif changed and pin_changes:
+            f.status, f.hold_reason = "changed", "definition changed"
+        if f.status != "active" and changed and exposed in prev:
+            f.held_previous = prev[exposed]
+        if f.status != "active":
+            plan.held.append(HeldTool(upstream_id, exposed, f.status, f.hold_reason or ""))
+
+    tool_by_name: dict[str, ToolDef] = {}
+    for t in tools:
+        tool_by_name.setdefault(t.name, t)
     by_name = {e.name: e for e in existing}
+    prev = {e.exposed_name: {"description": e.description, "def_hash": e.def_hash}
+            for e in by_name.values() if e.def_hash}
     plan = SyncPlan(diff=CatalogDiff(upstream_id=upstream_id))
     assert plan.diff is not None
     seen: set[str] = set()
@@ -153,9 +248,11 @@ def plan_sync(upstream_id: str, namespace: str, tools: Iterable[ToolDef],
         if old is None:
             exp = make_exposed_name(namespace, tool.name, taken=taken)
             taken.add(exp)
+            hold(f, exp, changed=False)
             plan.insert.append((exp, f))
             plan.diff.added.append(exp)
         elif old.status == "gone":  # came back: same row, same exposed name
+            hold(f, old.exposed_name, changed=bool(old.def_hash) and old.def_hash != f.def_hash)
             plan.update.append((old, f))
             plan.diff.added.append(old.exposed_name)
         elif old.status != "active":
@@ -163,6 +260,7 @@ def plan_sync(upstream_id: str, namespace: str, tools: Iterable[ToolDef],
             # and never rewrites what was reviewed (M3 definition pinning decides updates).
             plan.diff.unchanged += 1
         elif old.def_hash != f.def_hash:
+            hold(f, old.exposed_name, changed=True)
             plan.update.append((old, f))
             plan.diff.changed.append(old.exposed_name)
         else:
@@ -177,7 +275,8 @@ def plan_sync(upstream_id: str, namespace: str, tools: Iterable[ToolDef],
 def apply_fields(e: CatalogEntry, f: EntryFields) -> CatalogEntry:
     return replace(e, name=f.name, description=f.description, purpose_line=f.purpose_line,
                    input_schema=f.input_schema, effect=f.effect,  # type: ignore[arg-type]
-                   tags_en=f.tags_en, tags_ru=f.tags_ru, status="active", def_hash=f.def_hash,
+                   tags_en=f.tags_en, tags_ru=f.tags_ru, status=f.status,  # type: ignore[arg-type]
+                   def_hash=f.def_hash,
                    long_running=f.long_running, secret_slots=f.secret_slots,
                    # raise-only: a re-list or an update never lowers it (ARCH §4.10)
                    sensitive_output=e.sensitive_output or f.sensitive_output)
@@ -208,13 +307,23 @@ class CatalogBase:
         self._events = events or (lambda: None)
         self.direct_names: DirectNames | None = None  # installed by tiering
         self._lock = asyncio.Lock()
+        # M4 (WS-Catalog): poisoning scan + definition pinning for non-builtin upstreams;
+        # ``on_hold`` files an Inbox notice (set by the app; None in bare tests).
+        from selfmcp_server.catalog.poisoning import PoisonScanner
+
+        self.scanner: Scanner | None = PoisonScanner()
+        self.on_hold: HoldCallback | None = None
 
     # ---- to implement
     async def snapshot(self) -> Snapshot:
         raise NotImplementedError
 
     async def sync_upstream(self, upstream_id: str, namespace: str, tools: list[ToolDef],
-                            *, kind: str = "builtin") -> CatalogDiff:
+                            *, kind: str | None = None) -> CatalogDiff:
+        """``kind``: the upstream's kind. The scan and definition pinning are off only for
+        ``builtin``; ``None`` takes the kind already recorded for the upstream and, for an
+        unknown upstream, a guarded one (fail closed: a caller that forgets the kind never
+        turns guarding off)."""
         raise NotImplementedError
 
     async def apply_pins(self, auto: set[str] | None, scores: dict[str, float],
@@ -228,6 +337,34 @@ class CatalogBase:
     async def ensure_upstream(self, upstream_id: str, namespace: str,
                               kind: str = "builtin") -> None:
         return None
+
+    async def release_tool(self, exposed_name: str, *, actor: str,
+                           approval: Any | None = None) -> bool:
+        """Owner released a ``quarantined``/``changed`` tool: it becomes ``active`` with
+        the definition it was held with. False when there is no such held tool. A
+        ``quarantined`` one needs a passkey ``approval`` for ``release_target`` (else
+        ``ReleaseNeedsApproval``); the caller (panel confirm) consumes it."""
+        raise NotImplementedError
+
+    async def hold_detail(self, exposed_name: str) -> HoldDetail | None:
+        raise NotImplementedError
+
+    async def rescan(self) -> list[HeldTool]:
+        """One-off scan of every active tool of a non-builtin upstream (rows synced before
+        the scan existed, or before a rule was added): hits become ``quarantined``. Run at
+        startup / after an upgrade; idempotent."""
+        raise NotImplementedError
+
+    async def held(self) -> list[CatalogEntry]:
+        """Tools waiting for the owner (``quarantined`` / ``changed``)."""
+        return [e for e in (await self.snapshot()).entries if e.status in HELD_STATUSES]
+
+    async def _report_held(self, held: list[HeldTool]) -> None:
+        if held and self.on_hold is not None:
+            try:
+                await self.on_hold(held)
+            except Exception:
+                log.exception("catalog hold notice failed")
 
     # ---- helpers
     def _index(self, snap: Snapshot) -> SearchIndex:

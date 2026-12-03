@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block main %}
+<link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
+<h1>{{ t("notes_web.heading") }}</h1>
+<p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a>{% for c in crumbs %} / <a href="/notes/tree/{{ c.href }}">{{ v(c.name) }}</a>{% endfor %}</p>
+<p><a href="/notes/new?folder={{ folder | urlencode }}">{{ t("notes_web.new") }}</a> · <a href="/notes/history/{{ folder | urlencode }}">{{ t("notes_web.history") }}</a></p>
+{% if not entries %}<p class="muted">{{ t("notes_web.empty") }}</p>{% endif %}
+<ul class="tree">
+{% for e in entries %}
+<li>{% if e.is_dir %}<span class="tag">{{ t("notes_web.folder") }}</span> <a href="/notes/tree/{{ e.path | urlencode }}">{{ v(e.name) }}</a>{% else %}<a href="/notes/view/{{ e.path | urlencode }}">{{ v(e.name) }}</a>{% endif %}{% if e.ai_hidden %} <span class="tag">{{ t("notes_web.ai_hidden") }}</span>{% endif %}</li>
+{% endfor %}
+</ul>
+{% endblock %}

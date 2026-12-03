@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("notes_web.history_title") }}</h1>
+<p><code>{{ path or "/" }}</code></p>
+{% if not commits %}<p class="muted">{{ t("notes_web.no_history") }}</p>{% endif %}
+<ul class="plain">
+{% for c in commits %}
+<li><a href="/notes/commit/{{ c.sha }}"><code>{{ c.sha[:10] }}</code></a> {{ dt(c.at) }} · {{ v(c.message) }} · {{ t("notes_web.commit_by") }} {{ v(c.author) }}</li>
+{% endfor %}
+</ul>
+{% endblock %}

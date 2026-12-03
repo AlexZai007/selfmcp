@@ -10,7 +10,14 @@ from selfmcp_core.db.models.auth import (
 )
 from selfmcp_core.db.models.base import Base
 from selfmcp_core.db.models.calllog import ToolCall
-from selfmcp_core.db.models.catalog import CatalogState, ToolCatalog, Upstream
+from selfmcp_core.db.models.catalog import (
+    CatalogAnnotationRow,
+    CatalogState,
+    RegistryEntryRow,
+    RegistrySnapshotRow,
+    ToolCatalog,
+    Upstream,
+)
 from selfmcp_core.db.models.connectors import (
     Connector,
     ConnectorAudit,
@@ -18,6 +25,12 @@ from selfmcp_core.db.models.connectors import (
     ConnectorSource,
     ConnectorUpdate,
     NotificationRuleRow,
+)
+from selfmcp_core.db.models.content import (
+    FileRow,
+    OciRegistryAllow,
+    ScaffoldProjectRow,
+    ScaffoldTestRunRow,
 )
 from selfmcp_core.db.models.devices import Device, DeviceFactRow
 from selfmcp_core.db.models.gateway import Job, OutboxDraft
@@ -34,10 +47,45 @@ from selfmcp_core.db.models.settings import SettingRow
 from selfmcp_core.db.models.vault import Passkey, VaultBlob, VaultItem, VaultMeta, VaultSlot
 
 __all__ = [
-    "ApprovalRow", "AuthCode", "AuthEvent", "Base", "CatalogState", "ClientConnection",
-    "ConnectionNetwork", "Connector", "ConnectorAudit", "ConnectorEventRow", "ConnectorSource",
-    "ConnectorUpdate", "Device", "DeviceFactRow", "InboxItemRow", "Job", "NoteChunk",
-    "NotificationRuleRow", "OAuthClient", "OutboxDraft", "Owner", "PanelSessionRow", "Passkey",
-    "PushSubscription", "SettingRow", "Token", "ToolCall", "ToolCatalog", "Upstream",
-    "UpstreamOAuthState", "VaultBlob", "VaultItem", "VaultMeta", "VaultSlot",
+    "ApprovalRow",
+    "AuthCode",
+    "AuthEvent",
+    "Base",
+    "CatalogAnnotationRow",
+    "CatalogState",
+    "ClientConnection",
+    "ConnectionNetwork",
+    "Connector",
+    "ConnectorAudit",
+    "ConnectorEventRow",
+    "ConnectorSource",
+    "ConnectorUpdate",
+    "Device",
+    "DeviceFactRow",
+    "FileRow",
+    "InboxItemRow",
+    "Job",
+    "NoteChunk",
+    "NotificationRuleRow",
+    "OAuthClient",
+    "OciRegistryAllow",
+    "OutboxDraft",
+    "Owner",
+    "PanelSessionRow",
+    "Passkey",
+    "PushSubscription",
+    "RegistryEntryRow",
+    "RegistrySnapshotRow",
+    "ScaffoldProjectRow",
+    "ScaffoldTestRunRow",
+    "SettingRow",
+    "Token",
+    "ToolCall",
+    "ToolCatalog",
+    "Upstream",
+    "UpstreamOAuthState",
+    "VaultBlob",
+    "VaultItem",
+    "VaultMeta",
+    "VaultSlot",
 ]

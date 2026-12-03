@@ -19,6 +19,7 @@ COPY packages/core/pyproject.toml packages/core/pyproject.toml
 COPY packages/server/pyproject.toml packages/server/pyproject.toml
 COPY packages/orchestrator/pyproject.toml packages/orchestrator/pyproject.toml
 COPY packages/vaultd/pyproject.toml packages/vaultd/pyproject.toml
+COPY packages/embedder/pyproject.toml packages/embedder/pyproject.toml
 COPY packages/installer/pyproject.toml packages/installer/pyproject.toml
 COPY packages/eval/pyproject.toml packages/eval/pyproject.toml
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -27,6 +28,7 @@ COPY packages/core packages/core
 COPY packages/server packages/server
 COPY packages/orchestrator packages/orchestrator
 COPY packages/vaultd packages/vaultd
+COPY packages/embedder packages/embedder
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --package selfmcp-server
 
@@ -37,6 +39,10 @@ RUN apt-get update \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin selfmcp \
  && mkdir -p /data && chown selfmcp:selfmcp /data
 COPY --from=build /opt/venv /opt/venv
+# Curated catalog entries (M4, ADR 0052). Trust `curated` needs release digests from
+# `curated check --digests`, which refuses while any lock is a stub or an entry is
+# unreviewed (ADR 0058), so no digests are written yet and no entry gets `curated` trust.
+COPY catalog /app/catalog
 ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 SELFMCP_DATA_DIR=/data \
     SELFMCP_HOST=0.0.0.0 SELFMCP_PORT=8000 SELFMCP_ENV=prod
 USER selfmcp

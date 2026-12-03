@@ -24,7 +24,7 @@ fails when they differ. Decisions: [ADR 0040](../decisions/0040-ws-m3-foundation
 | `unlock` | app | initialized | `password?`, `prf?`, `credential_id?`, `recovery_phrase?` | `VaultStatus` | — |
 | `lock` | app | none | `reason` | `VaultStatus` | — |
 | `touch` | app | none | — | `VaultStatus` | — |
-| `set_policy` | app | unlocked | `relock_after_s?`, `max_unlock_s?`, `password?` | `VaultStatus` | — |
+| `set_policy` | app | unlocked | `relock_after_s?`, `max_unlock_s?`, `password?`, `approval?` | `VaultStatus` | vault.policy |
 | `change_password` | app | unlocked | `old`, `new`, `drop_wraps?` | `{prf_passkeys,recovery}` | — |
 | `passkey_pin` | app | initialized | `credential_id`, `public_key`, `sign_count`, `label`, `password?`, `approval?` | `{pinned}` | passkey.add |
 | `passkey_unpin` | app | unlocked | `credential_id`, `password?`, `approval?` | `{pinned}` | passkey.remove |

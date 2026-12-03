@@ -5,7 +5,8 @@ Pure and deterministic: parsing + the curated catalog + a cached registry snapsh
 in by the caller. This module never opens a connection; network probes run only on the
 owner's review screen (``Inference.review_probes`` says which).
 
-Closed grammar: ``npx [-y]``, ``uvx``, ``python -m <pypi name>``, ``docker run <image>``.
+Closed grammar: ``npx [-y]``, ``uvx``, ``python -m <pypi name>``, ``docker run <image>``,
+and from M4 ``pnpm dlx``, ``bunx`` (npm) and ``pipx run`` (PyPI) (``M4_LAUNCHERS``).
 Shells are rejected; other commands are device capabilities or unsupported.
 
 Secrets are detected by name and value. From the **model** channel their values are
@@ -36,6 +37,7 @@ from selfmcp_core.connectors.secretscan import (
 )
 from selfmcp_core.connectors.serverjson import ServerJsonImport, from_server_json
 from selfmcp_core.connectors.supersedes import SupersedeMatch, SupersedesIndex
+from selfmcp_core.contracts.scaffold import M4_LAUNCHERS
 from selfmcp_core.contracts.types import InputChannel
 
 Outcome = Literal["draft", "device_capability", "superseded", "unsupported", "rejected"]
@@ -48,7 +50,7 @@ SHELLS = frozenset({"bash", "sh", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "
                     "sudo", "su", "eval", "exec", "xargs", "nohup"})
 INTERPRETERS = frozenset({"node", "deno", "bun", "ruby", "perl", "php", "java", "go",
                           "dotnet", "python", "python3", "uv", "npm", "cargo"})
-LATER = {"pnpm": "dlx", "bunx": "", "pipx": "run", "yarn": "dlx"}
+LATER = {"yarn": "dlx"}  # recognised, not runnable (not in the closed grammar)
 GIT_HOSTS = frozenset({"github.com", "gitlab.com"})
 _REGISTRY_NAME = re.compile(r"^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+/[a-zA-Z0-9._-]+$")
 _LOCAL_PATH = re.compile(r"^(?:~|\.{1,2}/|/|[A-Za-z]:[\\/]|\\\\)")
@@ -568,7 +570,8 @@ def _command(ctx: _Ctx, argv: list[str], env: Mapping[str, str],
     if base in SHELLS:
         return _fail("rejected", "unknown", f"{base}: shell commands are never runnable on "
                      "the server", name)
-    if ("/" in cmd or "\\" in cmd) and base not in ("npx", "uvx", "docker"):
+    if ("/" in cmd or "\\" in cmd) and base not in ("npx", "uvx", "docker", "pnpm", "bunx",
+                                                    "pipx"):
         return _fail("device_capability", "unknown",
                      "runs a local program; it stays on this device", name)
     if base in ("npx", "npx.cmd"):
@@ -596,8 +599,20 @@ def _command(ctx: _Ctx, argv: list[str], env: Mapping[str, str],
         if not rest or rest[0] != "run":
             return _fail("unsupported", "oci", "only `docker run <image>` is supported", name)
         return _docker(ctx, rest[1:], env, name)
+    m4 = _m4_launcher(base, rest)
+    if m4 is not None:
+        launcher, kind, rest = m4
+        if rest and rest[0].startswith("-"):
+            return _fail("unsupported", kind,
+                         f"{launcher} option {_opt(rest[0])} is not supported", name)
+        if not rest:
+            return _fail("unsupported", kind, f"{launcher} without a package", name)
+        return _package(ctx, kind, rest[0], rest[1:], env, name,
+                        [f"launched with `{launcher}`; installed from {kind} like "
+                         f"`{'npx' if kind == 'npm' else 'uvx'}`"])
     if base in LATER and (not LATER[base] or (rest and rest[0] == LATER[base])):
-        return _fail("unsupported", "unknown", f"{base} {LATER[base]} arrives in M4", name)
+        return _fail("unsupported", "unknown",
+                     f"{base} {LATER[base]} is not a supported launcher", name)
     if base in INTERPRETERS:
         if any(_LOCAL_PATH.match(a) or a.endswith((".js", ".py", ".ts", ".mjs")) for a in rest):
             return _fail("device_capability", "unknown",
@@ -606,6 +621,22 @@ def _command(ctx: _Ctx, argv: list[str], env: Mapping[str, str],
     if len(argv) == 1:
         return _bare(ctx, cmd, name)
     return _fail("unsupported", "unknown", f"{_cmd(base)}: not a supported launcher", name)
+
+
+def _m4_launcher(base: str, rest: list[str]
+                 ) -> tuple[str, Literal["npm", "pypi"], list[str]] | None:
+    """``pnpm dlx``, ``bunx``, ``pipx run`` (ARCH §4.14, ADR 0050 #12): launcher name, the
+    registry it installs from and the words after it."""
+    base = base.removesuffix(".cmd").removesuffix(".exe")
+    for launcher, kind in M4_LAUNCHERS.items():
+        head, _, sub = launcher.partition(" ")
+        if base != head:
+            continue
+        if not sub:
+            return launcher, kind, rest
+        if rest and rest[0] == sub:
+            return launcher, kind, rest[1:]
+    return None
 
 
 def _cmd(base: str) -> str:

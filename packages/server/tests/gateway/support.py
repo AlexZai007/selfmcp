@@ -64,7 +64,8 @@ class PgTestCatalog:
             sensitive_output=bool(r.sensitive_output))
 
     async def sync_upstream(self, upstream_id: str, namespace: str,
-                            tools: list[ToolDef]) -> CatalogDiff:
+                            tools: list[ToolDef], *, kind: str | None = None
+                            ) -> CatalogDiff:
         diff = CatalogDiff(upstream_id=upstream_id)
         async with self._engine().begin() as conn:
             old = {r.name: r for r in (await conn.execute(

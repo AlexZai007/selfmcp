@@ -152,6 +152,8 @@ class FileCatalog:
         if not self.root.is_dir():
             return out
         for path in sorted(self.root.glob("*.yaml")):
+            if path.name.endswith(".catalog.yaml"):  # review records (ADR 0052), not entries
+                continue
             try:
                 doc = yaml.safe_load(path.read_text(encoding="utf-8"))
             except (OSError, yaml.YAMLError):

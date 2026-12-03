@@ -14,6 +14,7 @@ dependencies = [
     "selfmcp-bridge",
     "selfmcp-egress-proxy",
     "selfmcp-vaultd",
+    "selfmcp-embedder",
 ]
 
 [tool.uv]
@@ -24,7 +25,7 @@ default-groups = ["dev", "connectors"]
 members = [
     "packages/core", "packages/server", "packages/installer", "packages/eval",
     "packages/connector-sdk", "packages/orchestrator", "packages/bridge",
-    "packages/egress-proxy", "packages/vaultd",
+    "packages/egress-proxy", "packages/vaultd", "packages/embedder",
 ]
 # Connectors carry their own pyproject + uv.lock (manifest `source.lock`, ARCH §4.4) and are
 # built in the install container, so they are not workspace members.
@@ -40,6 +41,7 @@ selfmcp-orchestrator = { workspace = true }
 selfmcp-bridge = { workspace = true }
 selfmcp-egress-proxy = { workspace = true }
 selfmcp-vaultd = { workspace = true }
+selfmcp-embedder = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -80,7 +82,7 @@ ignore = ["S101", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.isort]
 known-first-party = ["selfmcp_core", "selfmcp_server", "selfmcp_installer", "selfmcp_eval",
                      "selfmcp_connector_sdk", "selfmcp_orchestrator", "selfmcp_bridge",
-                     "selfmcp_egress_proxy", "selfmcp_vaultd"]
+                     "selfmcp_egress_proxy", "selfmcp_vaultd", "selfmcp_embedder"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
@@ -95,6 +97,7 @@ mypy_path = [
     "packages/bridge/src",
     "packages/egress-proxy/src",
     "packages/vaultd/src",
+    "packages/embedder/src",
 ]
 explicit_package_bases = true
 exclude = ['/tests/', '/migrations/versions/']
@@ -104,7 +107,8 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 module = ["asyncpg.*", "procrastinate.*", "asyncssh.*", "pyotp.*", "snowballstemmer.*", "jsonschema.*",
-          "aioimaplib.*", "nacl.*", "mnemonic.*", "playwright.*"]
+          "aioimaplib.*", "nacl.*", "mnemonic.*", "playwright.*", "nh3.*", "onnxruntime.*",
+          "tokenizers.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
@@ -121,6 +125,13 @@ markers = [
     "m2a: milestone M2a (identity + connector core) tests",
     "m2b: milestone M2b (Telegram, notify, relay, export) tests",
     "m3: milestone M3 (vault, approvals, panel core) tests",
+    "m4: milestone M4 (catalog, search, content, scaffold, sources) tests",
+    "curated: curated catalog entries + registry snapshot (M4)",
+    "semantic: embedder / LLM tagging against fakes (M4)",
+    "skills: skills + profile modules (M4)",
+    "files: files store, notes viewer, owner git remote (M4)",
+    "scaffold: AI-scaffold tools, connector push, image builds, OCI registries (M4)",
+    "live: needs a real third-party account (B5); skipped unless SELFMCP_LIVE=1",
     "vault: vaultd / vault module tests",
     "approvals: approval factor tests (passkey, TOTP, CSRF)",
     "panel: panel screens",

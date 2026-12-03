@@ -7,11 +7,13 @@ and one line ``SELFMCP_INSTALL_RESULT {...}`` with the pin and the lockfile text
 
 Package code never runs here unless the owner approved install scripts:
 npm uses ``--ignore-scripts``, pip-style installs use ``--only-binary :all:`` (no sdist
-builds). No Dockerfile builds (M4).
+builds). ``build: dockerfile`` (M4) only fetches the source and reports the Dockerfile as
+the lock; the orchestrator runs rootless BuildKit after the owner approved it (ADR 0057).
 """
 
 from __future__ import annotations
 
+import configparser
 import hashlib
 import json
 import os
@@ -81,7 +83,10 @@ def pip_install(dest: Path, spec: dict[str, Any], requirements: Path) -> Path:
     venv = APP / "venv"
     sh("uv", "venv", "--python", sys.executable, str(venv), env=env)
     binary = [] if spec.get("allow_scripts") else ["--only-binary", ":all:"]
-    hashes = ["--require-hashes"] if "--hash=" in requirements.read_text() else []
+    text = requirements.read_text()
+    # an `ai` source always installs with --require-hashes (its requirements are checked
+    # to carry hashes when written, ADR 0057); others when the lock carries them
+    hashes = ["--require-hashes"] if "--hash=" in text or spec.get("trust") == "ai" else []
     sh("uv", "pip", "install", "--python", str(venv / "bin" / "python"), *binary, *hashes,
        "-r", str(requirements), env=env, cwd=dest)
     lock = dest / "requirements.lock"
@@ -116,8 +121,75 @@ def install_pypi(spec: dict[str, Any]) -> tuple[Path, str]:
     return pip_install(dest, spec, req), f"pypi:{spec['identifier']}=={spec['version']}"
 
 
+def _norm(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def pick_launcher(package: str, names: list[str]) -> str | None:
+    """The program a package without ``entrypoint.command`` runs (npx/uvx rule): its only
+    bin / console script, else the one named like the package (unscoped)."""
+    names = sorted({n for n in names if re.fullmatch(r"[A-Za-z0-9._@+-]{1,128}", n)})
+    want = package.rsplit("/", 1)[-1]
+    if len(names) == 1:
+        return names[0]
+    for n in names:
+        if n == want or _norm(n) == _norm(want):
+            return n
+    return None
+
+
+def npm_launcher(dest: Path, identifier: str) -> str | None:
+    try:
+        pkg = json.loads((dest / "node_modules" / identifier / "package.json").read_text())
+    except (OSError, ValueError):
+        return None
+    bins = pkg.get("bin")
+    if isinstance(bins, str):
+        return pick_launcher(identifier, [str(pkg.get("name") or identifier).rsplit("/", 1)[-1]])
+    return pick_launcher(identifier, list(bins)) if isinstance(bins, dict) else None
+
+
+def pypi_launcher(venv: Path, identifier: str) -> str | None:
+    for info in sorted(venv.glob("lib/python*/site-packages/*.dist-info")):
+        try:
+            meta = (info / "METADATA").read_text(errors="replace")
+        except OSError:
+            continue
+        name = next((ln[5:].strip() for ln in meta.splitlines() if ln.startswith("Name:")), "")
+        if _norm(name) != _norm(identifier):
+            continue
+        ep = configparser.ConfigParser(delimiters=("=",), interpolation=None)
+        ep.optionxform = str  # type: ignore[assignment,method-assign]
+        try:
+            ep.read_string((info / "entry_points.txt").read_text())
+        except (OSError, configparser.Error):
+            return None
+        names = list(ep["console_scripts"]) if ep.has_section("console_scripts") else []
+        return pick_launcher(identifier, names)
+    return None
+
+
+DOCKERFILE_RE = re.compile(r"^(?!/)(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9._/-]{1,200}$")
+
+
+def dockerfile_of(src: Path, spec: dict[str, Any]) -> Path:
+    """The Dockerfile of a ``build: dockerfile`` source, read but never run here."""
+    rel = str(spec.get("dockerfile") or "Dockerfile")
+    if not DOCKERFILE_RE.match(rel):
+        raise InstallError("dockerfile must be a relative path inside the source")
+    path = src / rel
+    real = path.resolve()
+    if src.resolve() not in real.parents or path.is_symlink() or not path.is_file():
+        raise InstallError(f"no Dockerfile at {rel}")
+    if path.stat().st_size > 256 * 1024:
+        raise InstallError("Dockerfile larger than 256 KiB")
+    return path
+
+
 def build_source(src: Path, spec: dict[str, Any]) -> Path:
     build = spec.get("build")
+    if build == "dockerfile":
+        return dockerfile_of(src, spec)
     if build == "node":
         if not (src / "package-lock.json").exists():
             raise InstallError("node build needs package-lock.json")
@@ -179,9 +251,14 @@ def run(spec: dict[str, Any]) -> dict[str, Any]:
     lock, base_pin = handlers[kind](spec)
     lock_text = lock.read_text() if lock.exists() else ""
     lock_sha = hashlib.sha256(lock_text.encode()).hexdigest()
+    launcher = None  # the default command of a package without entrypoint.command
+    if kind == "npm":
+        launcher = npm_launcher(APP / "pkg", str(spec["identifier"]))
+    elif kind == "pypi":
+        launcher = pypi_launcher(APP / "venv", str(spec["identifier"]))
     return {"pin": f"{base_pin}+lock:{lock_sha}", "lock_name": lock.name,
             "lock_sha256": lock_sha, "lock_text": lock_text[:LOCK_TEXT_MAX],
-            "lock_truncated": len(lock_text) > LOCK_TEXT_MAX}
+            "lock_truncated": len(lock_text) > LOCK_TEXT_MAX, "launcher": launcher}
 
 
 def main() -> None:

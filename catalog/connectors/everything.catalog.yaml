@@ -1,0 +1,109 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: everything
+title: Everything (test server)
+reviewed_at: ''
+server_json_lossless: true
+summary_words:
+- test
+- echo
+- demo
+- reference
+tools:
+- name: echo
+  effect: read
+  tags_en:
+  - echo
+  - repeat text
+  - test
+  - ping
+  tags_ru:
+  - эхо
+  - повторить текст
+  - тест
+  - проверка
+- name: add
+  effect: read
+  tags_en:
+  - add numbers
+  - sum
+  - math
+  - test
+  tags_ru:
+  - сложить числа
+  - сумма
+  - математика
+  - тест
+- name: longRunningOperation
+  effect: read
+  tags_en:
+  - long task
+  - progress
+  - slow operation
+  - test
+  tags_ru:
+  - долгая задача
+  - прогресс
+  - медленная операция
+  - тест
+- name: printEnv
+  effect: read
+  tags_en:
+  - environment
+  - env variables
+  - debug
+  - test
+  tags_ru:
+  - окружение
+  - переменные среды
+  - отладка
+  - тест
+  sensitive_output: true
+- name: sampleLLM
+  effect: read
+  tags_en:
+  - sampling
+  - ask model
+  - llm
+  - test
+  tags_ru:
+  - сэмплинг
+  - спросить модель
+  - языковая модель
+  - тест
+- name: getTinyImage
+  effect: read
+  tags_en:
+  - image
+  - picture
+  - sample image
+  - test
+  tags_ru:
+  - картинка
+  - изображение
+  - пример картинки
+  - тест
+- name: annotatedMessage
+  effect: read
+  tags_en:
+  - annotations
+  - message
+  - sample
+  - test
+  tags_ru:
+  - аннотации
+  - сообщение
+  - пример
+  - тест
+- name: getResourceReference
+  effect: read
+  tags_en:
+  - resource
+  - reference
+  - sample
+  - test
+  tags_ru:
+  - ресурс
+  - ссылка
+  - пример
+  - тест

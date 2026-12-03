@@ -24,6 +24,16 @@ KEY_RE = re.compile(r"^[0-9a-f]{16,64}$")
 LABEL = r"(?!-)[a-z0-9-]{1,63}(?<!-)"
 HOST_RE = re.compile(rf"^(\*\.)?{LABEL}(\.{LABEL})*(:\d{{1,5}})?$")
 VOLUME_PATH_PREFIXES = ("/var/lib/", "/data/")
+# A locally built image (Dockerfile build, M4): Docker's content-addressed image id.
+IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+DOCKERFILE_RE = re.compile(r"^(?!/)(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9._/-]{1,200}$")
+BUILD_TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+BUILD_ARG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+# Scaffold sandbox (``connectors_test``) hard caps (ADR 0020 #36 / contracts.scaffold).
+SANDBOX_TIMEOUT_CAP_S = 120
+SANDBOX_MEMORY_CAP_MB = 256
+SANDBOX_SOURCE_MAX = 8 * 1024 * 1024  # base64 of a <= 5 MiB project
 # Env names the orchestrator sets itself; a spec may never override them.
 RESERVED_ENV = frozenset({"HOME", "PATH", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy",
                           "https_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY",
@@ -38,12 +48,25 @@ RunMode = Literal["on_demand", "service"]
 EgressMode = Literal["none", "allow", "public"]
 Runtime = Literal["python", "node", "oci"]
 InstallKind = Literal["npm", "pypi", "git", "local", "oci"]
+SourceTrust = Literal["first_party", "curated", "community", "user", "ai"]
 RunnerState = Literal["starting", "running", "stopping", "stopped", "backoff", "error",
                       "needs_start"]
 
 TMPFS_DEFAULT_MB = 64
 TMPFS_CAP_MB = 256
 ON_DEMAND_DEFAULT = (160, 0.5, 128)
+
+
+def registry_hosts(v: tuple[str, ...]) -> tuple[str, ...]:
+    out = []
+    for h in v[:32]:
+        h = h.strip().lower()
+        if not HOST_RE.match(h) or h.startswith("*."):
+            raise ValueError(f"not a registry host: {h!r}")
+        out.append(h)
+    if len(v) > 32:
+        raise ValueError("at most 32 approved registries")
+    return tuple(out)
 
 
 class Strict(BaseModel):
@@ -144,6 +167,7 @@ class RunSpec(Strict):
     runtime: Runtime
     artifact: str | None = None          # install key (python/node)
     image: str | None = None             # oci: the pinned digest ref from the install
+    approved_registries: tuple[str, ...] = ()  # oci: owner-approved third-party registries
     command: tuple[str, ...] = Field(min_length=1, max_length=64)
     env: dict[str, str] = Field(default_factory=dict)
     # M2a stub (ARCH §4.11): resolved secret env values travel in the request over the core
@@ -166,6 +190,11 @@ class RunSpec(Strict):
     @classmethod
     def _conn(cls, v: str) -> str:
         return _connector(v)
+
+    @field_validator("approved_registries")
+    @classmethod
+    def _registries(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        return registry_hosts(v)
 
     @field_validator("artifact")
     @classmethod
@@ -205,8 +234,10 @@ class RunSpec(Strict):
     @model_validator(mode="after")
     def _consistent(self) -> RunSpec:
         if self.runtime == "oci":
-            if not self.image or "@sha256:" not in self.image:
-                raise ValueError("oci runtime needs an image pinned by digest")
+            if not self.image or not ("@sha256:" in self.image
+                                      or IMAGE_ID_RE.match(self.image)):
+                raise ValueError("oci runtime needs an image pinned by digest (or the id of "
+                                 "an image built here)")
         elif not self.artifact:
             raise ValueError("python/node runtime needs an artifact key")
         if self.event_types and self.mode != "service":
@@ -231,13 +262,27 @@ class InstallSpec(Strict):
     index_url: str | None = None        # pypi index (pypiserver in tests)
     url: str | None = None              # git
     commit: str | None = None           # git, full SHA
-    build: Literal["python", "node"] | None = None   # git/local
+    build: Literal["python", "node", "dockerfile"] | None = None   # git/local
     source_b64: str | None = Field(None, repr=False, max_length=40 * 1024 * 1024)  # local
     source_sha256: str | None = None
     image: str | None = None            # oci: repo@sha256:... or repo:tag (resolved)
     files: dict[str, str] = Field(default_factory=dict)   # lockfiles for npm/pypi
     allow_scripts: bool = False         # owner-approved install scripts (never for `ai`)
     hosts: tuple[str, ...] = ()         # registry / git hosts the install may reach
+    # Derived trust of the source as core sees it; the orchestrator refuses what an ``ai``
+    # source may never do (install scripts, Dockerfile builds), defence in depth.
+    trust: SourceTrust | None = None
+    # oci: third-party registry hosts the owner approved (``registry.allow``, ADR 0057).
+    approved_registries: tuple[str, ...] = ()
+    # build=dockerfile (M4): without ``build_approval`` the install only fetches the source
+    # and returns the Dockerfile (lock_text) for the owner to read; with it, the Dockerfile
+    # must hash to ``dockerfile_sha256`` and BuildKit (rootless) builds the image.
+    dockerfile: str = "Dockerfile"
+    build_target: str | None = None
+    build_args: dict[str, str] = Field(default_factory=dict)
+    build_approval: str | None = Field(None, max_length=128)
+    dockerfile_sha256: str | None = None
+    build_hosts: tuple[str, ...] = ()   # registries BuildKit pulls base images from
 
     @field_validator("connector")
     @classmethod
@@ -253,10 +298,40 @@ class InstallSpec(Strict):
             raise ValueError("git url must be http(s):// or ssh:// with a host name")
         return v
 
-    @field_validator("hosts")
+    @field_validator("hosts", "build_hosts")
     @classmethod
     def _hosts(cls, v: tuple[str, ...]) -> tuple[str, ...]:
         return Network(egress="allow", hosts=v).hosts
+
+    @field_validator("approved_registries")
+    @classmethod
+    def _registries(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        return registry_hosts(v)
+
+    @field_validator("dockerfile")
+    @classmethod
+    def _dockerfile(cls, v: str) -> str:
+        if not DOCKERFILE_RE.match(v):
+            raise ValueError("dockerfile must be a relative path inside the source")
+        return v
+
+    @field_validator("build_target")
+    @classmethod
+    def _target(cls, v: str | None) -> str | None:
+        if v is not None and not BUILD_TARGET_RE.match(v):
+            raise ValueError("bad build target")
+        return v
+
+    @field_validator("build_args")
+    @classmethod
+    def _build_args(cls, v: dict[str, str]) -> dict[str, str]:
+        if len(v) > 32:
+            raise ValueError("at most 32 build args")
+        for k, val in v.items():
+            if not BUILD_ARG_RE.match(k) or len(val) > 1024 or "\x00" in val \
+                    or "\n" in val:
+                raise ValueError(f"build arg not allowed: {k}")
+        return v
 
     @field_validator("files")
     @classmethod
@@ -281,7 +356,45 @@ class InstallSpec(Strict):
             raise ValueError("local needs source_b64, source_sha256 and build")
         if k == "oci" and not self.image:
             raise ValueError("oci needs image")
+        if self.trust == "ai" and self.allow_scripts:
+            raise ValueError("install scripts are never allowed for ai sources")
+        if self.build == "dockerfile":
+            if k not in ("git", "local"):
+                raise ValueError("Dockerfile builds take a git or local source")
+            if self.trust in (None, "ai"):
+                raise ValueError("Dockerfile builds need a known trust and never run for ai "
+                                 "sources")
+            if self.build_approval and not SHA256_RE.match(self.dockerfile_sha256 or ""):
+                raise ValueError("an approved build names the approved Dockerfile sha256")
+        elif self.build_approval or self.dockerfile_sha256 or self.build_args \
+                or self.build_target or self.build_hosts:
+            raise ValueError("build options need build=dockerfile")
         return self
+
+
+class SandboxSpec(Strict):
+    """``connectors_test``: run a scaffolded project's tests with no network at all, in the
+    language's sandbox image (template dependencies baked in), as uid 10001."""
+
+    language: Literal["python", "node"]
+    source_b64: str = Field(repr=False, max_length=SANDBOX_SOURCE_MAX)  # tar.gz of the project
+    source_sha256: str
+    timeout_s: int = Field(SANDBOX_TIMEOUT_CAP_S, ge=5, le=SANDBOX_TIMEOUT_CAP_S)
+    memory_mb: int = Field(SANDBOX_MEMORY_CAP_MB, ge=64, le=SANDBOX_MEMORY_CAP_MB)
+
+    @field_validator("source_sha256")
+    @classmethod
+    def _sha(cls, v: str) -> str:
+        if not SHA256_RE.match(v):
+            raise ValueError("source_sha256 must be hex sha256")
+        return v
+
+
+class SandboxResult(BaseModel):
+    status: Literal["passed", "failed", "timeout", "error"]
+    log: str = ""
+    duration_ms: int = 0
+    exit_code: int | None = None
 
 
 class InstallResult(BaseModel):
@@ -295,6 +408,8 @@ class InstallResult(BaseModel):
     lock_name: str | None = None
     lock_sha256: str | None = None
     lock_text: str | None = None
+    # npm/pypi without entrypoint.command: the package's single bin / console script
+    launcher: str | None = Field(None, pattern=r"^[A-Za-z0-9._@+-]{1,128}$")
     error: str | None = None
     log: str = ""
 

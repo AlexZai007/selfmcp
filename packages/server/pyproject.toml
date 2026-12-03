@@ -10,6 +10,9 @@ dependencies = [
     "selfmcp-orchestrator",
     # vaultd client = the real SecretResolver/SecretSink (M3, ADR 0040)
     "selfmcp-vaultd",
+    # embedder wire schema for the semantic re-rank client (M4, ADR 0052); the model
+    # runtime stays the embedder's optional `model` extra
+    "selfmcp-embedder",
     # MCP SDK v2 (dual-era). Only mcp_front/sdk_adapter.py imports server internals.
     "mcp>=2.3,<3",
     "fastapi>=0.120",
@@ -28,6 +31,10 @@ dependencies = [
     "jinja2>=3.1",
     "pyyaml>=6.0",
     "snowballstemmer>=3.0",
+    # M4 (ADR 0050): notes web viewer renders Markdown with raw HTML off, then sanitises
+    # (defence in depth); the embedder client is httpx (above).
+    "markdown-it-py>=3.0",
+    "nh3>=0.2.20",
 ]
 
 [project.scripts]

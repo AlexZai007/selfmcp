@@ -116,7 +116,7 @@ def test_local_programs_are_device_capabilities(text):
 
 
 @pytest.mark.parametrize("text", [
-    "pnpm dlx example-mcp", "bunx example-mcp", "pipx run example-mcp", "deno run x",
+    "yarn dlx example-mcp", "pnpm example-mcp", "pipx install example-mcp", "deno run x",
     "npx --package=x y", "uvx --from x y", "docker compose up", "node", "example-mcp",
     "first\nsecond",
 ])

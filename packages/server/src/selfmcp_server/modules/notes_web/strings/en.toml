@@ -1,0 +1,52 @@
+# Notes viewer strings (merged over the panel table; keys under notes_web.* and flash.*).
+
+[nav]
+notes = "Notes"
+
+[notes_web]
+title = "Notes"
+heading = "Notes"
+root = "All notes"
+empty = "This folder has no notes yet."
+ai_hidden = "hidden from AI clients"
+ai_hidden_note = "AI clients cannot read this note (notes permissions). Only you see it here."
+new = "New note"
+new_title = "New note"
+path = "Path"
+path_hint = "Folder and name, for example AI/ideas.md"
+edit = "Edit"
+edit_title = "Edit note"
+history = "History"
+history_title = "History"
+save = "Save (one commit)"
+create = "Create (one commit)"
+cancel = "Cancel"
+backlinks = "Linked from"
+no_backlinks = "No other note links here."
+front_matter = "Front matter"
+commit_title = "Change"
+commit_by = "by"
+revert = "Revert this change"
+revert_confirm = "Undo this change with a new commit?"
+no_history = "No changes recorded yet."
+folder = "Folder"
+note = "Note"
+unavailable = "The notes module is not running."
+editor_note = "Plain Markdown. Saving makes one git commit you can revert from History."
+too_large_edit = "Notes larger than the form limit are edited through git or an AI client."
+
+[notes_web.error]
+invalid_path = "That path is not allowed (no hidden names, '..' or special characters)."
+not_found = "That note or change does not exist."
+not_text = "Only Markdown or text notes can be opened here."
+exists = "A note with that path already exists."
+conflict = "The note changed since you opened it. Your text was not saved; reopen the note and edit again."
+too_large = "That note is too large."
+git_error = "The change could not be committed. Nothing was saved."
+not_revertable = "This change cannot be reverted here (the first commit, a merge, or files outside notes)."
+
+[flash]
+note_saved = "Note saved."
+note_created = "Note created."
+note_reverted = "Change reverted."
+note_unchanged = "Nothing changed."

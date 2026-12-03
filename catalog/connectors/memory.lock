@@ -1,0 +1,8 @@
+# Unresolved lock stub: the exact package pin without the dependency tree.
+# `python -m selfmcp_server.catalog.curated resolve` (owner-run, network) fills it (ADR 0052).
+format: selfmcp.lock/v1
+ecosystem: npm
+package: '@modelcontextprotocol/server-memory'
+version: 2025.8.4
+resolved: false
+files: {}

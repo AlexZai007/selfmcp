@@ -669,8 +669,9 @@ def test_cli_approval_outside_dev_asks_for_an_authenticator_code(tmp_path, monke
 
 
 async def test_approve_page_marks_what_it_does_not_show() -> None:
-    """Through the approve-page subject: a long argument is cut with a count (never looks
-    complete), the recipient stays visible, and a hidden secret-shaped value is announced."""
+    """Through the approve-page subject: a long argument is clipped with the whole value
+    behind an expander (ADR 0051), the recipient stays visible, and a hidden secret-shaped
+    value is announced."""
     from selfmcp_server.modules.approvals.subjects import (
         CUT_WARNING,
         REDACTED_WARNING,
@@ -684,9 +685,11 @@ async def test_approve_page_marks_what_it_does_not_show() -> None:
     d = await r.draft({"to": "boss@example.test", "text": "hello " * 300 + planted},
                       tainted=True)
     page = await subject.load(d.id)
-    rows = dict(page.summary)
-    assert rows["to"] == "boss@example.test"
-    assert "more characters not shown" in rows["text"] and planted not in str(page.summary)
+    args = {a.name: a for a in page.args}
+    assert args["arg: to"].shown == "boss@example.test" and page.args[0].name == "arg: to"
+    text = args["arg: text"]
+    assert text.shown.endswith("…") and text.full is not None and text.size == len(text.full)
+    assert planted not in str(page.args) and planted not in str(page.summary)
     assert REDACTED_WARNING in page.warning and TAINTED_WARNING in page.warning
     assert CUT_WARNING not in page.warning  # the stored preview itself is complete
     plain = await subject.load((await r.draft({"to": "a", "text": "hi"})).id)

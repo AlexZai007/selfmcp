@@ -141,9 +141,11 @@ class VaultdClient:
 
     async def set_policy(self, *, relock_after_s: int | None = None,
                          max_unlock_s: int | None = None,
-                         password: str | None = None) -> VaultStatus:
+                         password: str | None = None,
+                         approval: ApprovalToken | None = None) -> VaultStatus:
         return status_from_wire(await self.call("set_policy", relock_after_s=relock_after_s,
-                                                max_unlock_s=max_unlock_s, password=password))
+                                                max_unlock_s=max_unlock_s, password=password,
+                                                approval=_wire(approval)))
 
     async def change_password(self, old: str, new: str, *,
                               drop_wraps: bool = False) -> Mapping[str, Any]:

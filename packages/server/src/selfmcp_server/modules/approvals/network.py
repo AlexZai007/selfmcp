@@ -282,6 +282,13 @@ class NetworkAwareVerifier:
     def __getattr__(self, name: str) -> Any:  # ``service``, ``registry``, ``resolve`` ...
         return getattr(self.inner, name)
 
+    def for_git(self) -> NetworkAwareVerifier:
+        """The notes git remote's verifier (accepts ``{git}`` tokens), still watched."""
+        inner_git = getattr(self.inner, "for_git", None)
+        if inner_git is None:
+            return self
+        return NetworkAwareVerifier(inner_git(), self.watch, self._ip, self._claim)
+
     async def verify_token(self, token: str) -> Any:
         at = await self.inner.verify_token(token)
         if at is None:

@@ -59,6 +59,22 @@ class Pending:
     approve_label: str = "Approve"
     can_reject: bool = True
     data: Any = field(default=None, repr=False, compare=False)  # subject's own record
+    # Model-written arguments of a draft: drawn under their own heading with a fixed
+    # prefix, never as ``summary`` rows, so a name cannot pass for a core label.
+    args: tuple[ArgRow, ...] = ()
+    args_note: str | None = None  # core-written, e.g. how many arguments are not shown
+
+
+@dataclass(frozen=True)
+class ArgRow:
+    """One argument as the approve page shows it: ``name`` and ``shown`` (the clipped
+    preview) are escaped plain text; ``full`` is the whole value behind an expander when
+    ``shown`` had to be clipped (``None`` when nothing more exists)."""
+
+    name: str
+    shown: str
+    full: str | None = None
+    size: int = 0  # characters in ``full``
 
 
 @dataclass(frozen=True)
@@ -199,31 +215,72 @@ def _who_rank(name: str) -> int:
     return _WHO.index(low) if low in _WHO else len(_WHO)
 
 
-def draft_rows(tool: str, preview: Any) -> tuple[tuple[tuple[str, str], ...], bool]:
-    """Summary rows of a draft, one per argument, each clipped on its own and marked when
-    clipped; ``cut`` is True when the stored preview itself was incomplete."""
+# Labels the page draws itself for a draft. An argument name never becomes one of these:
+# arguments are drawn apart, each with ``ARG_PREFIX``, and a name equal to a core label is
+# also marked, so "Tool: mail_send" written by a model cannot pass for the server's row.
+CORE_LABELS = frozenset({"tool", "effect", "preview", "not shown", "connector", "source",
+                         "network access", "requested by", "expires", "warning"})
+ARG_PREFIX = "arg: "
+RESERVED_MARK = " (written by the assistant)"
+MAX_ARG_FULL = 20_000  # behind the expander; the outbox stores no more than this anyway
+MAX_ARGS_FULL_TOTAL = 40_000  # all expanders of one page together
+
+
+def arg_label(name: str) -> str:
+    one = " ".join(clip(name, 40).split()) or "(no name)"
+    if one.lower().strip(" :") in CORE_LABELS:
+        one += RESERVED_MARK
+    return ARG_PREFIX + one
+
+
+def _arg_row(name: str, value: Any) -> ArgRow:
+    if isinstance(value, _Tail):
+        return ArgRow(arg_label(name), clip(str(value), MAX_ARG) + TAIL_MARK)
+    whole = clip(value, MAX_ARG_FULL, count=True)
+    if len(whole) <= MAX_ARG:
+        return ArgRow(arg_label(name), whole or "(empty)")
+    return ArgRow(arg_label(name), whole[:MAX_ARG - 1] + "…", full=whole, size=len(whole))
+
+
+def draft_rows(tool: str, preview: Any
+               ) -> tuple[tuple[tuple[str, str], ...], tuple[ArgRow, ...], str | None, bool]:
+    """``(core rows, argument rows, note, cut)`` of a draft. Core rows are server-written
+    labels only; each argument is clipped on its own, with the whole value behind an
+    expander; ``cut`` is True when the stored preview itself was incomplete."""
     head: list[tuple[str, Any]] = [("Tool", tool)]
     if not isinstance(preview, Mapping):
         if preview is not None:
             head.append(("Preview", preview))
-        return lines(head), False
+        return lines(head), (), None, False
     if preview.get("effect"):
         head.append(("Effect", preview["effect"]))
     raw = preview["fields"] if preview.get("fields") is not None else preview.get("args")
     args, cut = _parse_args(raw)
     if preview.get("truncated") or preview.get("cut"):
         cut = True
-    shown = [(k, clip(str(v), MAX_ARG) + TAIL_MARK if isinstance(v, _Tail)
-              else clip(v, MAX_ARG, count=True)) for k, v in args]
-    order = sorted(range(len(shown)),
-                   key=lambda j: (_who_rank(shown[j][0]), len(shown[j][1]), j))
-    rows = [(label, clip(v)) for label, v in head if v not in (None, "", [], {})]
-    rows += [(clip(shown[j][0], 40), shown[j][1] or "(empty)") for j in order[:MAX_ARGS]]
+    shown = [_arg_row(k, v) for k, v in args]
+    order = sorted(range(len(shown)), key=lambda j: (
+        _who_rank(str(args[j][0])), len(shown[j].shown), j))
+    rows = tuple((label, clip(v)) for label, v in head if v not in (None, "", [], {}))
+    note = None
     if len(order) > MAX_ARGS:
-        rest = ", ".join(shown[j][0] for j in order[MAX_ARGS:])
-        rows.append(("Not shown", clip(f"{len(order) - MAX_ARGS} more arguments: {rest}",
-                                       MAX_ARG, count=True)))
-    return tuple(rows), cut
+        rest = ", ".join(clip(str(args[j][0]), 40) for j in order[MAX_ARGS:])
+        note = clip(f"{len(order) - MAX_ARGS} more arguments not shown: {rest}", MAX_ARG,
+                    count=True)
+    picked: list[ArgRow] = []
+    budget = MAX_ARGS_FULL_TOTAL
+    for j in order[:MAX_ARGS]:
+        row = shown[j]
+        if row.full is not None:
+            if row.size > budget:
+                # Over the page's total: the clipped preview stays, the rest is not
+                # embedded and the page says the preview is incomplete.
+                row = ArgRow(row.name, row.shown)
+                cut = True
+            else:
+                budget -= row.size
+        picked.append(row)
+    return rows, tuple(picked), note, cut
 
 class DraftSubject:
     """``/i/d_...``: a send draft. The outbox gets the token unconsumed and consumes it
@@ -242,14 +299,14 @@ class DraftSubject:
         if d is None or d.status != "pending" or self.clock.now() >= d.expires_at:
             return None
         preview = await ob.preview(item_id) if hasattr(ob, "preview") else None
-        rows, cut = draft_rows(d.exposed_name, preview)
+        rows, args, note, cut = draft_rows(d.exposed_name, preview)
         redacted = isinstance(preview, Mapping) and preview.get("redacted") is True
         warning = " ".join(w for w in (TAINTED_WARNING if d.tainted else None,
                                        CUT_WARNING if cut else None,
                                        REDACTED_WARNING if redacted else None) if w) or None
         return Pending(id=d.id, action="draft.approve", target=ApprovalTarget(d.id),
-                       title=d.title or "Send this draft", summary=rows,
-                       warning=warning, expires_at=d.expires_at,
+                       title=d.title or "Send this draft", summary=rows, args=args,
+                       args_note=note, warning=warning, expires_at=d.expires_at,
                        approve_label="Send", data=d)
 
     async def decide(self, pending: Pending, token: ApprovalToken, *, approve: bool,

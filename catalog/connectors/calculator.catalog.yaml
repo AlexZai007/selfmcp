@@ -1,0 +1,23 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: calculator
+title: Calculator
+reviewed_at: ''
+server_json_lossless: true
+summary_words:
+- calculator
+- math
+- arithmetic
+tools:
+- name: calculate
+  effect: read
+  tags_en:
+  - calculate
+  - math
+  - arithmetic
+  - expression
+  tags_ru:
+  - посчитать
+  - математика
+  - арифметика
+  - выражение

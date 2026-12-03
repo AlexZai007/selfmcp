@@ -18,6 +18,7 @@ from mcp.server.auth.provider import AccessToken
 
 from selfmcp_core.contracts.auth import GUEST_PREFIX, Principal
 from selfmcp_core.contracts.devices import DEVICE_FACTS_SCOPES, DeviceView
+from selfmcp_core.contracts.scopes import GIT
 
 if TYPE_CHECKING:
     from selfmcp_server.auth.service import AuthService
@@ -45,6 +46,10 @@ def is_facts_only(scopes: frozenset[str] | set[str]) -> bool:
     return frozenset(scopes) == DEVICE_FACTS_SCOPES
 
 
+def is_git_only(scopes: frozenset[str] | set[str]) -> bool:
+    return frozenset(scopes) == {GIT}
+
+
 def enrich(p: Principal, ident: ConnIdentity | None,
            device: DeviceView | None) -> Principal:
     """Principal with the v3 fields from the connection row. Static tokens are owner-issued
@@ -61,15 +66,18 @@ class DeviceAwareVerifier:
     """SDK ``TokenVerifier``. ``allow_facts_only=False`` (the MCP front) refuses tokens whose
     only scope is ``device:facts``: the helper token is for ``/api/device/facts`` only.
     ``allow_guests=False`` (every owner surface) refuses guest credentials: guests have
-    their own surface ``/s/<token>`` (M7, IMP-10)."""
+    their own surface ``/s/<token>`` (M7, IMP-10). ``allow_git=False`` (everything but the
+    notes git remote) refuses tokens whose scope set is exactly ``{git}`` (ADR 0053 #7):
+    that token sits in a git client's config and belongs to ``/git/notes.git`` only."""
 
     def __init__(self, inner: SelfTokenVerifier, registry: DeviceRegistryExt, *,
                  allow_facts_only: bool = False, allow_guests: bool = False,
-                 others_ttl_s: float = 5.0) -> None:
+                 allow_git: bool = False, others_ttl_s: float = 5.0) -> None:
         self.inner = inner
         self.registry = registry
         self.allow_facts_only = allow_facts_only
         self.allow_guests = allow_guests
+        self.allow_git = allow_git
         self.others_ttl_s = others_ttl_s
         self._others: tuple[float, list[DeviceView]] | None = None
 
@@ -97,6 +105,13 @@ class DeviceAwareVerifier:
         # No device row (legacy M1 token): "device unknown".
         return enrich(p, ident, device), device
 
+    def for_git(self) -> DeviceAwareVerifier:
+        """Same checks, but a ``{git}`` token passes (the notes git remote only)."""
+        return DeviceAwareVerifier(self.inner, self.registry,
+                                   allow_facts_only=self.allow_facts_only,
+                                   allow_guests=self.allow_guests, allow_git=True,
+                                   others_ttl_s=self.others_ttl_s)
+
     async def verify_token(self, token: str) -> AccessToken | None:
         at = await self.inner.verify_token(token)
         if at is None or not at.claims:
@@ -105,6 +120,8 @@ class DeviceAwareVerifier:
         if not isinstance(p, Principal):
             return None
         if is_facts_only(p.scopes) and not self.allow_facts_only:
+            return None
+        if is_git_only(p.scopes) and not self.allow_git:
             return None
         got = await self.resolve(p)
         if got is None:

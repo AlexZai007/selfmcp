@@ -1,0 +1,38 @@
+# Curated catalog entry (PLAN M4, ADR 0052). Trust `curated` comes from this path +
+# the release digests, never from this file. Review record: sqlite.catalog.yaml.
+schema: selfmcp.connector/v1
+id: sqlite
+title: SQLite
+description: Query and change one SQLite database file kept on the server.
+version: 2025.4.25
+source:
+  kind: pypi
+  identifier: mcp-server-sqlite
+  version: 2025.4.25
+  lock: sqlite.lock
+  runtime_hint: uvx
+transport: stdio
+entrypoint:
+  args:
+  - --db-path
+  - /data/db/main.sqlite
+run:
+  mode: on_demand
+  limits:
+    memory_mb: 160
+    cpus: 0.5
+    pids: 64
+  idle_stop_min: 15
+volumes:
+- name: db
+  path: /data/db
+  size_mb: 512
+effects:
+  read:
+  - read_query
+  - list_tables
+  - describe_table
+  write:
+  - write_query
+  - create_table
+  - append_insight

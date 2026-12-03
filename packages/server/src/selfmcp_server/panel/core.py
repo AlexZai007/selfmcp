@@ -59,9 +59,9 @@ HEADERS = {"Content-Security-Policy": CSP, "Cache-Control": "no-store",
            "X-Content-Type-Options": "nosniff",
            "Permissions-Policy": "publickey-credentials-get=(self)"}
 HSTS = "max-age=31536000"
-NAV = ("home", "inbox", "connect", "setup", "activity", "devices", "advanced")
+NAV = ("home", "inbox", "connect", "setup", "notes", "activity", "devices", "advanced")
 NAV_PATHS = {"home": "/panel/", "inbox": "/panel/inbox", "connect": "/panel/connect",
-             "setup": "/panel/setup", "activity": "/panel/activity",
+             "setup": "/panel/setup", "notes": "/notes/", "activity": "/panel/activity",
              "devices": "/panel/devices", "advanced": "/panel/advanced"}
 
 

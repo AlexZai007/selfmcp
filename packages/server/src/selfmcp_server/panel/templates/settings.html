@@ -10,9 +10,11 @@
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <label>{{ t("settings.relock") }}<select name="relock_after_s">{% for s in relock_choices %}<option value="{{ s }}"{% if s == vault.relock_after_s %} selected{% endif %}>{{ label("relock", s) }}</option>{% endfor %}</select></label>
 <label>{{ t("settings.lifetime") }}<select name="max_unlock_s">{% for s in lifetime_choices %}<option value="{{ s }}"{% if s == vault.max_unlock_s %} selected{% endif %}>{{ label("lifetime", s) }}</option>{% endfor %}</select></label>
+<label>{{ t("settings.policy_password") }}<input type="password" name="password" autocomplete="current-password"></label>
 <button>{{ t("common.save") }}</button>
 </form>
 <p class="muted">{{ t("settings.lifetime_note") }}</p>
+<p class="muted">{{ t("settings.policy_password_note") }}</p>
 <p class="muted">{{ tn("settings.passkeys", vault.passkeys) }}</p>
 {% endif %}
 </section>

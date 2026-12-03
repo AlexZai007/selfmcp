@@ -128,3 +128,38 @@ def test_root_in_a_peer_container_is_only_the_orchestrator() -> None:
 def test_the_app_registered_the_vault_tools() -> None:
     logs = compose("logs", "app")
     assert '"upstream": "vault"' in logs  # catalog synced: vault_list, vault_add, ...
+
+
+def psql(sql: str) -> str:
+    return compose("exec", "-T", "postgres", "psql", "-U", "selfmcp", "-d", "selfmcp",
+                   "-Atc", sql).strip()
+
+
+def test_the_worker_under_its_own_uid_finishes_a_job() -> None:
+    """The overlay runs the worker as 10002 (ADR 0049 #7). It must still take jobs from
+    the queue and finish them; the nightly pin recompute is the job every stack has."""
+    import time
+
+    job = psql("select procrastinate_defer_jobs_v2(ARRAY[ROW('maintenance', "
+               "'tiering.recompute_pins', 0, NULL, NULL, '{\"timestamp\": 0}'::jsonb, NULL, "
+               "NULL)::procrastinate_job_to_defer_v2]);").strip("{}")
+    assert job.isdigit(), job
+    status = ""
+    for _ in range(60):
+        status = psql(f"select status from procrastinate_jobs where id = {int(job)}")
+        if status in ("succeeded", "failed"):
+            break
+        time.sleep(1)
+    assert status == "succeeded", (status, compose("logs", "--tail", "40", "worker")[-3000:])
+
+
+def test_what_the_worker_uid_cannot_do_is_what_adr_0051_says() -> None:
+    """Known limit of the overlay (ADR 0051 #5): the app writes /data as 10001 with its
+    image group, the key 0600, so uid 10002 can neither read ``server.key`` nor write
+    /data. When the installer (M5) fixes ownership this test fails: update the ADR."""
+    r = subprocess.run([*COMPOSE, "exec", "-T", "worker", "sh", "-c",
+                        "cat /data/secrets/server.key >/dev/null 2>&1 && echo key; "
+                        "touch /data/.probe 2>/dev/null && echo write; true"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-1000:]
+    assert r.stdout.split() == [], r.stdout

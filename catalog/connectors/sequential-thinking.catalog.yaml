@@ -1,0 +1,24 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: sequential-thinking
+title: Sequential Thinking
+reviewed_at: ''
+server_json_lossless: true
+summary_words:
+- thinking
+- reasoning
+- plan
+- steps
+tools:
+- name: sequentialthinking
+  effect: read
+  tags_en:
+  - think step
+  - reasoning
+  - plan steps
+  - problem solving
+  tags_ru:
+  - рассуждение
+  - по шагам
+  - план
+  - решение задачи

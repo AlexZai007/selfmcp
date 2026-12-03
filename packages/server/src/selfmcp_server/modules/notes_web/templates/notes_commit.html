@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block main %}
+<link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
+<h1>{{ t("notes_web.commit_title") }} <code>{{ commit.sha[:10] }}</code></h1>
+<p>{{ dt(commit.at) }} · {{ v(commit.message) }} · {{ t("notes_web.commit_by") }} {{ v(commit.author) }}</p>
+<pre class="diff">{% for r in rows %}<span class="{{ r.kind }}">{{ r.text }}</span>{% endfor %}</pre>
+<form method="post" action="/notes/revert/{{ commit.sha }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button data-confirm="{{ t('notes_web.revert_confirm') }}">{{ t("notes_web.revert") }}</button>
+</form>
+{% endblock %}

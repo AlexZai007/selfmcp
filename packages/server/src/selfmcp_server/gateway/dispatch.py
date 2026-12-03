@@ -126,9 +126,10 @@ class Deps:
     on_draft: Callable[[], Callable[[str, str, str], Awaitable[Any]] | None] = lambda: None
     # Session taint (M3, ``gateway/taint.py``); None = taint is not tracked.
     taint: Callable[[], TaintTracker | None] = lambda: None
-    # Owner activity for the vault's inactivity timer (ARCH §6.3): called on every owner
-    # tool call; it never raises. None = no vault in this process.
-    activity: Callable[[], Callable[[], Awaitable[Any]] | None] = lambda: None
+    # Owner activity for the vault's inactivity timer (ARCH §6.3): called with the
+    # principal on every owner tool call that resolved to a live tool and passed the scope
+    # checks (ADR 0051 #4). None = no vault in this process.
+    activity: Callable[[], Callable[[Principal], Awaitable[Any]] | None] = lambda: None
 
 
 class GatewayDispatcher:
@@ -206,9 +207,6 @@ class GatewayDispatcher:
         fixes: list[str] = list(ctx.normalize_fixes)
         entry: CatalogEntry | None = None
         error_code: str | None = None
-        touch = self.deps.activity() if ctx.principal.kind == "owner" else None
-        if touch is not None:
-            await touch()
         try:
             out, entry, error_code = await self._dispatch(exposed_name, args, ctx, fixes)
         except Exception as exc:  # never leak a traceback or a value to the model
@@ -264,7 +262,6 @@ class GatewayDispatcher:
             secrets_inject.check_slots(refs, entry.secret_slots)
         except SecretError as exc:
             return (outcome(_error(exc.code, str(exc)), "denied"), entry, exc.code)
-
         provider = self.registry.provider(uid)
         held = await self._taint_of(ctx.principal)
         if entry.effect == "send":
@@ -283,6 +280,10 @@ class GatewayDispatcher:
         if provider is None:
             return (outcome(_error("upstream_unavailable", f"The service behind {name} is not "
                                    "connected."), "error"), entry, "upstream_unavailable")
+        # Owner activity keeps the vault awake (ARCH §6.3), but only a call that resolved to
+        # a live tool, passed every scope check and is about to run: a guessed name, a held
+        # tool, a refused scope or a call that only became a draft is not the owner working.
+        await self._touch(ctx.principal)
 
         try:
             real_args = await self._inject(args, refs, uid)
@@ -333,6 +334,17 @@ class GatewayDispatcher:
         commit = (final.structured or {}).get("note_commit")
         return outcome(final, "error" if final.is_error else "ok", tainted=marked,
                        note_commit=commit if isinstance(commit, str) else None), entry, code
+
+    async def _touch(self, principal: Principal) -> None:
+        if principal.kind != "owner":
+            return
+        touch = self.deps.activity()
+        if touch is None:
+            return
+        try:
+            await touch(principal)
+        except Exception:  # never fails a tool call
+            log.warning("vault activity hook failed", exc_info=True)
 
     # ------------------------------------------------------------ scopes and taint
     @staticmethod

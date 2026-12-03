@@ -127,3 +127,8 @@ class PanelDeps:
     activity: ActivitySource | None = None
     catalog: CatalogSource | None = None
     push: PushService | None = None
+    # ``modules.vault.KeepAwake``: which connection last kept the vault awake (Home)
+    vault_awake: Any = None
+    # M4 (ADR 0058): catalog store (held tools, release) and the bulk effects review
+    catalog_store: Any = None  # selfmcp_server.catalog.CatalogBase
+    effects_review: Any = None  # selfmcp_server.catalog.effects.PgEffectsReview

@@ -74,6 +74,8 @@ def _from_modules(ctx: AppContext, d: PanelDeps) -> None:
 
             vault = vault_of(ctx)
             d.vault = vault.client if vault is not None else None
+            if d.vault_awake is None and vault is not None:
+                d.vault_awake = vault.awake
         except (ImportError, AttributeError):
             pass
     if d.taint is None:
@@ -118,8 +120,22 @@ def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
             d.activity = adapters.MemoryActivity(calllog)
         elif not ctx.settings.use_fakes:
             d.activity = adapters.SqlActivity(lambda: ctx.engine)
-    if d.catalog is None and d.settings.catalog_dir is not None:
-        d.catalog = adapters.FileCatalog(d.settings.catalog_dir)
+    if d.catalog_store is None:
+        d.catalog_store = _slot(ctx, "catalog")
+    if d.effects_review is None and d.catalog_store is not None and not ctx.settings.use_fakes:
+        from selfmcp_server.catalog.effects import PgEffectsReview
+
+        d.effects_review = PgEffectsReview(lambda: ctx.sessions, approvals=d.approvals,
+                                           inbox=d.inbox, catalog=d.catalog_store,
+                                           clock=ctx.clock)
+    if d.catalog is None:
+        cat_dir = d.settings.catalog_dir
+        if cat_dir is None:
+            from selfmcp_server.catalog.curated import default_root
+
+            cat_dir = default_root() / "connectors"  # the shipped curated entries (M4)
+        if cat_dir.is_dir():
+            d.catalog = adapters.FileCatalog(cat_dir)
     if d.push is None and d.settings.push:
         from selfmcp_server.auth.crypto import ServerKey
 

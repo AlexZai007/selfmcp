@@ -1,0 +1,157 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: git
+title: Git
+reviewed_at: ''
+server_json_lossless: true
+summary_words:
+- git
+- repository
+- commits
+- branches
+- diff
+tools:
+- name: git_status
+  effect: read
+  tags_en:
+  - git status
+  - changed files
+  - working tree
+  - repository
+  tags_ru:
+  - статус
+  - измененные файлы
+  - рабочая копия
+  - репозиторий
+- name: git_diff_unstaged
+  effect: read
+  tags_en:
+  - git diff
+  - unstaged changes
+  - changes
+  - repository
+  tags_ru:
+  - разница
+  - неиндексированные изменения
+  - изменения
+  - репозиторий
+- name: git_diff_staged
+  effect: read
+  tags_en:
+  - git diff
+  - staged changes
+  - changes
+  - repository
+  tags_ru:
+  - разница
+  - индексированные изменения
+  - изменения
+  - репозиторий
+- name: git_diff
+  effect: read
+  tags_en:
+  - git diff
+  - compare branches
+  - changes
+  - repository
+  tags_ru:
+  - разница
+  - сравнить ветки
+  - изменения
+  - репозиторий
+- name: git_commit
+  effect: write
+  tags_en:
+  - git commit
+  - save changes
+  - commit message
+  - repository
+  tags_ru:
+  - коммит
+  - сохранить изменения
+  - сообщение коммита
+  - репозиторий
+- name: git_add
+  effect: write
+  tags_en:
+  - git add
+  - stage files
+  - index
+  - repository
+  tags_ru:
+  - добавить файлы
+  - добавить в индекс
+  - индекс
+  - репозиторий
+- name: git_reset
+  effect: write
+  tags_en:
+  - git reset
+  - unstage
+  - index
+  - repository
+  tags_ru:
+  - сброс
+  - убрать из индекса
+  - индекс
+  - репозиторий
+- name: git_log
+  effect: read
+  tags_en:
+  - git log
+  - commit history
+  - history
+  - repository
+  tags_ru:
+  - журнал
+  - история коммитов
+  - история
+  - репозиторий
+- name: git_create_branch
+  effect: write
+  tags_en:
+  - create branch
+  - new branch
+  - git branch
+  - repository
+  tags_ru:
+  - создать ветку
+  - новая ветка
+  - ветка гит
+  - репозиторий
+- name: git_checkout
+  effect: write
+  tags_en:
+  - git checkout
+  - switch branch
+  - branch
+  - repository
+  tags_ru:
+  - сменить ветку
+  - переключить ветку
+  - ветка
+  - репозиторий
+- name: git_show
+  effect: read
+  tags_en:
+  - git show
+  - commit details
+  - commit
+  - repository
+  tags_ru:
+  - показать коммит
+  - детали коммита
+  - коммит
+  - репозиторий
+- name: git_branch
+  effect: read
+  tags_en:
+  - list branches
+  - git branch
+  - branches
+  - repository
+  tags_ru:
+  - список веток
+  - ветки гит
+  - ветки
+  - репозиторий

@@ -37,7 +37,9 @@ async def store_and_bus(request):
 async def test_sync_lifecycle(store_and_bus):
     store, bus = store_and_bus
     a, b = tool_def("echo", "Echo text back."), tool_def("add", "Add two numbers.")
-    d = await store.sync_upstream("u_fx", "fx", [a, b])
+    # builtin: no definition pinning (test_m4_poisoning covers guarded upstreams); later
+    # calls without ``kind`` keep the recorded one
+    d = await store.sync_upstream("u_fx", "fx", [a, b], kind="builtin")
     assert sorted(d.added) == ["fx__add", "fx__echo"] and d.version == 1
     assert bus.published[-1] == ("catalog_changed", 1)
     first = await store.get("fx__echo")

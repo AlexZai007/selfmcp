@@ -32,8 +32,10 @@ def add(p: Panel) -> None:
             attention = [i for i in await p.d.connectors.registry.instances()
                          if i.state in NEEDS_OWNER]
         recent = list(await p.d.activity.recent(limit=5)) if p.d.activity else []
+        awake = p.d.vault_awake.recent(5) if p.d.vault_awake is not None else []
         return p.page(rq, "home.html", section="home", title_key="home.title", box=box,
-                      vault=await vault_status(), attention=attention, recent=recent)
+                      vault=await vault_status(), attention=attention, recent=recent,
+                      awake=awake)
 
     @p.post("/panel/vault/unlock")
     async def unlock(rq: Rq) -> Response:

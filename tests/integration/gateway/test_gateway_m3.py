@@ -363,6 +363,9 @@ async def test_pg_catalog_carries_sensitive_output_raise_only(db_settings):
                                          kind="remote")
         assert diff.changed == [f"{ns}__read"]  # dropping the hint is a definition change
         store.invalidate()
+        # held as ``changed`` (M4 pinning) until the owner releases it; raised either way
+        assert await store.get(f"{ns}__read") is None
+        assert await store.release_tool(f"{ns}__read", actor="owner")
         assert (await store.get(f"{ns}__read")).sensitive_output  # and it stays raised
     finally:
         await engine.dispose()

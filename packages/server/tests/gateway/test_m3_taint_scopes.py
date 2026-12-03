@@ -500,3 +500,52 @@ async def test_owner_tool_calls_keep_the_vault_awake(env, monkeypatch):
         assert len(touched) == 1
         await d.dispatch("notes__read", {}, call_context(principal()))
         assert len(touched) == 2
+
+
+async def test_only_resolved_and_permitted_calls_touch_the_vault(env, monkeypatch):
+    """M3 final review, minor 4: a guessed tool name, a held tool or a refused scope is not
+    owner activity; Home sees which connection last kept the vault awake."""
+    from types import SimpleNamespace
+
+    import selfmcp_server.gateway as gw
+    from selfmcp_server.modules.vault.activity import KeepAwake
+
+    monkeypatch.setattr(gw, "TOUCH_EVERY_S", 0.0)
+    async with env as h:
+        touched: list[int] = []
+
+        async def touch() -> None:
+            touched.append(1)
+
+        awake = KeepAwake()
+        real = getattr(h.ctx, "vault_module", None)  # the outbox seals drafts with its client
+        h.ctx.vault_module = SimpleNamespace(secrets=SimpleNamespace(touch=touch),
+                                             awake=awake, client=getattr(real, "client", None))
+        d = h.dispatcher
+        narrow = principal(scopes=frozenset({"tools:read"}), label="Narrow")
+        out = await d.dispatch("no_such_tool_at_all", {}, call_context(principal()))
+        assert out.status == "hallucinated" and touched == []
+        out = await d.dispatch("notes__write", {}, call_context(narrow))
+        assert out.status == "denied" and touched == []
+        out = await d.dispatch("notes__read", {"k": {"$secret": "x/y"}}, call_context(narrow))
+        assert out.status == "denied" and touched == []
+        h.catalog.entries["comm__read"].status = "quarantined"
+        h.catalog.get = lambda name: _entry_any(h.catalog, name)
+        out = await d.dispatch("comm__read", {}, call_context(principal()))
+        assert out.status == "quarantined" and touched == [] and awake.recent() == []
+        out = await d.dispatch("mail__send", {"to": "a"}, call_context(principal()))
+        assert out.status == "pending_confirmation" and touched == []  # a draft ran nothing
+
+        owner = principal(label="Laptop client")
+        out = await d.dispatch("notes__read", {}, call_context(owner))
+        assert out.status == "ok" and touched == [1]
+        h.clock.advance(timedelta(minutes=1))
+        out = await d.dispatch("notes__read", {}, call_context(narrow))
+        assert out.status == "ok" and touched == [1, 1]
+        got = awake.recent()
+        assert [a.label for a in got] == ["Narrow", "Laptop client"]
+        assert got[0].connection_id == narrow.connection_id
+
+
+async def _entry_any(catalog, name):
+    return catalog.entries.get(name)

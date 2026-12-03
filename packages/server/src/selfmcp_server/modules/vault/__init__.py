@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from selfmcp_core.contracts.vault import VaultClient
 from selfmcp_core.vault_secrets import VaultSecrets
+from selfmcp_server.modules.vault.activity import AwakeBy, KeepAwake
 from selfmcp_server.modules.vault.provider import VaultProvider
 from selfmcp_server.modules.vault.service import (
     RevealRequest,
@@ -22,21 +23,24 @@ from selfmcp_server.modules.vault.settings import VaultSettings
 if TYPE_CHECKING:
     from selfmcp_server.app import AppContext
 
-__all__ = ["RevealRequest", "RevealSubject", "VaultModule", "VaultProvider", "VaultService",
-           "VaultSettings", "VaultToolError", "build", "get", "register"]
+__all__ = ["AwakeBy", "KeepAwake", "RevealRequest", "RevealSubject", "VaultModule",
+           "VaultProvider", "VaultService", "VaultSettings", "VaultToolError", "build", "get",
+           "register"]
 log = logging.getLogger(__name__)
 
 
 @dataclass
 class VaultModule:
     """What other modules take from here: ``client`` (``VaultClient``), ``secrets``
-    (``SecretResolver`` + ``SecretSink``), ``service`` and ``subject`` (approve page)."""
+    (``SecretResolver`` + ``SecretSink``), ``service``, ``subject`` (approve page) and
+    ``awake`` (which connection last kept the vault awake, for Home)."""
 
     client: VaultClient
     secrets: VaultSecrets
     service: VaultService
     provider: VaultProvider
     subject: RevealSubject
+    awake: KeepAwake = field(default_factory=KeepAwake)
 
 
 def build(ctx: AppContext, settings: VaultSettings | None = None,

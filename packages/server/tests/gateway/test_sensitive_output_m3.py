@@ -95,6 +95,11 @@ async def test_catalog_keeps_the_hint_and_never_lowers_it() -> None:
     assert entry is not None and entry.sensitive_output
     diff = await store.sync_upstream("u_mail", "mail", [plain])  # the upstream drops it
     assert diff.changed == ["mail__read"]
+    # a changed definition is held for the owner (M4 pinning); the hint stays raised on
+    # the held row and after the release
+    [held] = await store.held()
+    assert held.status == "changed" and held.sensitive_output
+    assert await store.release_tool("mail__read", actor="owner")
     assert (await store.get("mail__read")).sensitive_output  # type: ignore[union-attr]
     await store.sync_upstream("u_other", "other", [plain])
     assert not (await store.get("other__read")).sensitive_output  # type: ignore[union-attr]

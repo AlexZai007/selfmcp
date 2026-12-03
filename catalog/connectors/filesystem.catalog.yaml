@@ -1,0 +1,169 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: filesystem
+title: Filesystem
+reviewed_at: ''
+server_json_lossless: true
+summary_words:
+- files
+- folders
+- read
+- write
+- search
+tools:
+- name: read_text_file
+  effect: read
+  tags_en:
+  - read file
+  - file contents
+  - open file
+  - text file
+  tags_ru:
+  - прочитать файл
+  - содержимое файла
+  - открыть файл
+  - текстовый файл
+- name: read_media_file
+  effect: read
+  tags_en:
+  - read image
+  - media file
+  - audio file
+  - file contents
+  tags_ru:
+  - картинка
+  - медиафайл
+  - аудиофайл
+  - прочитать файл
+- name: read_multiple_files
+  effect: read
+  tags_en:
+  - read files
+  - many files
+  - file contents
+  - batch read
+  tags_ru:
+  - прочитать файлы
+  - несколько файлов
+  - содержимое файлов
+  - пакетное чтение
+- name: write_file
+  effect: write
+  tags_en:
+  - write file
+  - create file
+  - save file
+  - overwrite file
+  tags_ru:
+  - записать файл
+  - создать файл
+  - сохранить файл
+  - перезаписать файл
+- name: edit_file
+  effect: write
+  tags_en:
+  - edit file
+  - replace text
+  - patch file
+  - change file
+  tags_ru:
+  - изменить файл
+  - заменить текст
+  - правка файла
+  - редактировать файл
+- name: create_directory
+  effect: write
+  tags_en:
+  - create folder
+  - make directory
+  - new folder
+  - mkdir
+  tags_ru:
+  - создать папку
+  - новая папка
+  - каталог
+  - директория
+- name: list_directory
+  effect: read
+  tags_en:
+  - list folder
+  - directory listing
+  - files in folder
+  - ls
+  tags_ru:
+  - список файлов
+  - содержимое папки
+  - папка
+  - каталог
+- name: list_directory_with_sizes
+  effect: read
+  tags_en:
+  - folder sizes
+  - file sizes
+  - directory listing
+  - disk usage
+  tags_ru:
+  - размер файлов
+  - размер папки
+  - список файлов
+  - место на диске
+- name: directory_tree
+  effect: read
+  tags_en:
+  - folder tree
+  - directory tree
+  - file structure
+  - nested folders
+  tags_ru:
+  - дерево папок
+  - структура файлов
+  - вложенные папки
+  - дерево каталогов
+- name: move_file
+  effect: write
+  tags_en:
+  - move file
+  - rename file
+  - relocate
+  - rename folder
+  tags_ru:
+  - переместить файл
+  - переименовать файл
+  - переименовать папку
+  - перенос
+- name: search_files
+  effect: read
+  tags_en:
+  - find file
+  - search files
+  - file name
+  - glob
+  tags_ru:
+  - найти файл
+  - поиск файлов
+  - имя файла
+  - шаблон
+- name: get_file_info
+  effect: read
+  tags_en:
+  - file info
+  - file size
+  - modified time
+  - metadata
+  tags_ru:
+  - информация о файле
+  - размер файла
+  - дата изменения
+  - метаданные
+- name: list_allowed_directories
+  effect: read
+  tags_en:
+  - allowed folders
+  - root folders
+  - access list
+  - directories
+  tags_ru:
+  - разрешенные папки
+  - корневые папки
+  - доступ
+  - каталоги

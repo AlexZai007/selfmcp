@@ -3,6 +3,7 @@
   POST   /installs                 InstallSpec -> InstallResult (queued)
   GET    /installs/{id}[?wait=s]   InstallResult
   DELETE /artifacts/{key}          drop an artifact volume nobody runs
+  POST   /sandbox                  SandboxSpec -> SandboxResult (scaffold tests, no network)
   GET    /runners                  [RunnerStatus]
   POST   /runners/{id}/start       RunSpec -> RunnerStatus   (409 if running or busy)
   POST   /runners/{id}/ensure      RunSpec -> RunnerStatus   (on-demand: start if needed)
@@ -40,6 +41,7 @@ from selfmcp_orchestrator.models import (
     VOLUME_NAME_RE,
     InstallSpec,
     RunSpec,
+    SandboxSpec,
 )
 
 MAX_BODY = 48 * 1024 * 1024
@@ -136,6 +138,9 @@ def build_app(orch: Orchestrator, token: str, *, manage_lifecycle: bool = True) 
         await orch.drop_artifact(checked(str(req.path_params["key"]), KEY_RE, "artifact key"))
         return Response(status_code=204)
 
+    async def sandbox(req: Request) -> Response:
+        return _json(await orch.sandbox(SandboxSpec.model_validate_json(await read_body(req))))
+
     async def runners(req: Request) -> Response:
         return _json(orch.list_runners())
 
@@ -197,6 +202,7 @@ def build_app(orch: Orchestrator, token: str, *, manage_lifecycle: bool = True) 
         Route("/installs", guarded(install), methods=["POST"]),
         Route("/installs/{iid}", guarded(install_get), methods=["GET"]),
         Route("/artifacts/{key}", guarded(artifact_drop), methods=["DELETE"]),
+        Route("/sandbox", guarded(sandbox), methods=["POST"]),
         Route("/runners", guarded(runners), methods=["GET"]),
         Route(f"{i}/start", guarded(start), methods=["POST"]),
         Route(f"{i}/ensure", guarded(ensure), methods=["POST"]),

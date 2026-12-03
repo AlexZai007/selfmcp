@@ -281,6 +281,17 @@ class FrontServer:
     def _only_visible(principal: Principal, res: Any) -> Any:
         return normalize.only_visible(res, lambda e: can_see(principal, e))
 
+    async def skill_device(self, principal: Principal) -> DeviceView | None:
+        """Device for skills applicability: the registry record, else the snapshot the
+        verifier put on this request's token (same source as the overview identity)."""
+        device = await self._device(principal)
+        if device is None and principal.device_id is not None:
+            from selfmcp_server.devices.identity import device_from_token
+
+            got = device_from_token()
+            device = got if got is not None and got.id == principal.device_id else None
+        return device
+
     async def _device(self, principal: Principal) -> DeviceView | None:
         """Snapshot of the credential's device for ``CallContext.device`` (F8, hints only).
 
@@ -361,9 +372,17 @@ class FrontServer:
         catalog = self.services.require("catalog")
         profile = self._opt("profile")
         summary, skills = "", []
-        if profile is not None:
+        specs: dict[str, Any] = {}
+        from selfmcp_server.modules.skills import front as skills_front  # M4 (ADR 0053)
+
+        if profile is not None and skills_front.allowed(principal):  # ADR 0053 #7
             summary = await profile.summary(2000)
             skills = list(await profile.skills())
+
+        device = await self.skill_device(principal)
+        listed = await skills_front.overview_skills(self.services, principal, device)
+        if listed is not None:
+            skills, specs = listed  # "hide when not applicable" applied for this device
         health = []
         upstreams = self._opt("upstreams")
         if upstreams is not None:
@@ -376,7 +395,7 @@ class FrontServer:
             principal=principal, profile_summary=summary, skills=skills,
             capability_map=await self._visible_map(principal), vault=self._vault(),
             health=health, no_summary=services_without_summary(active),
-            catalog_version=await catalog.version()))
+            catalog_version=await catalog.version(), skill_specs=specs, device=device))
         return _ok(text, structured)
 
     @staticmethod
@@ -559,7 +578,19 @@ class FrontServer:
     async def get_skill(self, args: dict[str, Any],
                         principal: Principal | None = None) -> ToolResult:
         name = str(args.get("name") or "").strip()
+        from selfmcp_server.modules.skills import front as skills_front  # M4 (ADR 0053)
+
+        got = await skills_front.get_skill(
+            self.services, principal, name,
+            await self.skill_device(principal) if principal else None)
+        if got is not None:
+            found, text, structured = got
+            if found:
+                return _ok(text, structured)
+            return _err(text, "unknown_skill", skills=structured.get("skills", []))
         profile = self._opt("profile")
+        if principal is not None and not skills_front.allowed(principal):
+            profile = None  # ADR 0053 #7: no skill names for git/device:facts tokens
         skills: list[tuple[str, str]] = list(await profile.skills()) if profile else []
         if not skills:
             return _ok("No skills yet.", {"skills": []})

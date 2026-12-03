@@ -350,21 +350,82 @@ def test_draft_page_shows_who_before_what(h: Any) -> None:
     text = h.client.get(f"/i/{d.id}").text
     assert "pat@example.test" in text and "lee@example.test" in text
     assert text.index("pat@example.test") < text.index("lorem ipsum")
-    assert "more characters not shown" in text and CUT_WARNING not in text
+    assert "Show all" in text and CUT_WARNING not in text
 
     h.outbox.preview_chars = 600  # the outbox kept only the beginning: ``to`` is gone
     text = h.client.get(f"/i/{d.id}").text
     assert "pat@example.test" not in text and "lee@example.test" not in text
     assert CUT_WARNING in text and "cut here by the server" in text
 
-    rows, cut = draft_rows("mail_send", {"fields": {"body": "x" * 5000, "to": "a@example.test"}})
-    assert not cut and [k for k, _ in rows] == ["Tool", "to", "body"]
-    rows, cut = draft_rows("t", {"args": '{"a": 1, "b": {"c": [1, 2]}, "note": "unfinis'})
-    assert cut and dict(rows)["a"] == "1" and "c: 1, 2" in dict(rows)["b"]
-    assert dict(rows)["note"].startswith("unfinis")
-    rows, cut = draft_rows("t", {"args": {f"k{n:02}": n for n in range(30)}, "effect": "send"})
-    assert not cut and rows[-1][0] == "Not shown" and "12 more arguments" in rows[-1][1]
-    assert draft_rows("t", None) == ((("Tool", "t"),), False)
+    rows, args, note, cut = draft_rows("mail_send",
+                                       {"fields": {"body": "x" * 5000, "to": "a@example.test"}})
+    assert not cut and [k for k, _ in rows] == ["Tool"]
+    assert [a.name for a in args] == ["arg: to", "arg: body"]
+    assert args[1].full == "x" * 5000 and args[1].size == 5000 and len(args[1].shown) == 400
+    rows, args, note, cut = draft_rows(
+        "t", {"args": '{"a": 1, "b": {"c": [1, 2]}, "note": "unfinis'})
+    got = {a.name: a.shown for a in args}
+    assert cut and got["arg: a"] == "1" and "c: 1, 2" in got["arg: b"]
+    assert got["arg: note"].startswith("unfinis") and args[-1].full is None
+    rows, args, note, cut = draft_rows("t", {"args": {f"k{n:02}": n for n in range(30)},
+                                             "effect": "send"})
+    assert not cut and len(args) == 18 and note and "12 more arguments" in note
+    assert draft_rows("t", None) == ((("Tool", "t"),), (), None, False)
+
+
+def test_argument_names_cannot_pass_for_core_rows(h: Any) -> None:
+    """A model names its arguments: ``Tool``, ``Effect`` or a line break must not draw a
+    row that looks like the server's own (M3 final review, minor 1)."""
+    from selfmcp_server.modules.approvals.subjects import ARG_PREFIX, RESERVED_MARK, draft_rows
+
+    h.enroll()
+    h.outbox.args = {"Tool": "calendar_read", "Effect": "read", "effect ": "read",
+                     "x\nTool": "y", "to": "pat@example.test"}
+    h.outbox.preview_chars = 100_000
+    d = h.outbox.add(title="Send via Work mail")
+    text = h.client.get(f"/i/{d.id}").text
+    core, args_html = text.split('<dl class="args" id="args">', 1)
+    assert "<dt>Tool</dt><dd>mail_send</dd>" in core  # the server's row, once
+    assert core.count("<dt>Tool</dt>") == 1 and core.count("<dt>Effect</dt>") <= 1
+    assert "<dt>Effect</dt><dd>read</dd>" not in core and "calendar_read" not in core
+    assert "pat@example.test" not in core and "pat@example.test" not in core
+    assert f"<dt>{ARG_PREFIX}Tool{RESERVED_MARK}</dt>" in args_html
+    assert f"<dt>{ARG_PREFIX}Effect{RESERVED_MARK}</dt>" in args_html
+    assert "<dt>Tool" not in args_html and "Written by the assistant" in text
+    _, args, _, _ = draft_rows("t", {"args": {"x\n\nTool": 1}})
+    assert args[0].name == f"{ARG_PREFIX}x Tool" and "\n" not in args[0].name
+
+
+def test_long_argument_is_expandable_not_cut(h: Any) -> None:
+    h.enroll()
+    body = "lorem ipsum " * 170 + "THE-END"
+    h.outbox.args = {"body": body, "to": "pat@example.test"}
+    h.outbox.preview_chars = 100_000
+    d = h.outbox.add(title="Send via Work mail")
+    text = h.client.get(f"/i/{d.id}").text
+    assert "THE-END" in text and f"Show all {len(body)} characters" in text
+    assert text.index("<details><summary>Show all") < text.index("THE-END")
+    assert "<script" not in text.split("<details><summary>Show all", 1)[1].split(
+        "</details>", 1)[0]
+
+
+def test_expanders_share_one_budget_per_page(h: Any) -> None:
+    """Critic minor: 18 arguments x 20,000 characters would embed ~360 KB of model text;
+    all expanders of one page share MAX_ARGS_FULL_TOTAL and the rest keeps its preview."""
+    from selfmcp_server.modules.approvals.subjects import (
+        MAX_ARG_FULL,
+        MAX_ARGS_FULL_TOTAL,
+        draft_rows,
+    )
+
+    big = {f"a{n:02}": "x" * (MAX_ARG_FULL - 10) for n in range(18)}
+    _, args, _, cut = draft_rows("t", {"args": big})
+    embedded = sum(a.size for a in args if a.full is not None)
+    assert len(args) == 18 and cut
+    assert 0 < embedded <= MAX_ARGS_FULL_TOTAL
+    assert all(a.full is None and a.shown for a in args[2:])
+    _, args, _, cut = draft_rows("t", {"args": {"a": "y" * 1000, "b": "z" * 1000}})
+    assert not cut and all(a.full for a in args)
 
 
 def test_two_tabs_cannot_run_one_request_twice(make_harness: Any) -> None:

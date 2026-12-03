@@ -131,3 +131,36 @@ def test_orchestrator_refuses_numeric_and_tld_wildcard_hosts():
         with pytest.raises(ValueError):
             Network(egress="allow", hosts=(bad,))
     assert Network(egress="allow", hosts=("verdaccio:4873",)).hosts  # test registries
+
+
+CURATED_NPM = {"id": "memory", "transport": "stdio",
+               "source": {"kind": "npm", "identifier": "@example/server-memory",
+                          "version": "1.0.0"},
+               "entrypoint": {"env": {"MEMORY_FILE_PATH": "/data/memory/memory.json"}},
+               "run": {"limits": {"memory_mb": 160}}}
+
+
+def test_launcher_and_entrypoint_env_for_packages_without_a_command():
+    """Curated npm/PyPI entries name no command: the install's launcher runs (ADR 0057)."""
+    s = run_spec(CURATED_NPM, instance="u_memory", artifact="ab" * 12,
+                 launcher="mcp-server-memory")
+    assert s.command == ("mcp-server-memory",)
+    assert s.env == {"MEMORY_FILE_PATH": "/data/memory/memory.json"}
+    assert s.limits.memory_mb == 160 and s.runtime == "node"
+    with pytest.raises(MappingError, match="launcher"):
+        run_spec(CURATED_NPM, instance="u_memory", artifact="ab" * 12)
+    with_cmd = {**CURATED_NPM, "entrypoint": {"command": "node", "args": ["x.js"]}}
+    assert run_spec(with_cmd, instance="u_memory", artifact="ab" * 12,
+                    launcher="ignored").command == ("node", "x.js")
+
+
+def test_dockerfile_builds_run_as_oci_with_approved_registries():
+    m = {"id": "built", "source": {"kind": "git", "build": "dockerfile"},
+         "entrypoint": {"command": "python", "args": ["-m", "built"]}}
+    s = run_spec(m, instance="u_built", artifact=None, image="sha256:" + "b" * 64)
+    assert s.runtime == "oci" and s.image == "sha256:" + "b" * 64
+    o = {"id": "pulled", "source": {"kind": "oci"}, "entrypoint": {"command": "srv"}}
+    s = run_spec(o, instance="u_p", artifact=None,
+                 image="quay.example.net/a/b@sha256:" + "c" * 64,
+                 approved_registries=["quay.example.net"])
+    assert s.approved_registries == ("quay.example.net",)

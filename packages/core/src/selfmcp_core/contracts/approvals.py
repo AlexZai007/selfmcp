@@ -34,17 +34,21 @@ ApprovalAction = Literal[
     "passkey.prf",          # let a pinned passkey unlock the vault (vaultd verifies)
     "totp.set",             # replace the approval TOTP secret (vaultd verifies)
     "vault.bind",           # bind a personal item to a connector input slot (vaultd verifies)
+    "vault.policy",         # keep the vault unlocked for longer (vaultd verifies, ADR 0051)
     "connection.widen",     # scopes / upstream allow-list / effects of a connection
     "connections.revoke_all",
     "export",
     "fed.invite",
     "fed.approve",
+    # M4 (ADR 0050)
+    "connector.build",      # Dockerfile build with rootless BuildKit (never for ai sources)
+    "registry.allow",       # pull from a third-party OCI registry
 ]
 ACTIONS: frozenset[str] = frozenset(get_args(ApprovalAction))
 # vaultd, not the app, verifies the proof for these (ARCH §6.4). The app only relays it.
 VAULT_VERIFIED_ACTIONS: frozenset[str] = frozenset({
-    "vault.reveal", "vault.totp", "vault.bind", "passkey.add", "passkey.remove", "passkey.prf",
-    "totp.set"})
+    "vault.reveal", "vault.totp", "vault.bind", "vault.policy", "passkey.add", "passkey.remove",
+    "passkey.prf", "totp.set"})
 
 ApprovalMethod = Literal["passkey", "totp"]
 Verifier = Literal["app", "vaultd"]

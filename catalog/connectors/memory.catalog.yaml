@@ -1,0 +1,120 @@
+# Review record (contracts.curated.CuratedEntry). reviewed_at stays empty until the tool
+# list and effects are checked against the pinned artifact (ADR 0052).
+id: memory
+title: Memory
+reviewed_at: ''
+server_json_lossless: true
+summary_words:
+- memory
+- knowledge
+- graph
+- facts
+tools:
+- name: create_entities
+  effect: write
+  tags_en:
+  - remember
+  - add entity
+  - knowledge graph
+  - memory
+  tags_ru:
+  - запомнить
+  - добавить сущность
+  - граф знаний
+  - память
+- name: create_relations
+  effect: write
+  tags_en:
+  - add relation
+  - link entities
+  - knowledge graph
+  - connect facts
+  tags_ru:
+  - добавить связь
+  - связать сущности
+  - граф знаний
+  - связь фактов
+- name: add_observations
+  effect: write
+  tags_en:
+  - add fact
+  - note about
+  - observation
+  - memory
+  tags_ru:
+  - добавить факт
+  - заметка о
+  - наблюдение
+  - память
+- name: delete_entities
+  effect: write
+  tags_en:
+  - forget
+  - delete entity
+  - remove entity
+  - memory
+  tags_ru:
+  - забыть
+  - удалить сущность
+  - убрать сущность
+  - память
+- name: delete_observations
+  effect: write
+  tags_en:
+  - delete fact
+  - remove observation
+  - forget fact
+  - memory
+  tags_ru:
+  - удалить факт
+  - убрать наблюдение
+  - забыть факт
+  - память
+- name: delete_relations
+  effect: write
+  tags_en:
+  - delete relation
+  - unlink
+  - remove link
+  - knowledge graph
+  tags_ru:
+  - удалить связь
+  - разорвать связь
+  - убрать связь
+  - граф знаний
+- name: read_graph
+  effect: read
+  tags_en:
+  - read memory
+  - whole graph
+  - all facts
+  - knowledge graph
+  tags_ru:
+  - прочитать память
+  - весь граф
+  - все факты
+  - граф знаний
+- name: search_nodes
+  effect: read
+  tags_en:
+  - search memory
+  - find fact
+  - recall
+  - lookup entity
+  tags_ru:
+  - поиск в памяти
+  - найти факт
+  - вспомнить
+  - найти сущность
+- name: open_nodes
+  effect: read
+  tags_en:
+  - open entity
+  - get facts
+  - recall
+  - entity details
+  tags_ru:
+  - открыть сущность
+  - получить факты
+  - вспомнить
+  - детали сущности
