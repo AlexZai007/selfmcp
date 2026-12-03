@@ -193,7 +193,8 @@ async def test_overview_status_skill_connect(stack):
     async with serve(stack.app) as url, client(url, "tok-compact") as c:
         r = await c.call_tool("overview", {})
         text = r.content[0].text
-        assert text.startswith("You are talking to the OWNER through codex-test")
+        assert text.startswith("You are talking to the OWNER through ")
+        assert "codex-test" not in text.splitlines()[0]  # label is display only (IMP-6)
         assert "Fixture owner" in text and "weekly-review" in text and "media" in text
         assert len(text) <= 6000
         r = await c.call_tool("get_skill", {"name": "weekly-review"})

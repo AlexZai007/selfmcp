@@ -142,7 +142,9 @@ def test_overview_identity_is_server_rendered():
     p = principal(family="codex", label="my laptop")
     text, data = build_overview(OverviewInput(principal=p, profile_summary="P" * 9000,
                                               capability_map="media - video (1 tool)"))
-    assert text.startswith("You are talking to the OWNER through my laptop (codex")
+    # F10 / IMP-6: the client label is display data and never reaches the identity line.
+    assert text.startswith("You are talking to the OWNER through ")
+    assert "my laptop" not in text and "device unknown" in text.splitlines()[0]
     assert len(text) <= 6000 and data["principal"]["kind"] == "owner"
 
 

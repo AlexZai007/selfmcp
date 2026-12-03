@@ -20,11 +20,32 @@ from pydantic import AnyHttpUrl
 from selfmcp_server.auth import scopes as sc
 from selfmcp_server.auth.clientip import parse_networks, resolve_client_ip
 from selfmcp_server.auth.clients import ClientError, ClientInfo
-from selfmcp_server.auth.crypto import valid_challenge
+from selfmcp_server.auth.crypto import token_hash, valid_challenge
 from selfmcp_server.auth.guard import origin_of
-from selfmcp_server.auth.service import MODES, AuthService, OAuthError, default_mode
-from selfmcp_server.auth.templates import consent_page, error_page
+from selfmcp_server.auth.service import (
+    MODES,
+    AuthService,
+    OAuthError,
+    connection_id_for_code,
+    default_mode,
+)
+from selfmcp_server.auth.templates import consent_page, device_picker_page, error_page
 from selfmcp_server.auth.verifier import resource_metadata_url
+from selfmcp_server.devices.config import CONSENT_PAGE_MAX_TTL_S, ConsentSettings, LoginFactor
+from selfmcp_server.devices.consent import (
+    ChoiceError,
+    account_surface_name,
+    can_trust_as,
+    consent_devices,
+    default_preset,
+    is_official_app,
+    parse_choice,
+    picker_model,
+    request_info,
+    resolve_choice,
+)
+from selfmcp_server.devices.identity import FAMILY_NAMES
+from selfmcp_server.devices.registry import ConnIdentity
 
 log = logging.getLogger(__name__)
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -33,6 +54,11 @@ HSTS = "max-age=31536000"
 # make browsers send ``Origin: null`` and the Origin guard would reject the consent), while
 # sending nothing to the client when we redirect back to it.
 CONSENT_REFERRER_POLICY = "same-origin"
+# Owner factor the consent form uses. M2a: password + TOTP on every consent; M3 replaces
+# this with the factor of the passkey assertion (ADR 0021).
+CONSENT_FACTOR: LoginFactor = "password_totp"
+# Step 2 (device picker) must be submitted within this many seconds of the login.
+PICKER_TTL_S = 300
 
 
 def _client_creds(request: Request, form: dict[str, str]) -> tuple[str | None, str | None]:
@@ -159,10 +185,40 @@ def build_router(svc: AuthService) -> APIRouter:
             headers["Strict-Transport-Security"] = HSTS
         return RedirectResponse(_with_params(redirect, out), status_code=302, headers=headers)
 
+    def consent_settings() -> ConsentSettings:
+        dev = consent_devices(svc)
+        return dev.settings if dev is not None else ConsentSettings()
+
+    def ttl_s() -> int:
+        return min(svc.config.txn_ttl_s, CONSENT_PAGE_MAX_TTL_S)
+
     def render(client: ClientInfo, redirect: str, txn: str, *, preset: str, mode: str,
-               label: str, error: str | None = None, status: int = 200) -> HTMLResponse:
+               label: str, error: str | None = None, status: int = 200,
+               request: Request | None = None) -> HTMLResponse:
+        dev = consent_devices(svc)
+        req = None
+        if request is not None:
+            req = request_info(_ip(request), request.headers.get("user-agent"),
+                               dev.country_lookup if dev is not None else None)
         page = consent_page(client=client, redirect_host=urlsplit(redirect).netloc, txn=txn,
-                            preset=preset, mode=mode, label=label, error=error)
+                            preset=preset, mode=mode, label=label, error=error,
+                            official=is_official_app(client, consent_settings()),
+                            devices=dev is not None, req=req,
+                            ttl_min=max(1, ttl_s() // 60))
+        return html(page, status, form_target=redirect)
+
+    async def render_picker(client: ClientInfo, redirect: str, txn: str, auth: str, *,
+                            preset: str, error: str | None = None,
+                            status: int = 200) -> HTMLResponse:
+        dev = consent_devices(svc)
+        assert dev is not None
+        trust = can_trust_as(client)
+        page = device_picker_page(
+            client=client, txn=txn, auth=auth, error=error,
+            picker=await picker_model(dev.registry, client),
+            preset_label="Full assistant" if preset == "full" else "Read-only",
+            account_name=account_surface_name(), trust_as=trust,
+            trust_name=FAMILY_NAMES.get(trust or "", ""))
         return html(page, status, form_target=redirect)
 
     @router.get("/oauth/authorize", include_in_schema=False)
@@ -192,12 +248,13 @@ def build_router(svc: AuthService) -> APIRouter:
         txn = svc.key.sign({
             "cid": client.client_id, "ru": redirect, "cc": challenge, "st": state,
             "sc": q.get("scope"), "rs": svc.resource, "csrf": nonce,
-            "exp": int(svc.clock.now().timestamp()) + svc.config.txn_ttl_s})
-        preset = "full" if client.verified else "read-only"
+            "exp": int(svc.clock.now().timestamp()) + ttl_s()})
+        # ADR 0021: Full assistant only for official apps with a strong owner login.
+        preset = default_preset(client, CONSENT_FACTOR, consent_settings())
         resp = render(client, redirect, txn, preset=preset, mode=default_mode(client.family),
-                      label=client.name)
+                      label=client.name, request=request)
         resp.set_cookie(csrf_cookie, nonce, httponly=True, secure=https, samesite="strict",
-                        path="/", max_age=svc.config.txn_ttl_s)
+                        path="/", max_age=ttl_s())
         return resp
 
     @router.post("/oauth/authorize", include_in_schema=False)
@@ -218,9 +275,19 @@ def build_router(svc: AuthService) -> APIRouter:
             return html(error_page(got), 400)
         client, redirect = got
         state = txn.get("st")
-        preset = field.get("preset", "read-only")
-        mode = field.get("mode", default_mode(client.family))
-        label = (field.get("label") or client.name).strip()[:80] or client.name
+        dev = consent_devices(svc)
+        step2 = None
+        if dev is not None and field.get("auth"):
+            step2 = svc.key.unsign(field["auth"])
+            if (step2 is None or step2.get("typ") != "consent_device"
+                    or step2.get("txn") != token_hash(txn_raw).hex()
+                    or int(step2.get("exp", 0)) < now_ts):
+                return html(error_page("This sign-in page expired. Start the connection "
+                                       "again."), 400)
+        src = step2 if step2 is not None else field
+        preset = str(src.get("preset", "read-only"))
+        mode = str(src.get("mode", default_mode(client.family)))
+        label = (str(src.get("label") or "") or client.name).strip()[:80] or client.name
         if preset not in sc.PRESETS or mode not in MODES:
             return html(error_page("Invalid choice."), 400)
         if field.get("action") != "approve":
@@ -228,10 +295,13 @@ def build_router(svc: AuthService) -> APIRouter:
                                       client_id=client.client_id)
             return back(redirect, state, error="access_denied",
                         error_description="the owner denied the request")
+        if dev is not None and step2 is not None:
+            return await finish_with_device(client, redirect, state, txn, txn_raw, step2,
+                                            field, request)
 
         def again(msg: str, status: int) -> HTMLResponse:
             return render(client, redirect, txn_raw, preset=preset, mode=mode, label=label,
-                          error=msg, status=status)
+                          error=msg, status=status, request=request)
 
         ip = _ip(request)
         wait = max(svc.limits.lockout.retry_after(ip), svc.limits.login.retry_after(ip))
@@ -256,9 +326,60 @@ def build_router(svc: AuthService) -> APIRouter:
             granted = sc.grant(sc.PRESETS[preset], sc.parse(txn.get("sc")))
         except sc.ScopeError as exc:
             return back(redirect, state, error="invalid_scope", error_description=str(exc))
+        if dev is not None:
+            # Owner authenticated: now (and only now) show the device picker (step 2).
+            auth = svc.key.sign({"typ": "consent_device", "txn": token_hash(txn_raw).hex(),
+                                 "owner": str(owner.id), "nonce": secrets.token_urlsafe(12),
+                                 "factor": CONSENT_FACTOR, "preset": preset, "mode": mode,
+                                 "label": label, "exp": now_ts + PICKER_TTL_S})
+            return await render_picker(client, redirect, txn_raw, auth, preset=preset)
         code = await svc.issue_code(client=client, owner=owner, redirect_uri=redirect,
                                     code_challenge=str(txn["cc"]), resource=str(txn["rs"]),
                                     scopes=granted, label=label, mode=mode)
+        done = back(redirect, state, code=code)
+        done.delete_cookie(csrf_cookie, path="/", secure=https, httponly=True,
+                           samesite="strict")
+        return done
+
+    async def finish_with_device(client: ClientInfo, redirect: str, state: Any,
+                                 txn: dict[str, Any], txn_raw: str, step2: dict[str, Any],
+                                 field: dict[str, str], request: Request) -> Response:
+        """Step 2: device picker answer. The owner authenticated on step 1 (signed ``auth``
+        bound to this transaction and its CSRF cookie); no device is ever pre-selected."""
+        dev = consent_devices(svc)
+        assert dev is not None
+        preset, mode, label = str(step2["preset"]), str(step2["mode"]), str(step2["label"])
+        owner = await svc.store.get_owner()
+        if owner is None or str(owner.id) != step2.get("owner"):
+            return html(error_page("Sign-in is no longer valid. Start again."), 400)
+        try:
+            choice = parse_choice(field)
+        except ChoiceError as exc:
+            return await render_picker(client, redirect, txn_raw, field["auth"],
+                                       preset=preset, error=str(exc), status=400)
+        # One step-2 blob = one answer: a replayed form never issues a second code.
+        if not dev.used.first_use(token_hash(field["auth"]).hex()):
+            return html(error_page("This consent was already used. Start the connection "
+                                   "again."), 400)
+        try:
+            device = await resolve_choice(dev.registry, choice, approved_by="totp")
+        except ChoiceError as exc:
+            fresh = svc.key.sign({**step2, "nonce": secrets.token_urlsafe(12)})
+            return await render_picker(client, redirect, txn_raw, fresh,
+                                       preset=preset, error=str(exc), status=400)
+        trusted = bool(field.get("trust_as")) and field.get("trust_as") == can_trust_as(client)
+        try:
+            granted = sc.grant(sc.PRESETS[preset], sc.parse(txn.get("sc")))
+        except sc.ScopeError as exc:
+            return back(redirect, state, error="invalid_scope", error_description=str(exc))
+        code = await svc.issue_code(client=client, owner=owner, redirect_uri=redirect,
+                                    code_challenge=str(txn["cc"]), resource=str(txn["rs"]),
+                                    scopes=granted, label=label, mode=mode)
+        dev.pending.put(connection_id_for_code(token_hash(code)), ConnIdentity(
+            client_verified=client.verified or trusted, device_id=device.id))
+        await svc.store.log_event("consent_device", ok=True, ip=_ip(request),
+                                  client_id=client.client_id,
+                                  detail=f"device={device.id} trusted_as={int(trusted)}")
         done = back(redirect, state, code=code)
         done.delete_cookie(csrf_cookie, path="/", secure=https, httponly=True,
                            samesite="strict")
@@ -285,6 +406,9 @@ def build_router(svc: AuthService) -> APIRouter:
                                                code_verifier=f.get("code_verifier"),
                                                redirect_uri=f.get("redirect_uri"),
                                                resource=f.get("resource"))
+                dev = consent_devices(svc)
+                if dev is not None:  # bind the consent's device choice to the connection
+                    await dev.complete(connection_id_for_code(token_hash(f["code"])))
             elif grant_type == "refresh_token":
                 if not f.get("refresh_token"):
                     raise OAuthError("invalid_request", "refresh_token is required")
