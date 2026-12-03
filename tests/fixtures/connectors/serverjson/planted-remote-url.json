@@ -1,0 +1,9 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/planted-remote",
+  "description": "A remote whose URL carries credentials.",
+  "version": "1.0.0",
+  "remotes": [
+    {"type": "streamable-http", "url": "https://ghp_PLANTEDuser0123456789@mcp.example.com/mcp?apikey=PLANTEDquery0002&region=eu#token=PLANTEDfrag01"}
+  ]
+}

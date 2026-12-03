@@ -1,0 +1,55 @@
+# A complete manifest exercising every section (synthetic service, no real hosts).
+schema: selfmcp.connector/v1
+id: chatlink
+registry_name: io.github.example/chatlink
+title: Chat Link
+description: Read, search and send messages of a synthetic chat service.
+version: 0.3.0
+publisher: {name: Example project, url: "https://example.com/chatlink"}
+instances: single
+source:
+  kind: local
+  path: connectors/chatlink
+  build: python
+  lock: uv.lock
+transport: stdio
+entrypoint: {command: python, args: ["-m", "chatlink", "--api-id", "{config.api_id}"]}
+config:
+  type: object
+  properties:
+    api_id: {type: integer, title: "API ID", description: "From the developer page", x-help-url: "https://dev.example.com/apps"}
+    cache_chats: {type: array, items: {type: string}, title: "Chats to cache for search", default: []}
+    provider: {type: string, enum: [hosted, self], default: hosted}
+  required: [api_id]
+secrets:
+  - {name: api_hash, label: "API hash", inject: env, env: CHAT_API_HASH, required: true}
+  - {name: session, label: "Login session", inject: env, env: CHAT_SESSION, output: true, required: false}
+  - {name: bot_token, label: "Bot token (optional)", inject: file, required: false}
+auth:
+  - {kind: oauth, when: {config.provider: [hosted]}, oauth: {authorization_server: "https://auth.example.com", scopes: [read], token_slot: bot_token}}
+  - {kind: interactive}
+run:
+  mode: service
+  limits: {memory_mb: 128, cpus: 0.25, pids: 64}
+volumes:
+  - {name: cache, path: /var/lib/connector, size_mb: 200, backup: false}
+network: {egress: allow, hosts: ["198.51.100.0/24", "2001:db8:1::/48", "api.example.com", "*.cdn.example.com"]}
+effects:
+  read: [chats, history, search, get_media]
+  send: [send, reply, forward]
+tool_hints:
+  search: {cold_start_pin: true, sensitive_output: true, tags_en: [chat, messages], tags_ru: [чат, сообщения]}
+  history: {sensitive_output: true, cold_start_pin: true}
+  chats: {cold_start_pin: true}
+  get_media: {long_running: true, timeout_s: 3600}
+  send: {secret_args: [attachment_token]}
+events:
+  - {type: message.received, sensitive: true, schema: {type: object, properties: {chat: {type: string}, preview: {type: string, maxLength: 280}}}}
+provides: [notify]
+help_hosts: [dev.example.com]
+account_kind: chat-user
+supersedes:
+  - {npm: "example-chat-mcp"}
+  - {pypi: "Example_Chat.MCP"}
+requires_core: ">=0.3,<1"
+placement: server

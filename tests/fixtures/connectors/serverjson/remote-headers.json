@@ -1,0 +1,19 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/issues",
+  "title": "Issue tracker",
+  "description": "Read and file issues.",
+  "version": "1.0.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{tenant}.issues.example.com/mcp",
+      "variables": {"tenant": {"description": "Tenant name", "isRequired": true}},
+      "headers": [
+        {"name": "Authorization", "description": "API token", "isRequired": true, "isSecret": true, "value": "Bearer {token}", "variables": {"token": {"description": "Token", "isSecret": true, "isRequired": true}}},
+        {"name": "X-Region", "description": "Region", "choices": ["eu", "us"], "default": "eu"}
+      ]
+    },
+    {"type": "sse", "url": "https://issues.example.com/sse"}
+  ]
+}

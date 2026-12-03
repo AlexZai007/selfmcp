@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/weather",
+  "title": "Weather",
+  "description": "Weather forecasts for a city.",
+  "version": "1.0.2",
+  "websiteUrl": "https://example.com/weather",
+  "repository": {"url": "https://github.com/example/weather-mcp", "source": "github", "id": "123456", "subfolder": "server"},
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@example/weather-mcp",
+      "version": "1.0.2",
+      "runtimeHint": "npx",
+      "transport": {"type": "stdio"},
+      "runtimeArguments": [{"type": "named", "name": "--yes", "description": "No prompt"}],
+      "packageArguments": [
+        {"type": "named", "name": "--units", "description": "Units", "default": "metric", "choices": ["metric", "imperial"], "isRequired": false, "format": "string"},
+        {"type": "positional", "valueHint": "city", "description": "Default city", "isRequired": true}
+      ],
+      "environmentVariables": [
+        {"name": "WEATHER_API_KEY", "description": "API key", "isRequired": true, "isSecret": true, "format": "string"},
+        {"name": "LOG_LEVEL", "description": "Log level", "default": "info", "isRequired": false}
+      ]
+    }
+  ]
+}

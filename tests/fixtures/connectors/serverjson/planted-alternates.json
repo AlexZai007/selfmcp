@@ -1,0 +1,19 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/planted-alternates",
+  "description": "Secrets only in the packages and remotes that are not chosen.",
+  "version": "1.0.0",
+  "packages": [
+    {"registryType": "npm", "identifier": "example-planted-alt", "version": "1.0.0", "transport": {"type": "stdio"}},
+    {"registryType": "nuget", "identifier": "Example.Planted", "version": "1.0.0", "transport": {"type": "stdio"},
+     "environmentVariables": [
+       {"name": "API_TOKEN", "default": "PLANTEDdefaultNotSecretLooking"},
+       {"name": "HOOK", "value": "x", "isSecret": true, "default": "PLANTEDisSecretDefault"}
+     ]}
+  ],
+  "remotes": [
+    {"type": "streamable-http", "url": "https://user:PLANTEDpw@mcp.example.com/mcp?api_key=PLANTEDquery0001",
+     "headers": [{"name": "Authorization", "value": "Bearer sk-PLANTEDheader0123456789", "isSecret": true},
+                 {"name": "X-Trace", "value": "PLANTEDtraceValueWith0123456789abcdefXYZ"}]}
+  ]
+}

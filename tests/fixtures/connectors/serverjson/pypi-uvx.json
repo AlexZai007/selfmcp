@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/notes-search",
+  "description": "Search a notes folder.",
+  "version": "0.4.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "example-notes-search",
+      "version": "0.4.0",
+      "runtimeHint": "uvx",
+      "transport": {"type": "stdio"},
+      "packageArguments": [
+        {"type": "named", "name": "--max-results", "value": "20"},
+        {"type": "named", "name": "--index", "valueHint": "index_name", "default": "main", "isRequired": false}
+      ],
+      "environmentVariables": [
+        {"name": "NOTES_ROOT", "description": "Folder", "isRequired": true},
+        {"name": "SEARCH_TOKEN", "description": "Search service token", "isRequired": false}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/planted-oci",
+  "description": "Docker runtime arguments with secret variables.",
+  "version": "1.0.0",
+  "packages": [
+    {"registryType": "oci", "identifier": "ghcr.io/example/planted:1.0.0", "transport": {"type": "stdio"},
+     "runtimeArguments": [
+       {"type": "named", "name": "-e", "value": "MY_X={tok}", "variables": {"tok": {"isSecret": true, "value": "hunter2PLANTED"}}},
+       {"type": "named", "name": "-e", "value": "MY_Y={tok2}", "variables": {"tok2": {"isSecret": true, "default": "PLANTEDdefault2"}}},
+       {"type": "named", "name": "-e", "value": "MY_Z=PLANTEDwhole", "isSecret": true},
+       {"type": "named", "name": "-e", "value": "REGION={region}", "variables": {"region": {"default": "eu"}}}
+     ]}
+  ]
+}

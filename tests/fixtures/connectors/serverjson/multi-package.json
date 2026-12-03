@@ -1,0 +1,13 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/files",
+  "description": "Files on a server.",
+  "version": "3.0.0",
+  "icons": [{"src": "https://example.com/icon.png", "mimeType": "image/png", "sizes": ["48x48"]}],
+  "packages": [
+    {"registryType": "npm", "identifier": "example-files", "version": "3.0.0", "transport": {"type": "stdio"}},
+    {"registryType": "pypi", "identifier": "example-files", "version": "3.0.0", "transport": {"type": "stdio"}},
+    {"registryType": "nuget", "identifier": "Example.Files", "version": "3.0.0", "transport": {"type": "stdio"}}
+  ],
+  "remotes": [{"type": "streamable-http", "url": "https://files.example.com/mcp"}]
+}

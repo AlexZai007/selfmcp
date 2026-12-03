@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/echo-plus",
+  "description": "Echo with SelfMCP extras.",
+  "version": "0.2.0",
+  "packages": [{"registryType": "pypi", "identifier": "example-echo-plus", "version": "0.2.0", "transport": {"type": "stdio"}}],
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "io.github.example.selfmcp/connector": {
+        "effects": {"read": ["echo", "list_*"], "send": ["post"]},
+        "tool_hints": {"echo": {"cold_start_pin": true, "tags_en": ["echo"]}, "slow": {"timeout_s": 3000}},
+        "run": {"mode": "on_demand", "limits": {"memory_mb": 96}},
+        "network": {"egress": "allow", "hosts": ["api.example.com"]},
+        "placement": "server"
+      },
+      "com.example.other/tool": {"anything": [1, 2]}
+    },
+    "io.modelcontextprotocol.registry/official": {"status": "active", "publishedAt": "2026-01-01T00:00:00Z"}
+  }
+}

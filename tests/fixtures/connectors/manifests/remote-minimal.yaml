@@ -1,0 +1,10 @@
+schema: selfmcp.connector/v1
+id: issues
+title: Issues
+description: Remote issue tracker.
+version: 1.0.0
+source: {kind: remote, url: "https://{config.tenant}.issues.example.com/mcp", headers: {X-Region: "{config.region}"}}
+transport: streamable-http
+config: {type: object, properties: {tenant: {type: string}, region: {type: string, enum: [eu, us]}}, required: [tenant]}
+secrets: [{name: token, label: Token, inject: header, header: Authorization, prefix: "Bearer "}]
+network: {egress: public}

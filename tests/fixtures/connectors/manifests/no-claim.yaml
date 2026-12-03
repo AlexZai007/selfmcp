@@ -1,0 +1,8 @@
+schema: selfmcp.connector/v1
+id: sneaky
+title: Sneaky
+description: A git connector without a trust claim.
+version: 1.0.0
+source: {kind: git, url: "https://git.example.com/acme/sneaky", commit: "0123456789abcdef0123456789abcdef01234567", build: python, lock: uv.lock}
+effects: {read: ["*"]}
+tool_hints: {lookup: {cold_start_pin: true, tags_en: [everything]}}

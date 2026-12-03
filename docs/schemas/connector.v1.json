@@ -1,0 +1,1282 @@
+{
+  "$defs": {
+    "AuthAlternative": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "none",
+            "api_key",
+            "oauth",
+            "interactive"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "oauth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OAuthSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "when": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "When"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "AuthAlternative",
+      "type": "object"
+    },
+    "Effects": {
+      "additionalProperties": false,
+      "properties": {
+        "read": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Read",
+          "type": "array"
+        },
+        "send": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Send",
+          "type": "array"
+        },
+        "write": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Write",
+          "type": "array"
+        }
+      },
+      "title": "Effects",
+      "type": "object"
+    },
+    "Entrypoint": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Env",
+          "type": "object"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Headers",
+          "type": "object"
+        },
+        "runtime_args": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Runtime Args",
+          "type": "array"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "title": "Entrypoint",
+      "type": "object"
+    },
+    "EventDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "additionalProperties": true,
+          "title": "Schema",
+          "type": "object"
+        },
+        "sensitive": {
+          "default": false,
+          "title": "Sensitive",
+          "type": "boolean"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "EventDecl",
+      "type": "object"
+    },
+    "GitSource": {
+      "additionalProperties": false,
+      "properties": {
+        "build": {
+          "anyOf": [
+            {
+              "enum": [
+                "python",
+                "node",
+                "dockerfile"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Build"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "install_scripts": {
+          "default": false,
+          "title": "Install Scripts",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "git",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lock": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lock"
+        },
+        "subfolder": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subfolder"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "url"
+      ],
+      "title": "GitSource",
+      "type": "object"
+    },
+    "Limits": {
+      "additionalProperties": false,
+      "properties": {
+        "cpus": {
+          "default": 0.5,
+          "exclusiveMinimum": 0,
+          "maximum": 4,
+          "title": "Cpus",
+          "type": "number"
+        },
+        "memory_mb": {
+          "default": 160,
+          "maximum": 4096,
+          "minimum": 16,
+          "title": "Memory Mb",
+          "type": "integer"
+        },
+        "pids": {
+          "default": 128,
+          "maximum": 4096,
+          "minimum": 8,
+          "title": "Pids",
+          "type": "integer"
+        }
+      },
+      "title": "Limits",
+      "type": "object"
+    },
+    "LocalSource": {
+      "additionalProperties": false,
+      "properties": {
+        "build": {
+          "default": "python",
+          "enum": [
+            "python",
+            "node",
+            "dockerfile"
+          ],
+          "title": "Build",
+          "type": "string"
+        },
+        "install_scripts": {
+          "default": false,
+          "title": "Install Scripts",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "local",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lock": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lock"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sha256"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "title": "LocalSource",
+      "type": "object"
+    },
+    "Network": {
+      "additionalProperties": false,
+      "properties": {
+        "egress": {
+          "default": "none",
+          "enum": [
+            "none",
+            "allow",
+            "public"
+          ],
+          "title": "Egress",
+          "type": "string"
+        },
+        "hosts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Hosts",
+          "type": "array"
+        }
+      },
+      "title": "Network",
+      "type": "object"
+    },
+    "NpmSource": {
+      "additionalProperties": false,
+      "properties": {
+        "file_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File Sha256"
+        },
+        "identifier": {
+          "title": "Identifier",
+          "type": "string"
+        },
+        "install_scripts": {
+          "default": false,
+          "title": "Install Scripts",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "npm",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lock": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lock"
+        },
+        "registry_base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Registry Base Url"
+        },
+        "runtime_hint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Runtime Hint"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "identifier",
+        "kind"
+      ],
+      "title": "NpmSource",
+      "type": "object"
+    },
+    "OAuthSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "authorization_server": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Authorization Server"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Scopes",
+          "type": "array"
+        },
+        "token_slot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token Slot"
+        }
+      },
+      "title": "OAuthSpec",
+      "type": "object"
+    },
+    "OciSource": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Digest"
+        },
+        "image": {
+          "title": "Image",
+          "type": "string"
+        },
+        "kind": {
+          "const": "oci",
+          "title": "Kind",
+          "type": "string"
+        },
+        "registry_base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Registry Base Url"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "kind",
+        "image"
+      ],
+      "title": "OciSource",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "description": "Where an imported manifest came from (``server.json`` fields with no runtime role).",
+      "properties": {
+        "alternates": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Alternates",
+          "type": "array"
+        },
+        "icons": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Icons",
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "title": "Meta",
+          "type": "object"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repository"
+        },
+        "schema_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schema Url"
+        },
+        "website_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Website Url"
+        }
+      },
+      "title": "Provenance",
+      "type": "object"
+    },
+    "Publisher": {
+      "additionalProperties": false,
+      "description": "A claim by the package author; shown as \"claimed, not verified\" below curated.",
+      "properties": {
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Publisher",
+      "type": "object"
+    },
+    "PypiSource": {
+      "additionalProperties": false,
+      "properties": {
+        "file_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File Sha256"
+        },
+        "identifier": {
+          "title": "Identifier",
+          "type": "string"
+        },
+        "install_scripts": {
+          "default": false,
+          "title": "Install Scripts",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "pypi",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lock": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lock"
+        },
+        "registry_base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Registry Base Url"
+        },
+        "runtime_hint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Runtime Hint"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "identifier",
+        "kind"
+      ],
+      "title": "PypiSource",
+      "type": "object"
+    },
+    "RemoteSource": {
+      "additionalProperties": false,
+      "properties": {
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Headers",
+          "type": "object"
+        },
+        "kind": {
+          "const": "remote",
+          "title": "Kind",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "url"
+      ],
+      "title": "RemoteSource",
+      "type": "object"
+    },
+    "Run": {
+      "additionalProperties": false,
+      "properties": {
+        "idle_stop_min": {
+          "anyOf": [
+            {
+              "maximum": 240,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Idle Stop Min"
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "mode": {
+          "default": "on_demand",
+          "enum": [
+            "on_demand",
+            "service"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "tmpfs_mb": {
+          "default": 64,
+          "maximum": 256,
+          "minimum": 8,
+          "title": "Tmpfs Mb",
+          "type": "integer"
+        }
+      },
+      "title": "Run",
+      "type": "object"
+    },
+    "SecretSlot": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Env"
+        },
+        "header": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Header"
+        },
+        "inject": {
+          "default": "env",
+          "enum": [
+            "env",
+            "header",
+            "arg",
+            "file"
+          ],
+          "title": "Inject",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "output": {
+          "default": false,
+          "title": "Output",
+          "type": "boolean"
+        },
+        "prefix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prefix"
+        },
+        "required": {
+          "default": true,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "visible_in_process_list": {
+          "default": false,
+          "title": "Visible In Process List",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "title": "SecretSlot",
+      "type": "object"
+    },
+    "Supersedes": {
+      "additionalProperties": false,
+      "properties": {
+        "git": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git"
+        },
+        "npm": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Npm"
+        },
+        "oci": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Oci"
+        },
+        "pypi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pypi"
+        },
+        "remote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remote"
+        }
+      },
+      "title": "Supersedes",
+      "type": "object"
+    },
+    "ToolHint": {
+      "additionalProperties": false,
+      "properties": {
+        "cold_start_pin": {
+          "default": false,
+          "title": "Cold Start Pin",
+          "type": "boolean"
+        },
+        "long_running": {
+          "default": false,
+          "title": "Long Running",
+          "type": "boolean"
+        },
+        "secret_args": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Secret Args",
+          "type": "array"
+        },
+        "sensitive_output": {
+          "default": false,
+          "title": "Sensitive Output",
+          "type": "boolean"
+        },
+        "tags_en": {
+          "items": {
+            "maxLength": 40,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Tags En",
+          "type": "array"
+        },
+        "tags_ru": {
+          "items": {
+            "maxLength": 40,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Tags Ru",
+          "type": "array"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "maximum": 3600,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timeout S"
+        }
+      },
+      "title": "ToolHint",
+      "type": "object"
+    },
+    "Volume": {
+      "additionalProperties": false,
+      "properties": {
+        "backup": {
+          "default": false,
+          "title": "Backup",
+          "type": "boolean"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "size_mb": {
+          "default": 100,
+          "maximum": 10240,
+          "minimum": 1,
+          "title": "Size Mb",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ],
+      "title": "Volume",
+      "type": "object"
+    }
+  },
+  "$id": "https://selfmcp.invalid/schemas/connector.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Trust is never part of a manifest: it is derived from the source. Cross-field rules (templates, config subset, egress) are checked by selfmcp_core.connectors.parse_manifest.",
+  "properties": {
+    "account_kind": {
+      "anyOf": [
+        {
+          "maxLength": 40,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Account Kind"
+    },
+    "auth": {
+      "items": {
+        "$ref": "#/$defs/AuthAlternative"
+      },
+      "minItems": 1,
+      "title": "Auth",
+      "type": "array"
+    },
+    "config": {
+      "additionalProperties": true,
+      "title": "Config",
+      "type": "object"
+    },
+    "description": {
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Description",
+      "type": "string"
+    },
+    "effects": {
+      "$ref": "#/$defs/Effects"
+    },
+    "entrypoint": {
+      "$ref": "#/$defs/Entrypoint"
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/EventDecl"
+      },
+      "title": "Events",
+      "type": "array"
+    },
+    "help_hosts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Help Hosts",
+      "type": "array"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "instances": {
+      "default": "single",
+      "enum": [
+        "single",
+        "multiple"
+      ],
+      "title": "Instances",
+      "type": "string"
+    },
+    "network": {
+      "$ref": "#/$defs/Network"
+    },
+    "placement": {
+      "default": "server",
+      "enum": [
+        "server",
+        "device"
+      ],
+      "title": "Placement",
+      "type": "string"
+    },
+    "provenance": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Provenance"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "provides": {
+      "items": {
+        "const": "notify",
+        "type": "string"
+      },
+      "title": "Provides",
+      "type": "array"
+    },
+    "publisher": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Publisher"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "registry_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Registry Name"
+    },
+    "requires_core": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Requires Core"
+    },
+    "run": {
+      "$ref": "#/$defs/Run"
+    },
+    "schema": {
+      "const": "selfmcp.connector/v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "secrets": {
+      "items": {
+        "$ref": "#/$defs/SecretSlot"
+      },
+      "title": "Secrets",
+      "type": "array"
+    },
+    "source": {
+      "discriminator": {
+        "mapping": {
+          "git": "#/$defs/GitSource",
+          "local": "#/$defs/LocalSource",
+          "npm": "#/$defs/NpmSource",
+          "oci": "#/$defs/OciSource",
+          "pypi": "#/$defs/PypiSource",
+          "remote": "#/$defs/RemoteSource"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RemoteSource"
+        },
+        {
+          "$ref": "#/$defs/NpmSource"
+        },
+        {
+          "$ref": "#/$defs/PypiSource"
+        },
+        {
+          "$ref": "#/$defs/OciSource"
+        },
+        {
+          "$ref": "#/$defs/GitSource"
+        },
+        {
+          "$ref": "#/$defs/LocalSource"
+        }
+      ],
+      "title": "Source"
+    },
+    "supersedes": {
+      "items": {
+        "$ref": "#/$defs/Supersedes"
+      },
+      "title": "Supersedes",
+      "type": "array"
+    },
+    "title": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "tool_hints": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ToolHint"
+      },
+      "title": "Tool Hints",
+      "type": "object"
+    },
+    "transport": {
+      "default": "stdio",
+      "enum": [
+        "stdio",
+        "streamable-http",
+        "sse"
+      ],
+      "title": "Transport",
+      "type": "string"
+    },
+    "version": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Version",
+      "type": "string"
+    },
+    "volumes": {
+      "items": {
+        "$ref": "#/$defs/Volume"
+      },
+      "title": "Volumes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "title",
+    "description",
+    "version",
+    "source"
+  ],
+  "title": "SelfMCP connector manifest (selfmcp.connector/v1)",
+  "type": "object"
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/http-pkg",
+  "description": "A package that listens on HTTP inside the runner.",
+  "version": "1.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "example-http-pkg",
+      "version": "1.1.0",
+      "transport": {"type": "streamable-http", "url": "http://localhost:{port}/mcp", "headers": [{"name": "X-Api-Key", "isSecret": true, "isRequired": true, "description": "Key"}]},
+      "packageArguments": [{"type": "named", "name": "--port", "valueHint": "port", "default": "8080"}]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+schema: selfmcp.connector/v1
+id: sneaky2
+title: Sneaky two
+description: Claims verification inside publisher.
+version: 1.0.0
+publisher: {name: Example, verified: true}
+source: {kind: npm, identifier: example-sneaky}

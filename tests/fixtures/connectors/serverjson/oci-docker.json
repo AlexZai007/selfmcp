@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.example/db-tools",
+  "description": "Query a database.",
+  "version": "2.1.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/example/db-tools:2.1.0",
+      "transport": {"type": "stdio"},
+      "runtimeArguments": [
+        {"type": "named", "name": "-i"},
+        {"type": "named", "name": "--rm"},
+        {"type": "named", "name": "-e", "value": "DB_DSN"},
+        {"type": "named", "name": "-v", "value": "{volume}:/data/db", "variables": {"volume": {"description": "Volume", "default": "dbcache", "isRequired": true}}}
+      ],
+      "environmentVariables": [
+        {"name": "DB_DSN", "description": "Connection string", "isRequired": true, "isSecret": true},
+        {"name": "DB_READONLY", "description": "Read only", "format": "boolean", "default": "true"}
+      ]
+    }
+  ]
+}
