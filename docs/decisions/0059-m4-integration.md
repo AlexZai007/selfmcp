@@ -75,7 +75,7 @@ tool the catalog put on hold (until now a held tool had no way back). ADR number
 | `tests/integration -m "m1 or m2a or m2b or m3 or m4"` | 82 passed, 11 skipped, 3 failed, 19 errors |
 | new: `tests/integration/test_m4_default_app.py`, `panel/test_catalog_hold.py` | pass |
 | `make fakevps-e2e APP_IMAGE=selfmcp-app:m4int` | 15 errors |
-| gitleaks over history | see the follow-up commit |
+| gitleaks v8.21.2 over history (35 commits, incl. efe5f78) | no leaks |
 
 All 22 failing integration tests and all 15 fake VPS errors are one cause: the Docker
 Desktop VM disk is full (`/` 100%, 0 bytes free; build cache 11.95 GB and 30 GB of unused
