@@ -35,6 +35,8 @@ from selfmcp_core.clock import Clock, system_clock
 from selfmcp_core.contracts import (
     CallLog,
     CatalogStore,
+    ConnectService,
+    DeviceRegistry,
     Dispatcher,
     EventBus,
     Outbox,
@@ -59,6 +61,8 @@ log = logging.getLogger(__name__)
 DEFAULT_MODULES: tuple[str, ...] = (
     "selfmcp_server.calllog",          # WS6  -> CallLog
     "selfmcp_server.auth",             # WS2  -> token_verifier, /oauth/*, /.well-known/*
+    "selfmcp_server.devices",          # WS-C5 -> devices, wraps token_verifier, consent picker
+    "selfmcp_server.connectors",       # WS-C3 -> connectors (connect, cold-start hints)
     "selfmcp_server.catalog",          # WS3  -> CatalogStore
     "selfmcp_server.tiering",          # WS3  -> TieringEngine
     "selfmcp_server.modules.outbox",   # WS4  -> Outbox
@@ -89,6 +93,9 @@ class Services:
     outbox: Outbox | None = None
     profile: ProfileSource | None = None
     token_verifier: Any = None  # mcp TokenVerifier (WS2), consumed by mcp_front
+    # ConnectService + ColdStartHintSource + instance providers (WS-C3, F6/F7/F12)
+    connectors: ConnectService | None = None
+    devices: DeviceRegistry | None = None  # WS-C5; CallContext.device snapshot (F8)
     builtin_providers: list[ToolProvider] = field(default_factory=list)
 
     def require(self, name: str) -> Any:

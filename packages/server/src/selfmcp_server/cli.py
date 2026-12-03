@@ -30,7 +30,18 @@ def build_cli(settings: Settings | None = None, *, load_modules: bool = True) ->
         workers: Annotated[int, typer.Option(help="Worker processes")] = 1,
     ) -> None:
         """Run the HTTP server (MCP, OAuth, panel, healthz)."""
+        import os
+
         import uvicorn
+
+        from selfmcp_server.gateway.dispatch import ProcessModelError, check_process_model
+
+        try:  # F3: --workers and SELFMCP_WEB_WORKERS go through the same guard
+            check_process_model({**os.environ, "SELFMCP_WEB_WORKERS": str(workers)})
+        except ProcessModelError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(2) from None
+        os.environ["SELFMCP_WEB_WORKERS"] = str(workers)
 
         uvicorn.run("selfmcp_server.app:create_app", factory=True,
                     host=host or settings.host, port=port or settings.port, workers=workers,

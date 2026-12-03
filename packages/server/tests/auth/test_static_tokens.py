@@ -188,3 +188,14 @@ def test_service_validation(make_harness):
                {"label": "x", "preset": "admin"}):
         with pytest.raises(ValueError):
             h.call(svc.create_static_token, **kw)
+
+
+def test_upstream_allow_list_reaches_the_principal(make_harness):
+    """F1: the allow-list comes from ``client_connection.upstream_allow`` via the resolver."""
+    h = make_harness()
+    raw = h.static_token(label="scoped")
+    row = h.call(h.svc.lookup, raw)
+    assert h.svc.principal(row).upstream_allow is None
+    raw = h.static_token(label="scoped2", upstream_allow=["notes", "u_media"])
+    row = h.call(h.svc.lookup, raw)
+    assert h.svc.principal(row).upstream_allow == frozenset({"notes", "u_media"})

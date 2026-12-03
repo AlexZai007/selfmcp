@@ -100,4 +100,5 @@ def test_static_token_mcp_round_trip() -> None:
     assert not out["write_error"], out["write_text"]
     log = _compose("exec", "-T", "app", "git", "-C", "/data/notes", "log", "-1",
                    "--format=%an <%ae>", "--", note).strip()
-    assert log.endswith(" via SelfMCP <noreply@selfmcp.invalid>"), log
+    # F10: author from the credential (``owner via <client> on <device>``), never a label
+    assert log.startswith("owner via ") and log.endswith(" <noreply@selfmcp.invalid>"), log

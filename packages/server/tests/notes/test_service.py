@@ -27,7 +27,8 @@ async def test_each_write_is_one_commit_with_author(svc, notes_root, ctx):
     assert r["path"] == "AI/idea.md" and len(r["note_commit"]) == 40
     assert commit_count(notes_root) == before + 1
     author = git(notes_root, "log", "-1", "--format=%an <%ae>").strip()
-    assert author == "Laptop Claude via SelfMCP <noreply@selfmcp.invalid>"
+    # F10/IMP-5: from the credential, never the client label ("Laptop Claude")
+    assert author == "owner via unverified client on unknown device <noreply@selfmcp.invalid>"
     assert git(notes_root, "log", "-1", "--format=%cn").strip() == "SelfMCP"
     msg = git(notes_root, "log", "-1", "--format=%s").strip()
     assert msg == "notes_write: AI/idea.md (claude-code, call c_abc)"
@@ -207,7 +208,7 @@ async def test_default_folder_not_writable_and_family_lists(svc, ctx):
     assert e.value.code == "permission_denied" and "AI/ (all)" in e.value.message
     with pytest.raises(NotesError):
         await svc.write(ctx, "Work/w.md", "x", "create")
-    codex = call_context(principal(family="codex", label="codex box"))
+    codex = call_context(principal(family="codex", label="codex box", client_verified=True))
     r = await svc.write(codex, "Work/w.md", "x", "create")
     assert r["changed"]
 
@@ -358,3 +359,22 @@ async def test_index_outage_does_not_break_notes(notes_root, ctx):
     with pytest.raises(NotesError) as e:
         await s.search(ctx.principal, "saved")
     assert e.value.code == "search_unavailable"
+
+
+async def test_commit_author_from_credential_not_label(svc, notes_root):
+    """IMP-5: a DCR client calling itself "Claude Code" stays unverified; a verified
+    connection on a device is named with its family and device."""
+    import dataclasses
+
+    from selfmcp_core.testing.device_fakes import device_view
+
+    fake = principal(family="claude-code", label="Claude Code")
+    await svc.write(call_context(fake, call_id="c_1"), "AI/a", "x", "create")
+    author = git(notes_root, "log", "-1", "--format=%an").strip()
+    assert author == "owner via unverified client on unknown device"
+    real = principal(family="claude-code", label="owner", client_verified=True)
+    dev = device_view("work-laptop")
+    vctx = dataclasses.replace(call_context(real, call_id="c_2"), device=dev)
+    await svc.write(vctx, "AI/b", "x", "create")
+    author = git(notes_root, "log", "-1", "--format=%an").strip()
+    assert author == "owner via Claude Code on work-laptop"

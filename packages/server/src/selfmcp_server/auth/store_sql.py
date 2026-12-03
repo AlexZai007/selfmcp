@@ -45,6 +45,8 @@ def _conn(c: ClientConnection) -> ConnectionRec:
                          scopes=list(c.scopes), created_at=c.created_at,
                          oauth_client_id=c.oauth_client_id, mode_override=c.mode_override,
                          eval_run_id=c.eval_run_id, device_id=c.device_id,
+                         upstream_allow=(list(c.upstream_allow)
+                                         if c.upstream_allow is not None else None),
                          last_used_at=c.last_used_at, last_ip=c.last_ip, revoked_at=c.revoked_at)
 
 
@@ -144,7 +146,7 @@ class SqlAuthStore:
                 id=rec.id, oauth_client_id=rec.oauth_client_id, label=rec.label,
                 family=rec.family, mode=rec.mode, mode_override=rec.mode_override,
                 scopes=rec.scopes, eval_run_id=rec.eval_run_id, device_id=rec.device_id,
-                created_at=rec.created_at))
+                upstream_allow=rec.upstream_allow, created_at=rec.created_at))
             await s.commit()
 
     async def get_connection(self, conn_id: uuid.UUID) -> ConnectionRec | None:

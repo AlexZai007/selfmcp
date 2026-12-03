@@ -118,7 +118,8 @@ def test_mcp_round_trip(harness: Any, probe: dict[str, Any]) -> None:
     log = harness.app_exec("git -C /data/notes log -1 --format='%an <%ae>%x09%s' -- "
                            + probe["_note"]).strip()
     author, _, subject = log.partition("\t")
-    assert author.endswith(" via SelfMCP <noreply@selfmcp.invalid>"), log
+    # F10: author from the credential (``owner via <client> on <device>``), never a label
+    assert author.startswith("owner via ") and author.endswith(" <noreply@selfmcp.invalid>"), log
     assert subject, log
     content = harness.app_exec(f"cat /data/notes/{probe['_note']}")
     assert "written by the fake VPS e2e" in content

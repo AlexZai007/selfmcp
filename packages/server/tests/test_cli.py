@@ -35,3 +35,18 @@ def test_module_cli_attached(settings, monkeypatch):
     cli = build_cli(settings)
     assert runner.invoke(cli, ["token", "create", "x"]).output.strip() == "created x"
     assert runner.invoke(cli, ["stats"]).output.strip() == "stats ok"
+
+
+def test_serve_refuses_two_workers_without_sticky_sessions(settings, monkeypatch):
+    """F3: ``serve --workers 2`` goes through ``check_process_model`` before uvicorn."""
+    import uvicorn
+
+    monkeypatch.delenv("SELFMCP_STICKY_SESSIONS", raising=False)
+    started: list[int] = []
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: started.append(kw["workers"]))
+    cli = build_cli(settings)
+    r = runner.invoke(cli, ["serve", "--workers", "2"])
+    assert r.exit_code == 2 and started == []
+    monkeypatch.setenv("SELFMCP_WEB_WORKERS", "1")
+    r = runner.invoke(cli, ["serve", "--workers", "1"])
+    assert r.exit_code == 0 and started == [1]

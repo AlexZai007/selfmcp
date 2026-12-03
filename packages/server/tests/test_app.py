@@ -86,3 +86,37 @@ def test_jobs_registration(settings):
 
     ctx = build_context(settings, modules=[register])
     assert "demo.noop" in ctx.jobs.tasks
+
+
+async def test_default_modules_wire_devices_and_connectors(settings):
+    """M2a integration: the real default module list provides the device-aware verifier,
+    the facts route, the ``devices`` and ``connectors`` slots; ``connect`` from a model
+    reaches the connector registry's review backend (offline draft, nothing installed)."""
+    from selfmcp_core.contracts import ConnectOutcome
+    from selfmcp_core.testing.fakes import principal
+    from selfmcp_server.connectors import get_module
+    from selfmcp_server.connectors.front import ConnectorFront
+    from selfmcp_server.devices import DeviceAwareVerifier
+    from selfmcp_server.mcp_front import front_of
+
+    app = create_app(settings)
+    ctx: AppContext = app.state.ctx
+    assert "selfmcp_server.devices" in ctx.registered
+    assert "selfmcp_server.connectors" in ctx.registered
+    assert isinstance(ctx.services.token_verifier, DeviceAwareVerifier)
+    assert ctx.services.devices is not None
+    assert isinstance(ctx.services.connectors, ConnectorFront)
+    with TestClient(app) as client:  # routed (401 without a token, not 404)
+        assert client.post("/api/device/facts", json={}).status_code == 401
+    front = front_of(ctx).front
+    owner = principal(family="claude-code")
+    r = await front.call(owner, "connect", {"service": "https://mcp.example.com/mcp"},
+                         protocol_version="2026-07-28")
+    assert not r.is_error and r.structured["result"] == "review"
+    assert "mcp.example.com" not in str(r.content)  # never echoes the pasted input
+    drafts = await get_module(ctx).review.drafts.all()  # type: ignore[union-attr]
+    assert len(drafts) == 1 and drafts[0].channel == "model"
+    assert await get_module(ctx).registry.instances() == []
+    out = await ctx.services.connectors.connect("x", principal=principal(kind="guest"),
+                                                reason=None, channel="model")
+    assert isinstance(out, ConnectOutcome) and out.kind == "refused"

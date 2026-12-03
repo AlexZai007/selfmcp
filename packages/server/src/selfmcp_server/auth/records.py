@@ -39,6 +39,7 @@ class ConnectionRec:
     mode_override: str | None = None
     eval_run_id: str | None = None
     device_id: uuid.UUID | None = None
+    upstream_allow: list[str] | None = None  # None = every upstream (F1)
     last_used_at: datetime | None = None
     last_ip: str | None = None
     revoked_at: datetime | None = None

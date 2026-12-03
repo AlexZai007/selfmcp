@@ -94,7 +94,8 @@ class AuthService:
     async def create_static_token(self, *, label: str, mode: str = "compact",
                                   expires: str | None = None, family: str = "other",
                                   preset: str = "full", eval_run_id: str | None = None,
-                                  device_id: uuid.UUID | None = None) -> IssuedStatic:
+                                  device_id: uuid.UUID | None = None,
+                                  upstream_allow: list[str] | None = None) -> IssuedStatic:
         label = label.strip()
         if not label or len(label) > 80:
             raise ValueError("label is required (at most 80 characters)")
@@ -111,7 +112,9 @@ class AuthService:
         now = self.clock.now()
         conn = ConnectionRec(id=uuid.uuid4(), label=label, family=family, mode=mode,
                              scopes=sorted(scopes), created_at=now, eval_run_id=eval_run_id,
-                             device_id=device_id)
+                             device_id=device_id,
+                             upstream_allow=sorted(set(upstream_allow))
+                             if upstream_allow is not None else None)
         raw = new_token("static")
         await self.store.create_connection(conn)
         await self.store.insert_token(TokenRec(
@@ -155,7 +158,9 @@ class AuthService:
             client_label=conn.label, mode=mode if mode in MODES else "compact",
             scopes=frozenset(tok.scopes),
             token_kind="static" if tok.kind == "static" else "oauth",
-            eval_run_id=conn.eval_run_id, device_id=conn.device_id)
+            eval_run_id=conn.eval_run_id, device_id=conn.device_id,
+            upstream_allow=(frozenset(conn.upstream_allow)
+                            if conn.upstream_allow is not None else None))
 
     # ---- authorization codes
     async def issue_code(self, *, client: ClientInfo, owner: OwnerRec, redirect_uri: str,

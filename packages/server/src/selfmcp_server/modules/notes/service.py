@@ -21,7 +21,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from selfmcp_core.contracts import CallContext, Principal
-from selfmcp_server.modules.notes.git import COMMITTER_EMAIL, GitError, GitRepo
+from selfmcp_core.contracts.devices import DeviceView
+from selfmcp_server.modules.notes.git import GitError, GitRepo
 from selfmcp_server.modules.notes.index import IndexDoc, NoteIndex, query_words
 from selfmcp_server.modules.notes.paths import PathError, PathValidator, is_visible_name
 from selfmcp_server.modules.notes.permissions import Access, Permissions, PermissionsFile
@@ -46,9 +47,12 @@ class NotesError(Exception):
         return self.message
 
 
-def author_for(principal: Principal) -> str:
-    label = re.sub(r"[<>\x00-\x1f\x7f]+", " ", principal.client_label).strip() or "client"
-    return f"{label[:80]} via SelfMCP <{COMMITTER_EMAIL}>"
+def author_for(principal: Principal, device: DeviceView | None = None) -> str:
+    """Git author from the credential (ARCH §8.5, F10/IMP-5): never the client label.
+    ``device`` is the call's verified snapshot; without it the request token's one."""
+    from selfmcp_server.devices.identity import commit_author, device_from_token
+
+    return commit_author(principal, device if device is not None else device_from_token())
 
 
 def _brief(exc: BaseException) -> str:
@@ -257,7 +261,7 @@ class NotesService:
         """Commit ``paths``; on failure unstage them and run ``undo``, which restores the
         snapshot taken before this call (never ``git checkout``/unlink of unknown files)."""
         try:
-            sha = await self.git.commit_paths(paths, author=author_for(ctx.principal),
+            sha = await self.git.commit_paths(paths, author=author_for(ctx.principal, ctx.device),
                                               message=message)
         except GitError as exc:
             await self.git.unstage(paths)
@@ -541,7 +545,7 @@ class NotesService:
                                      "not change (revert needs full write permission)")
             try:
                 new = await self.git.revert(
-                    full_sha, author=author_for(p),
+                    full_sha, author=author_for(p, ctx.device),
                     message=f"notes_revert: {full_sha[:12]} ({_client(ctx)})")
             except GitError as exc:
                 raise NotesError("conflict", "later edits conflict with this revert; read the "
