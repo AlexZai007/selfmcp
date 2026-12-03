@@ -97,6 +97,9 @@ class Services:
     connectors: ConnectService | None = None
     devices: DeviceRegistry | None = None  # WS-C5; CallContext.device snapshot (F8)
     builtin_providers: list[ToolProvider] = field(default_factory=list)
+    # Live provider lists that change at run time (connector instances, F7); the gateway
+    # reads them on every lookup.
+    provider_sources: list[Callable[[], list[ToolProvider]]] = field(default_factory=list)
 
     def require(self, name: str) -> Any:
         value = getattr(self, name)
@@ -105,7 +108,8 @@ class Services:
         return value
 
 
-SERVICE_NAMES = frozenset(f.name for f in fields(Services)) - {"builtin_providers"}
+SERVICE_NAMES = frozenset(f.name for f in fields(Services)) - {"builtin_providers",
+                                                               "provider_sources"}
 
 
 class AppContext:
@@ -127,6 +131,9 @@ class AppContext:
         self._sessions: async_sessionmaker[AsyncSession] | None = None
         self._jobs: procrastinate.App | None = None
         self._current: str = "<core>"
+        # "app" (HTTP server) or "worker"; long-lived pollers that must run once per
+        # install (connector event pump, hub) start only in the app (ADR 0032)
+        self.process: str = "app"
 
     # ---- data access (lazy: nothing connects until first use)
     @property
@@ -166,6 +173,9 @@ class AppContext:
 
     def add_builtin_provider(self, provider: ToolProvider) -> None:
         self.services.builtin_providers.append(provider)
+
+    def add_provider_source(self, source: Callable[[], list[ToolProvider]]) -> None:
+        self.services.provider_sources.append(source)
 
     def include_router(self, router: APIRouter, prefix: str = "") -> None:
         self.routers.append((router, prefix))

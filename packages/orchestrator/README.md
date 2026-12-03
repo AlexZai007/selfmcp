@@ -17,6 +17,9 @@ Interface:
   files + apply ack; `public`), bridge socket by volume
   `subpath` (Engine >= 26; `ALLOW_LEGACY_ENGINE=1` = bind-backed volume for dev only),
   remove = copy volume to trash, verify, then remove. Logs are scrubbed (`scrub.py`).
+  CIDR rules use the shared deny list `selfmcp_core.netdeny`; `run_spec()` refuses
+  `{config.x}` hosts that are internal names, numeric IPv4 or whole-TLD wildcards. An image
+  installs core with `--no-deps` (only that stdlib module is imported, ADR 0031).
 - Settings: `config.Settings` (`SELFMCP_ORCH_*`). Run: `selfmcp-orchestrator`.
 
 How to test:

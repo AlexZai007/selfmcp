@@ -19,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,21 @@ FIXTURE_REMOTES = json.dumps([{
     "ns": FIXTURE_NS, "url": "http://remote-fixture:9100/mcp",
     "effects": {"read": ["echo", "add"]},
 }], separators=(",", ":"))
+# Connectors (ADR 0032): runner images, packed local sources, GreenMail.
+RUNNER_DEV = "selfmcp-runner-python:dev"
+RUNNER_E2E = "selfmcp-runner-python:e2e"   # + the GreenMail certificate as a trusted root
+EGRESS_IMAGE = "selfmcp-egress-proxy:dev"
+GREENMAIL_IMAGE = ("greenmail/standalone@sha256:"
+                   "d6db42a4fc258fec0948b1ae7b579fd06947cc92087c162ec0597972a6c36850")
+MAIL_HOSTS = ("imap.mail.example.org", "smtp.mail.example.org")
+MAIL_NET, MAIL_SUBNET = "selfmcp-e2e-mail", "10.215.99.0/24"
+# overlay name of the e2e manifest -> connector folder (source.path becomes the folder name)
+CONNECTORS = {
+    "fx-echo": ROOT / "connectors" / "_fixtures" / "echo-service",
+    "fx-login": ROOT / "connectors" / "_fixtures" / "multi-step-login",
+    "fx-burst": ROOT / "connectors" / "_fixtures" / "event-burst",
+    "mail": ROOT / "connectors" / "mail",
+}
 
 
 def _compose(*args: str, check: bool = True, capture: bool = False,
@@ -121,6 +137,95 @@ def app_archive(image: str = APP_IMAGE) -> Path:
     return target
 
 
+def image_archive(ref: str, name: str) -> Path:
+    """``docker save`` of a local image, cached by image id."""
+    image_id = _docker("image", "inspect", "-f", "{{.Id}}", ref).strip().split(":")[-1]
+    target = STATE / "images" / f"{name}-{image_id[:16]}.tar"
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        for old in target.parent.glob(f"{name}-*.tar"):
+            old.unlink()
+        tmp = target.with_suffix(".tmp")
+        _docker("save", "-o", str(tmp), ref)
+        tmp.rename(target)
+    return target
+
+
+def greenmail_certs() -> tuple[Path, Path]:
+    """(PKCS12 keystore, PEM certificate) for the GreenMail host names, made once per bed
+    state with the image's own keytool. Test-only, two-day validity."""
+    certs = STATE / "greenmail"
+    p12, pem = certs / "greenmail.p12", certs / "ca.pem"
+    if p12.exists() and pem.exists():
+        return p12, pem
+    certs.mkdir(parents=True, exist_ok=True)
+    os.chmod(certs, 0o777)
+    kt = ["run", "--rm", "--user", "root", "--entrypoint", "keytool", "-v",
+          f"{certs}:/certs", GREENMAIL_IMAGE]
+    san = ",".join(f"dns:{h}" for h in MAIL_HOSTS)
+    _docker(*kt, "-genkeypair", "-alias", "gm", "-keyalg", "RSA", "-keysize", "2048",
+            "-validity", "2", "-dname", f"CN={MAIL_HOSTS[0]}", "-ext", f"SAN={san}",
+            "-ext", "BC:c=ca:true", "-storetype", "PKCS12", "-keystore",
+            "/certs/greenmail.p12", "-storepass", "changeit", "-keypass", "changeit")
+    _docker(*kt, "-exportcert", "-rfc", "-alias", "gm", "-keystore", "/certs/greenmail.p12",
+            "-storepass", "changeit", "-file", "/certs/ca.pem")
+    _docker("run", "--rm", "--user", "root", "--entrypoint", "chmod", "-v",
+            f"{certs}:/certs", GREENMAIL_IMAGE, "0644", "/certs/greenmail.p12",
+            "/certs/ca.pem")
+    return p12, pem
+
+
+def runner_e2e_image() -> str:
+    """The python runner image plus the GreenMail certificate as a trusted root (test-only;
+    production runners trust the public CAs only)."""
+    _, pem = greenmail_certs()
+    ctx = STATE / "runner-e2e"
+    ctx.mkdir(parents=True, exist_ok=True)
+    shutil.copy(pem, ctx / "e2e-mail.crt")
+    shutil.copy(HERE / "runner-e2e.Dockerfile", ctx / "Dockerfile")
+    subprocess.run(["docker", "build", "-q", "--build-arg", f"BASE={RUNNER_DEV}", "-t",
+                    RUNNER_E2E, str(ctx)], check=True, capture_output=True)
+    return RUNNER_E2E
+
+
+def packed_sources() -> dict[str, Path]:
+    """Overlay files: ``<folder>.tar.gz`` (self-contained local source, cached by the
+    content of the folder + SDK) and ``<name>.yaml`` (the manifest with ``source.path`` =
+    the folder name, i.e. relative to SELFMCP_CONNECTORS_SOURCES_DIR=/opt/e2e)."""
+    import hashlib
+
+    import yaml
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    from pack_connector import pack
+
+    out: dict[str, Path] = {}
+    src_dir = STATE / "sources"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    sdk = ROOT / "packages" / "connector-sdk" / "src"
+    for name, folder in CONNECTORS.items():
+        h = hashlib.sha256()
+        for root in (folder, sdk):
+            for f in sorted(root.rglob("*")):
+                if f.is_file() and "__pycache__" not in f.parts and "tests" not in f.parts:
+                    h.update(str(f.relative_to(root)).encode() + f.read_bytes())
+        key = h.hexdigest()[:16]
+        tgz = src_dir / f"{folder.name}-{key}.tar.gz"
+        if not tgz.exists():
+            for old in src_dir.glob(f"{folder.name}-*.tar.gz"):
+                old.unlink()
+            with tempfile.TemporaryDirectory() as tmp:
+                built = pack(folder, Path(tmp))
+                shutil.move(str(built), tgz)
+        out[f"{folder.name}.tar.gz"] = tgz
+        manifest = yaml.safe_load((folder / "selfmcp.connector.yaml").read_text())
+        manifest["source"]["path"] = folder.name
+        mpath = src_dir / f"{name}.yaml"
+        mpath.write_text(yaml.safe_dump(manifest, sort_keys=False))
+        out[f"{name}.yaml"] = mpath
+    return out
+
+
 def config(**overrides: Any) -> Any:
     from selfmcp_installer.provision import ProvisionConfig
 
@@ -137,11 +242,21 @@ def config(**overrides: Any) -> Any:
         "acme_root": pebble_minica(),
         "extra_hosts": {"pebble": pebble_ip()},
         "bundle_dir": ROOT / "deploy",
-        "images": {"app": {"ref": APP_IMAGE, "archive": app_archive()}},
+        "images": {"app": {"ref": APP_IMAGE, "archive": app_archive()},
+                   "runner_python": {"ref": RUNNER_E2E,
+                                     "archive": image_archive(runner_e2e_image(), "runner")},
+                   "egress_proxy": {"ref": EGRESS_IMAGE,
+                                    "archive": image_archive(EGRESS_IMAGE, "egress")}},
+        "connectors": True,
         "overlay": {"compose.yaml": HERE / "overlay" / "compose.yaml",
                     "remote_fixture.py": FIXTURE,
-                    "fixture_launch.py": HERE / "overlay" / "fixture_launch.py"},
-        "app_env": {"SELFMCP_GATEWAY_REMOTES": FIXTURE_REMOTES},
+                    "fixture_launch.py": HERE / "overlay" / "fixture_launch.py",
+                    "greenmail.p12": greenmail_certs()[0],
+                    **packed_sources()},
+        "app_env": {"SELFMCP_GATEWAY_REMOTES": FIXTURE_REMOTES,
+                    "SELFMCP_CONNECTORS_SOURCES_DIR": "/opt/e2e",
+                    "SELFMCP_ORCH_EGRESS_EXTRA_NETWORKS": MAIL_NET,
+                    "SELFMCP_ORCH_EGRESS_ALLOW_PRIVATE": MAIL_SUBNET},
         "healthz_timeout": 240,
     }
     data.update(overrides)
@@ -177,7 +292,7 @@ def app_exec(command: str) -> str:
 
 
 def run_probe(*, token: str | None = None, query_marker: str = "", note_path: str = "",
-              get_once: str = "") -> dict[str, Any]:
+              get_once: str = "", extra_env: tuple[str, ...] = ()) -> dict[str, Any]:
     env = dict(os.environ)
     argv = ["docker", "run", "--rm", "--network", NETWORK,
             "-v", f"{ROOT / 'tests' / 'e2e' / 'probe.py'}:/probe/probe.py:ro",
@@ -186,6 +301,8 @@ def run_probe(*, token: str | None = None, query_marker: str = "", note_path: st
     if token:
         env["PROBE_TOKEN"] = token
         argv += ["-e", "PROBE_TOKEN"]
+    for name in extra_env:  # values stay in the environment, never on the command line
+        argv += ["-e", name]
     argv += [APP_IMAGE, "/probe/probe.py", "--site", SITE, "--minica", "/probe/minica.pem"]
     if query_marker:
         argv += ["--query-marker", query_marker]

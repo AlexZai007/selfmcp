@@ -92,8 +92,11 @@ class RemoteUpstream:
     def __init__(self, rec: UpstreamRecord, *, secrets: Callable[[], SecretResolver | None],
                  breaker_failures: int = 5, breaker_open_s: float = 60.0,
                  header_cache_ttl_s: float = 600.0, connect_timeout_s: float = 10.0,
-                 call_timeout_s: float = 900.0, scrubber: Scrubber | None = None) -> None:
+                 call_timeout_s: float = 900.0, scrubber: Scrubber | None = None,
+                 transport: Callable[[], httpx2.AsyncBaseTransport] | None = None) -> None:
         self.rec = rec
+        # Connector remotes pass the SSRF-guarded ``PinnedTransport`` (ADR 0033).
+        self._transport = transport
         self.id = rec.id
         self.namespace = rec.ns
         self._secrets = secrets
@@ -134,7 +137,10 @@ class RemoteUpstream:
                       message_handler: Any = None) -> AsyncIterator[Client]:
         headers = await self._headers()
         timeout = httpx2.Timeout(self.connect_timeout_s, read=read_timeout)
-        async with httpx2.AsyncClient(headers=headers, timeout=timeout) as http:
+        extra: dict[str, Any] = {}
+        if self._transport is not None:
+            extra = {"transport": self._transport(), "trust_env": False}
+        async with httpx2.AsyncClient(headers=headers, timeout=timeout, **extra) as http:
             client = Client(streamable_http_client(self.rec.url, http_client=http),
                             client_info=mcp_types.Implementation(name="selfmcp-gateway",
                                                                  version=__version__),

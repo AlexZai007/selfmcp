@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.7
-# SelfMCP app image: one image for server, worker (and later panel/tg-listener commands).
+# SelfMCP app image: one image for server, worker, orchestrator (`selfmcp-orchestrator`,
+# ADR 0032) and later panel/tg-listener commands.
 # Multi-arch: docker buildx build --platform linux/amd64,linux/arm64 -f deploy/images/app.Dockerfile .
 
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
@@ -16,12 +17,14 @@ WORKDIR /src
 COPY pyproject.toml uv.lock ./
 COPY packages/core/pyproject.toml packages/core/pyproject.toml
 COPY packages/server/pyproject.toml packages/server/pyproject.toml
+COPY packages/orchestrator/pyproject.toml packages/orchestrator/pyproject.toml
 COPY packages/installer/pyproject.toml packages/installer/pyproject.toml
 COPY packages/eval/pyproject.toml packages/eval/pyproject.toml
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-workspace --package selfmcp-server
 COPY packages/core packages/core
 COPY packages/server packages/server
+COPY packages/orchestrator packages/orchestrator
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --package selfmcp-server
 

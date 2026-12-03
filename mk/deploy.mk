@@ -5,19 +5,23 @@ LOCAL_DIR := deploy/.local
 LOCAL_PORT ?= 8000
 LOCAL_COMPOSE := docker compose -p selfmcp-local -f deploy/compose.yaml --env-file $(LOCAL_DIR)/local.env
 
-.PHONY: app-image fakevps-up fakevps-e2e fakevps-down fakevps-stats \
+.PHONY: app-image runner-images fakevps-up fakevps-e2e fakevps-down fakevps-stats \
         local-up local-smoke local-token local-logs local-down
 
 app-image: ## Build the app image from deploy/images/app.Dockerfile (host arch)
 	docker build -f deploy/images/app.Dockerfile -t $(APP_IMAGE) .
 
+runner-images: ## Build the connector runner base and egress proxy images (ADR 0029/0032)
+	docker build -q -f deploy/images/runner-python.Dockerfile -t selfmcp-runner-python:dev .
+	docker build -q -f deploy/images/egress-proxy.Dockerfile -t selfmcp-egress-proxy:dev .
+
 fakevps-up: ## Start the fake VPS (privileged, 2 GB cap) and pebble ACME
 	$(FAKEVPS) up
 
-fakevps-e2e: app-image ## Fresh fake VPS -> provision -> HTTPS smoke -> idempotent re-run
+fakevps-e2e: app-image runner-images ## Fresh fake VPS -> provision -> HTTPS smoke -> idempotent re-run -> connectors
 	@if [ "$(FAKEVPS_REUSE)" != "1" ]; then $(FAKEVPS) down; fi
 	$(FAKEVPS) up
-	SELFMCP_FAKEVPS_E2E=1 SELFMCP_APP_IMAGE=$(APP_IMAGE) $(UV) run pytest tests/e2e/test_fakevps.py -q -s -p no:cacheprovider
+	SELFMCP_FAKEVPS_E2E=1 SELFMCP_APP_IMAGE=$(APP_IMAGE) $(UV) run pytest tests/e2e/test_fakevps.py tests/e2e/test_fakevps_connectors.py -q -s -p no:cacheprovider
 
 fakevps-stats: ## Save docker stats of the fake VPS to tests/fake_vps/.state/artifacts
 	$(FAKEVPS) stats

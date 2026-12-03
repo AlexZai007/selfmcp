@@ -19,6 +19,7 @@ from selfmcp_server.connectors import policy
 from selfmcp_server.connectors.bridge import BridgeGateway
 from selfmcp_server.connectors.elicitation import RequestStateCodec, Signer
 from selfmcp_server.connectors.events import EventCollector, EventsProvider, NotificationRules
+from selfmcp_server.connectors.hub import ConnectorHub
 from selfmcp_server.connectors.ports import (
     BridgeEvents,
     DeriveTrust,
@@ -28,9 +29,20 @@ from selfmcp_server.connectors.ports import (
     ParseManifest,
     Prober,
 )
-from selfmcp_server.connectors.registry import ConnectorService, output_slot_names
+from selfmcp_server.connectors.registry import (
+    ConnectorService,
+    effective_config,
+    output_slot_names,
+)
 from selfmcp_server.connectors.registry import input_slots as _input_slots
 from selfmcp_server.connectors.review import DraftStore, ReviewBackend
+from selfmcp_server.connectors.runner import (
+    ArtifactIndex,
+    BridgeAPI,
+    LocalSources,
+    RunnerOrchestrator,
+    RunRecord,
+)
 from selfmcp_server.connectors.secrets import FileSecretStore, InstanceScrubber
 from selfmcp_server.connectors.setup import SetupDriver
 from selfmcp_server.connectors.store import (
@@ -55,6 +67,14 @@ class ConnectorsSettings(BaseSettings):
     release_digests_file: Path | None = None  # dev builds: the build's own digest list
     secrets_file: Path | None = None  # default <data>/connectors/secrets.bin
     drafts_dir: Path | None = None  # default <data>/connectors/drafts
+    # Hub -> runner path (F7, ADR 0032). Without an orchestrator URL only remote connectors
+    # are served; package sources stay installable in tests through fakes.
+    orchestrator_url: str = ""  # e.g. http://orchestrator:8090 (core network)
+    orchestrator_token: str = ""  # = SELFMCP_ORCH_TOKEN of the orchestrator
+    bridge_sockets_dir: Path = Path("/run/selfmcp-bridge")  # the sockets volume, read-only
+    sources_dir: Path | None = None  # local sources; default <data>/connectors/sources
+    artifacts_file: Path | None = None  # default <data>/connectors/artifacts.json
+    hub_interval_s: float = 3.0
 
 
 def real_derive_trust(release_file: Path | None) -> DeriveTrust:
@@ -97,6 +117,10 @@ class ConnectorModule:
     codec: RequestStateCodec
     events_provider: EventsProvider
     base_url: str
+    hub: ConnectorHub | None = None
+    runner: RunnerOrchestrator | None = None
+    sources: LocalSources | None = None
+    parse_manifest: ParseManifest | None = None
 
 
 def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Cipher,
@@ -106,6 +130,9 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
                  orchestrator: Orchestrator | None = None, prober: Prober | None = None,
                  bridge_events: BridgeEvents | None = None, service_budget_mb: int = 300,
                  server_hosts: tuple[str, ...] = (), clock: Clock = system_clock,
+                 runner_api: Any = None, bridge_client: BridgeAPI | None = None,
+                 artifacts_file: Path | None = None, sources_dir: Path | None = None,
+                 hub_interval_s: float = 3.0,
                  ) -> ConnectorModule:
     scrubber = InstanceScrubber(clock)
     holder: dict[str, ConnectorService] = {}
@@ -119,6 +146,36 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
 
     secret_store = FileSecretStore(secrets_file, cipher, slots=slots, scrubber=scrubber,
                                    clock=clock)
+    sources = LocalSources(sources_dir)
+    runner: RunnerOrchestrator | None = None
+    if runner_api is not None and bridge_client is not None:
+        async def records(instance_id: str) -> RunRecord:
+            reg = holder["r"]
+            inst = await reg.instance(instance_id)
+            if inst is None:
+                raise KeyError(instance_id)
+            conn = await reg.connector(inst.connector_id)
+            if conn is None:
+                raise KeyError(inst.connector_id)
+            mj = conn.manifest_json
+            values: dict[str, str] = {}
+            for name in [*_input_slots(mj), *sorted(output_slot_names(mj))]:
+                try:
+                    values[name] = await secret_store.resolve(instance_id, name)
+                except Exception:  # noqa: S112 - unbound optional slot
+                    continue
+            mode = await reg.store.run_mode(instance_id) or "on_demand"
+            return RunRecord(manifest=mj, config=effective_config(mj, inst.config),
+                             secrets=values, pin=conn.artifact_digest,
+                             run_mode=mode)  # type: ignore[arg-type]
+
+        runner = RunnerOrchestrator(runner_api, bridge_client, records=records,
+                                    index=ArtifactIndex(artifacts_file or
+                                                        secrets_file.with_name(
+                                                            "artifacts.json")),
+                                    sources=sources, scrub=scrubber.add_permanent)
+        orchestrator = orchestrator or runner
+        bridge_events = bridge_events or runner
     registry = ConnectorService(store, derive_trust=derive_trust, orchestrator=orchestrator,
                                 secret_sink=secret_store, service_budget_mb=service_budget_mb,
                                 server_hosts=server_hosts)
@@ -136,6 +193,11 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
     events = EventCollector(registry, event_store, scrubber=scrubber, clock=clock, rules=rules,
                             notify_owner=notify_owner)
     bridge = BridgeGateway(registry, events, secret_store, scrubber, bridge=bridge_events)
+    if runner is not None:
+        runner.on_secret_update = bridge.secret_update
+    hub = ConnectorHub(registry, base_url=base_url, runner=runner, secrets=secret_store,
+                       interval_s=hub_interval_s)
+    registry._on_tools_changed = hub.connector_changed
     review = None
     if drafts is not None and infer is not None and parse_manifest is not None:
         review = ReviewBackend(registry, drafts, infer=infer, parse_manifest=parse_manifest,
@@ -143,7 +205,9 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
     return ConnectorModule(registry=registry, scrubber=scrubber, secrets=secret_store,
                            setup=setup, events=events, rules=rules, bridge=bridge,
                            review=review, codec=RequestStateCodec(signer, clock),
-                           events_provider=EventsProvider(events), base_url=base_url)
+                           events_provider=EventsProvider(events), base_url=base_url,
+                           hub=hub, runner=runner, sources=sources,
+                           parse_manifest=parse_manifest)
 
 
 def sql_stores(engine: Callable[[], AsyncEngine],

@@ -14,9 +14,10 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from typing import TYPE_CHECKING, Any, cast
 
+from selfmcp_core.connectors.manifest import is_trust_key
 from selfmcp_core.contracts.connectors import (
     BudgetExceeded,
     ConnectorError,
@@ -100,10 +101,13 @@ def _find_trust_keys(mjson: Mapping[str, Any]) -> list[str]:
     """Trust claims at the top level or inside ``publisher`` (WS-C1 rejects unknown keys at
     parse; this is the registry's own check, so a claim can never reach a row)."""
     norm = {t.replace("_", "") for t in TRUST_KEYS}
-    hits = [f"/{k}" for k in mjson if str(k).casefold().replace("_", "") in norm]
+    def claim(k: object) -> bool:
+        return str(k).casefold().replace("_", "") in norm or is_trust_key(k)
+
+    hits = [f"/{k}" for k in mjson if claim(k)]
     pub = mjson.get("publisher")
     if isinstance(pub, Mapping):
-        hits += [f"/publisher/{k}" for k in pub if str(k).casefold().replace("_", "") in norm]
+        hits += [f"/publisher/{k}" for k in pub if claim(k)]
     return hits
 
 
@@ -111,6 +115,14 @@ def manifest_hash(manifest_json: Mapping[str, Any]) -> str:
     body = {k: v for k, v in manifest_json.items() if k not in CORE_KEYS}
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"),
                                      default=str).encode()).hexdigest()
+
+
+def core_manifest_hash(manifest_json: Mapping[str, Any]) -> str:
+    """``selfmcp_core.connectors.manifest_hash`` over the manifest's JSON form (the release
+    builder hashes the shipped catalog manifests the same way)."""
+    raw = json.dumps(manifest_json, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+                     default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def memory_mb(manifest_json: Mapping[str, Any]) -> int:
@@ -170,6 +182,8 @@ class ConnectorService:
                       actor: str = "owner") -> InstanceRecord:
         mjson = manifest_to_json(manifest)
         self._check_manifest(manifest, mjson)
+        # Core computes the manifest hash itself: a caller-supplied one is never trusted.
+        origin = replace(origin, manifest_hash=core_manifest_hash(mjson))
         trust: Trust = self._derive_trust(origin)
         mjson[REVIEW_KEY] = {"accept_effects": bool(review and review.accept_effects),
                              "enable_hints": bool(review and review.enable_hints),

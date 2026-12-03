@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 import weakref
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -31,13 +32,24 @@ if TYPE_CHECKING:
     from selfmcp_server.app import AppContext
 
 __all__ = ["ConnectorModule", "ConnectorsSettings", "build_module", "get_module",
-           "make_register", "register"]
+           "make_register", "module_source", "register"]
 
 _modules: weakref.WeakKeyDictionary[AppContext, ConnectorModule] = weakref.WeakKeyDictionary()
 
 
+_sources: weakref.WeakKeyDictionary[
+    AppContext, Callable[[], AbstractAsyncContextManager[ConnectorModule]]] = \
+    weakref.WeakKeyDictionary()
+
+
 def get_module(ctx: AppContext) -> ConnectorModule:
     return _modules[ctx]
+
+
+def module_source(ctx: AppContext) -> Callable[[], AbstractAsyncContextManager[ConnectorModule]]:
+    """The module a CLI command works with (own DB engine per run); KeyError when the
+    connectors module is not registered."""
+    return _sources[ctx]
 
 
 class _AuthOwnerVerifier:
@@ -83,6 +95,20 @@ def make_register(*, settings: ConnectorsSettings | None = None,
         data = ctx.settings.data_dir / "connectors"
         use_memory = cfg.store == "memory" or (cfg.store == "auto" and ctx.settings.use_fakes)
 
+        def runner_kw() -> dict[str, Any]:
+            if not cfg.orchestrator_url:
+                return {}
+            from selfmcp_orchestrator.bridge_client import BridgeClient
+            from selfmcp_orchestrator.client import OrchestratorClient
+
+            # the event pump long-polls every runner's socket: one httpx INFO line per poll
+            # per instance would flood the server log
+            logging.getLogger("httpx").setLevel(logging.WARNING)
+            return {"runner_api": OrchestratorClient(cfg.orchestrator_url,
+                                                     cfg.orchestrator_token),
+                    "bridge_client": BridgeClient(str(cfg.bridge_sockets_dir)),
+                    "artifacts_file": cfg.artifacts_file or data / "artifacts.json"}
+
         def make(stores: tuple[Any, Any]) -> ConnectorModule:
             kw: dict[str, Any] = {
                 "derive_trust": real_derive_trust(cfg.release_digests_file),
@@ -91,7 +117,8 @@ def make_register(*, settings: ConnectorsSettings | None = None,
                 "service_budget_mb": cfg.service_budget_mb,
                 "server_hosts": tuple(h for h in [urlsplit(ctx.settings.public_url).hostname]
                                       if h),
-                "clock": ctx.clock, **overrides}
+                "clock": ctx.clock, "sources_dir": cfg.sources_dir or data / "sources",
+                "hub_interval_s": cfg.hub_interval_s, **runner_kw(), **overrides}
             return build_module(store=stores[0], event_store=stores[1], cipher=key,
                                 signer=key, secrets_file=cfg.secrets_file or
                                 data / "secrets.bin", base_url=ctx.settings.public_url, **kw)
@@ -102,9 +129,23 @@ def make_register(*, settings: ConnectorsSettings | None = None,
 
         ctx.provide("connectors", ConnectorFront(mod))
         ctx.add_builtin_provider(mod.events_provider)
+        if mod.hub is not None:
+            hub = mod.hub
+            ctx.add_provider_source(hub.providers)
+
+            async def sync(uid: str) -> Any:
+                ups = ctx.services.upstreams
+                fn = getattr(ups, "sync", None)
+                return await fn(uid) if fn is not None else None
+
+            hub.sync = sync
+            ctx.on_startup(_start_hub(hub, ctx))
+            ctx.on_shutdown(hub.stop)
+        if mod.runner is not None:
+            ctx.on_shutdown(_close_runner(mod))
         ctx.include_router(build_router(mod.setup, verifier=verifier, signer=key,
                                         public_url=ctx.settings.public_url))
-        ctx.on_startup(_start(mod))
+        ctx.on_startup(_start(mod, ctx))
         ctx.on_shutdown(mod.bridge.stop)
 
         @asynccontextmanager
@@ -115,20 +156,41 @@ def make_register(*, settings: ConnectorsSettings | None = None,
             from selfmcp_core.db.engine import create_engine
 
             engine = create_engine(ctx.settings)
+            cli_mod = make(sql_stores(lambda: engine, key))
             try:
-                yield make(sql_stores(lambda: engine, key))
+                yield cli_mod
             finally:
+                close = getattr(cli_mod.runner.api if cli_mod.runner else None, "aclose", None)
+                if close is not None:
+                    await close()
                 await engine.dispose()
 
         src: Callable[[], AbstractAsyncContextManager[ConnectorModule]] = source
+        _sources[ctx] = src
         ctx.add_cli(build_connector_cli(src), "connector")
 
     return _register
 
 
-def _start(mod: ConnectorModule) -> Callable[[], Any]:
+def _start_hub(hub: Any, ctx: AppContext) -> Callable[[], Any]:
     async def go() -> None:
-        mod.bridge.start()
+        if ctx.process == "app":  # one consumer per install, not app + worker
+            hub.start()
+    return go
+
+
+def _close_runner(mod: ConnectorModule) -> Callable[[], Any]:
+    async def go() -> None:
+        close = getattr(mod.runner.api if mod.runner else None, "aclose", None)
+        if close is not None:
+            await close()
+    return go
+
+
+def _start(mod: ConnectorModule, ctx: AppContext) -> Callable[[], Any]:
+    async def go() -> None:
+        if ctx.process == "app":  # events are pumped (and rules fired) exactly once
+            mod.bridge.start()
     return go
 
 

@@ -46,6 +46,16 @@ _OUTCOME_TEXT = {
 }
 
 
+# Detected kinds with their own wording, whatever the outcome (F-review #7: a DSN read as
+# "a program on the owner's computer").
+_DETECTED_TEXT = {
+    "connection_string": ("unsupported", "This is the address of a database or service (a "
+                          "connection string), not a connector, and nothing of it was kept. "
+                          "The owner connects a connector for that service and enters the "
+                          "address on its setup page."),
+}
+
+
 class ConnectorFront:
     def __init__(self, mod: ConnectorModule) -> None:
         self.mod = mod
@@ -78,11 +88,10 @@ class ConnectorFront:
                 f"(draft {d.id}). The owner reviews it with `selfmcp connector review "
                 f"{d.id}`.", link=None, detected=detected)
         first = drafts[0] if drafts else None
-        kind, msg = _OUTCOME_TEXT.get(first.outcome if first else "unsupported",
-                                      _OUTCOME_TEXT["unsupported"])
-        return ConnectOutcome(kind,  # type: ignore[arg-type]
-                              msg, detected=_str(first.inference.get("detected_as"))
-                              if first else None)
+        detected_as = _str(first.inference.get("detected_as")) if first else None
+        kind, msg = _DETECTED_TEXT.get(detected_as or "") or _OUTCOME_TEXT.get(
+            first.outcome if first else "unsupported", _OUTCOME_TEXT["unsupported"])
+        return ConnectOutcome(kind, msg, detected=detected_as)  # type: ignore[arg-type]
 
     async def _existing(self, text: str) -> ConnectOutcome | None:
         if not _NAME.match(text):

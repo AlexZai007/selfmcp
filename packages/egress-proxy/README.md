@@ -11,8 +11,10 @@ Interface:
   `http://` requests. The client is identified by its source subnet (one /28 per runner).
 - Policy `SELFMCP_EGRESS_POLICY` (JSON, written by the orchestrator into a volume, reloaded
   on change): `{"rules": [{"source", "instance", "hosts"}], "allow_private": []}`.
-  IP literals are refused; names resolving to private, loopback, link-local, CGNAT,
-  multicast or reserved addresses are refused unless in `allow_private` (test registries).
+  IP literals, numeric IPv4 forms and whole-TLD wildcards are refused; names resolving to an
+  address on the shared deny list (`selfmcp_core.netdeny`: private, loopback, link-local,
+  CGNAT, multicast, reserved, 6to4, Teredo; NAT64/IPv4-mapped by the embedded IPv4) are
+  refused unless in `allow_private` (test registries). The image installs core `--no-deps`.
 - Decisions are logged as `decision=allow|deny instance=... host=... port=...`.
 
 How to test: `uv run pytest packages/egress-proxy`; through real runners in

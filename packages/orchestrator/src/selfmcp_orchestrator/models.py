@@ -10,9 +10,12 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from selfmcp_core.netdeny import DENY_NETS, host_problem, network_denied
+
 INSTANCE_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 # Same rule as core's ``selfmcp_core.connectors._text.CONNECTOR_ID`` and the server registry
-# (copied, not imported: the orchestrator image ships without core; a test keeps them equal).
+# (copied, not imported: the orchestrator image installs core with --no-deps for
+# ``selfmcp_core.netdeny`` only; a test keeps them equal).
 CONNECTOR_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 GIT_URL_RE = re.compile(r"^(https?|ssh)://[A-Za-z0-9._~%@:\[\]-]+(/[A-Za-z0-9._~%/+-]*)?$")
 VOLUME_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -27,12 +30,9 @@ RESERVED_ENV = frozenset({"HOME", "PATH", "HTTP_PROXY", "HTTPS_PROXY", "http_pro
                           "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "NODE_OPTIONS"})
 RESERVED_ENV_PREFIX = "SELFMCP_"
 
-# Never reachable through a CIDR rule: internal, host, metadata and special ranges
-# (ARCH §4.8). Documentation ranges (TEST-NET) are harmless and allowed for tests.
-FORBIDDEN_NETS = tuple(ipaddress.ip_network(n) for n in (
-    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-    "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3", "::/8", "fc00::/7", "fe80::/10",
-    "ff00::/8", "::ffff:0:0/96"))
+# Never reachable through a CIDR rule: the shared deny list (``selfmcp_core.netdeny``,
+# ARCH §4.8). Documentation ranges (TEST-NET) are harmless and allowed for tests.
+FORBIDDEN_NETS = DENY_NETS
 
 RunMode = Literal["on_demand", "service"]
 EgressMode = Literal["none", "allow", "public"]
@@ -101,9 +101,7 @@ class Network(Strict):
         out = []
         for c in v:
             net = ipaddress.ip_network(c, strict=False)
-            bad = any(net.version == f.version and net.overlaps(f)  # type: ignore[arg-type]
-                      for f in FORBIDDEN_NETS)
-            if bad or net.prefixlen < (8 if net.version == 4 else 16):
+            if network_denied(net) or net.prefixlen < (8 if net.version == 4 else 16):
                 raise ValueError(f"CIDR not allowed: {c}")
             out.append(str(net))
         return tuple(out)
@@ -119,9 +117,15 @@ class Network(Strict):
             try:
                 ipaddress.ip_address(h.rsplit(":", 1)[0])
             except ValueError:
-                out.append(h)
+                pass
             else:
                 raise ValueError("IP literals go in cidrs, not hosts")
+            # Docker service names stay allowed here (test registries); the egress proxy
+            # refuses whatever private address they resolve to.
+            problem = host_problem(h.rsplit(":", 1)[0], internal_ok=True)
+            if problem:
+                raise ValueError(f"{h!r}: {problem}")
+            out.append(h)
         return tuple(out)
 
     @model_validator(mode="after")

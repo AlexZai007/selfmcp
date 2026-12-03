@@ -76,6 +76,11 @@ def test_emit_posts_to_bridge(monkeypatch):
     try:
         monkeypatch.setenv("SELFMCP_BRIDGE_URL", f"http://127.0.0.1:{srv.server_port}")
         monkeypatch.setenv("SELFMCP_BRIDGE_TOKEN", "tok")
+        # a runner with egress: proxy env set, NO_PROXY empty; loopback must not use it
+        for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"):
+            monkeypatch.setenv(k, "http://127.0.0.1:9")
+        for k in ("NO_PROXY", "no_proxy"):
+            monkeypatch.setenv(k, "")
         bridge.emit("message.received", {"preview": "hi"})
         bridge.secret_update("session", "v")
     finally:

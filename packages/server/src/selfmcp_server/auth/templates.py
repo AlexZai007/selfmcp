@@ -9,7 +9,7 @@ from jinja2 import Environment, select_autoescape
 _PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connect {{ client.name }} to SelfMCP</title>
+<title>Connect {{ client.identity if client.verified else client.name }} to SelfMCP</title>
 <style>
 body{font:16px/1.45 system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;
 color:#1b1b1f;background:#fafafa}
@@ -23,7 +23,8 @@ font-size:1rem;box-sizing:border-box}
 small{color:#555}
 </style></head><body><div class="card">
 <p>An application wants to connect to your SelfMCP server.</p>
-<p class="who">{{ client.identity if client.kind == 'cimd' else client.name }}</p>
+<p class="who">{{ client.identity if client.kind == 'cimd' or client.verified else
+client.name }}</p>
 {% if official %}<p class="ok">&#10003; Verified client ({{ client.family }}) &middot;
 official app</p><p><small>"Official app" means the app is genuine. Everyone uses the same
 app, so it does not prove this connection is yours.</small></p>
@@ -32,7 +33,8 @@ app, so it does not prove this connection is yours.</small></p>
 {% endif %}
 <p class="{{ 'notice' if official else 'warn' }}">Only continue if you started this yourself in
 the last few minutes.</p>
-<p><small>Identity: {{ client.identity }}<br>Name it reports: {{ client.name }}<br>
+<p><small>Identity: {{ client.identity }}<br>Name it reports{% if not client.name_verified
+%} (chosen by the app, not verified){% endif %}: {{ client.name }}<br>
 Returns to: {{ redirect_host }}{% if req %}<br>Request from: {{ req.ip }} (country:
 {{ req.country }})<br>Browser: {{ req.user_agent }}{% endif %}<br>This page expires
 {{ ttl_min }} minutes after it was opened.</small></p>
@@ -68,7 +70,7 @@ need your approval)</option>
 _PICKER = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Choose the device for {{ client.name }}</title>
+<title>Choose the device for {{ client.identity if client.verified else client.name }}</title>
 <style>
 body{font:16px/1.45 system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;
 color:#1b1b1f;background:#fafafa}
@@ -79,8 +81,9 @@ font-size:1rem;box-sizing:border-box}input[type=checkbox]{width:auto}
 .row{display:flex;gap:.5rem;margin-top:1rem}button{flex:1;padding:.6rem;font-size:1rem}
 small{color:#555}
 </style></head><body><div class="card">
-<p>Connecting <b>{{ client.identity if client.kind == 'cimd' else client.name }}</b>
-({{ preset_label }}).</p>
+<p>Connecting <b>{{ client.identity if client.kind == 'cimd' or client.verified else
+client.name }}</b> ({{ preset_label }}).{% if not client.name_verified %}<br><small>Name
+it reports (chosen by the app, not verified): {{ client.name }}</small>{% endif %}</p>
 {% if error %}<p class="err">{{ error }}</p>{% endif %}
 {% if picker.existing %}<p class="warn">This app already has {{ picker.existing|length }}
 active connection(s): {{ picker.existing|join(', ') }}. Continuing adds another one; the

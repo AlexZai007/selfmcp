@@ -12,6 +12,8 @@ dependencies = [
     "httpx>=0.28",
     "pydantic>=2.12",
     "pyyaml>=6.0",
+    # only ``selfmcp_core.netdeny`` (stdlib-only): an image installs core with --no-deps
+    "selfmcp-core",
 ]
 
 [project.scripts]

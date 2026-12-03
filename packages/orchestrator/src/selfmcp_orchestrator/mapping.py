@@ -13,6 +13,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from selfmcp_core.netdeny import host_problem
 from selfmcp_orchestrator.models import RunSpec
 
 TEMPLATE = re.compile(r"\{(config|secret)\.([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -67,8 +68,18 @@ def run_spec(manifest: Mapping[str, Any], *, instance: str, artifact: str | None
     hosts: list[str] = []
     cidrs: list[str] = []
     for entry in net.get("hosts") or []:
-        value = fill(str(entry), config, {})
-        (cidrs if "/" in value else hosts).append(value)
+        value = fill(str(entry), config, {}).strip().lower().rstrip(".")
+        if "/" in value:
+            cidrs.append(value)
+            continue
+        # A ``{config.x}`` value is owner/model input: it must name a public host, not
+        # ``localhost``, a Docker service name, an internal suffix, an integer IPv4 or a
+        # whole TLD (the orchestrator itself still lets service names through for tests).
+        name = value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+        problem = host_problem(name)
+        if problem:
+            raise MappingError(f"network host {entry!r} = {value!r}: {problem}")
+        hosts.append(value)
     return RunSpec.model_validate({
         "instance": instance, "connector": manifest["id"], "mode": mode,
         "runtime": runtime_of(manifest), "artifact": artifact, "image": image,

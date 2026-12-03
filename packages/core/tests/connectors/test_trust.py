@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 
 import pytest
 
@@ -55,11 +54,7 @@ def test_no_release_list_means_no_first_party():
                         ReleaseDigests(connectors={"chatlink": ""})) == "user"
 
 
-@dataclass(frozen=True)
-class _Origin(SourceOrigin):
-    """``SourceOrigin`` plus the pending ``manifest_hash`` contract field."""
-
-    manifest_hash: str | None = None
+_Origin = SourceOrigin
 
 
 H1 = "c" * 64
@@ -74,7 +69,6 @@ def test_curated_needs_catalog_file_pin_and_manifest_hash():
         _Origin("catalog", path=CAT, digest=D1, manifest_hash=H1),  # wrong pin
         _Origin("catalog", path=CAT, digest=D2, manifest_hash=D1),  # widened manifest
         _Origin("catalog", path=CAT, digest=D2),  # no manifest hash
-        SourceOrigin("catalog", path=CAT, digest=D2),  # contract without the field
         _Origin("catalog", path="catalog/connectors/weather.yaml", digest=D2, manifest_hash=H1),
         _Origin("catalog", path="/data/connectors/src/x/abc/catalog/connectors/weather.yaml",
                 digest=D2, manifest_hash=H1),  # look-alike path inside an upload

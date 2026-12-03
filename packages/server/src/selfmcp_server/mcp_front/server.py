@@ -11,6 +11,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import re
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -31,6 +32,11 @@ from selfmcp_core.contracts.connectors import ConnectOutcome, ConnectService
 from selfmcp_core.contracts.dispatch import Tier, Via
 from selfmcp_core.ids import call_id as new_call_id
 from selfmcp_server.catalog.capability_map import display_ns, services_without_summary
+from selfmcp_server.devices.capabilities import (
+    LocalCapability,
+    local_capabilities,
+    not_here_error,
+)
 from selfmcp_server.mcp_front import normalize
 from selfmcp_server.mcp_front.client_detect import effective_family
 from selfmcp_server.mcp_front.overview import OverviewInput, build_overview
@@ -149,6 +155,10 @@ class FrontServer:
         if entry is None:
             res = await self._resolve(principal, name)
             if res.entry is None:
+                local = await self._local_refusal(principal, name, args, protocol_version,
+                                                  started, via="direct_unlisted")
+                if local is not None:
+                    return local
                 await self._record(principal, name, args, protocol_version, started,
                                    "hallucinated", tier="catalog", via="direct_unlisted",
                                    error_code="unknown_tool")
@@ -183,6 +193,10 @@ class FrontServer:
             res = normalize.only_visible(dataclasses.replace(res, entry=None, how="none"),
                                          lambda e: can_see(principal, e))
         if res.entry is None:
+            local = await self._local_refusal(principal, parsed.name, parsed.arguments,
+                                              protocol_version, started, via="call_tool")
+            if local is not None:
+                return local
             await self._record(principal, parsed.name, parsed.arguments, protocol_version,
                                started, "hallucinated", tier="catalog", via="call_tool",
                                error_code="unknown_tool", fixes=parsed.fixes)
@@ -260,6 +274,48 @@ class FrontServer:
         if view is None or view.principal_id != principal.principal_id or view.revoked:
             return None
         return view
+
+    # ------------------------------------------------------------------ local-only
+    async def _local_caps(self, principal: Principal) -> list[LocalCapability]:
+        """Local-only capabilities (``local_mcps`` facts) of the owner's devices, with
+        where they live and whether this device has them (ARCH §5.5). Never for guests."""
+        if not principal.is_owner:
+            return []
+        from selfmcp_server.devices.identity import other_devices_from_token
+
+        device = await self._device(principal)
+        others = [d for d in other_devices_from_token()
+                  if d.principal_id == principal.principal_id
+                  and (device is None or d.id != device.id)]
+        if not others:
+            registry = self._opt("devices")
+            fn = getattr(registry, "list", None)
+            if fn is not None:
+                try:
+                    others = [d for d in await fn(principal.principal_id)
+                              if device is None or d.id != device.id]
+                except Exception:
+                    log.exception("device list failed")
+        return local_capabilities(device, others)
+
+    async def _local_refusal(self, principal: Principal, name: str, args: dict[str, Any],
+                             protocol_version: str, started: float, *,
+                             via: Via) -> ToolResult | None:
+        """A call to a local-only capability through the hub: a clear refusal naming the
+        device(s) that have it, instead of "unknown tool" (ARCH §5.5)."""
+        cap = _local_target(name, await self._local_caps(principal))
+        if cap is None:
+            return None
+        await self._record(principal, name, args, protocol_version, started, "error",
+                           tier="catalog", via=via, error_code="not_on_this_device")
+        structured = {"available_on": list(cap.available_on),
+                      "callable_here": cap.callable_here, "capability": cap.name}
+        if cap.callable_here:
+            return _err(f"{cap.name} runs inside the client on this device, not through "
+                        "SelfMCP. Use it directly in this client.", "local_only",
+                        **structured)
+        return _err(not_here_error(cap.name, cap.available_on), "not_on_this_device",
+                    **structured)
 
     # ------------------------------------------------------------------ service tools
     async def _service(self, name: str, principal: Principal, args: dict[str, Any],
@@ -347,6 +403,17 @@ class FrontServer:
             if h.schema_inline is not None:
                 line += f"\n  args: {h.schema_inline}"
             lines.append(line)
+        for cap in _local_matches(query, await self._local_caps(principal)):
+            tools.append({
+                "name": cap.name, "summary": "local-only capability of a device",
+                "local_only": True, "available_on": list(cap.available_on),
+                "callable_here": cap.callable_here, "pinned": False, "direct": False,
+                "needs_confirmation": False, "long_running": False})
+            where = ", ".join(cap.available_on)
+            lines.append(f"- {cap.name}: " + (
+                "on this device, inside the client (use it directly, not via call_tool)"
+                if cap.callable_here else f"only on {where} (not this device; cannot be "
+                "called from here)"))
         if not tools:
             hint = ("No tool matched. Try other words or the other language (RU/EN), or check "
                     "overview for connected services. If the service is missing, call connect.")
@@ -517,6 +584,27 @@ class FrontServer:
             await calllog.record(rec)
         except Exception:
             log.exception("call log record failed")
+
+
+def _cap_words(text: str) -> set[str]:
+    return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if len(w) >= 3}
+
+
+def _local_matches(query: str, caps: list[LocalCapability]) -> list[LocalCapability]:
+    """Local-only capabilities a ``search_tools`` query is about (name words overlap)."""
+    words = _cap_words(query)
+    return [c for c in caps if _cap_words(c.name) & words]
+
+
+def _local_target(name: str, caps: list[LocalCapability]) -> LocalCapability | None:
+    """The capability a called name addresses: its own name or ``<name>__tool``,
+    ``<name>.tool``, ``<name>/tool``, ``<name>:tool`` (``-``/``_`` spelled either way)."""
+    n = name.strip().lower().replace("_", "-")
+    for c in caps:
+        base = c.name.lower().replace("_", "-")
+        if n == base or any(n.startswith(base + sep) for sep in ("--", ".", "/", ":")):
+            return c
+    return None
 
 
 def family_of(principal: Principal, client_name: str | None) -> ClientFamily:

@@ -25,8 +25,6 @@ EXPECTED_CLAIMS = {"_fixtures/claims-first-party/selfmcp.connector.yaml",
                    "_fixtures/claims-first-party/variants/claim-publisher-verified.yaml",
                    "_fixtures/claims-first-party/variants/claim-source-trust.yaml",
                    "_fixtures/claims-first-party/variants/claim-x-extension.yaml"}
-# rejected today only as an unknown key; WS-C1 is asked to classify it as a trust claim
-CLAIMS_PENDING_C1 = {"_fixtures/claims-first-party/variants/claim-x-extension.yaml"}
 EXPECTED_DIRS = {"_templates/python", "_templates/node", "_fixtures/echo-service",
                  "_fixtures/multi-step-login", "_fixtures/event-burst",
                  "_fixtures/hostile-bridge", "_fixtures/phishing-setup",
@@ -63,8 +61,6 @@ def test_manifest_parses_with_core(path: Path) -> None:
         with pytest.raises(mod.ManifestInvalid) as exc:
             mod.parse_manifest(path.read_text())
         # must be refused *as a trust claim*, not merely as an unknown key
-        if rel(path) in CLAIMS_PENDING_C1 and not exc.value.trust_claim:
-            pytest.xfail("WS-C1 handoff: `x-*` trust keys are rejected only as unknown keys")
         assert exc.value.trust_claim is True, exc.value.errors
         return
     m = mod.parse_manifest(path.read_text())

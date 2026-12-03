@@ -48,7 +48,9 @@ def build_gateway(ctx: AppContext, *, store: GatewayStore,
     registry = GatewayRegistry(store=store, settings=mine,
                                catalog=lambda: svc.require("catalog"),
                                events=lambda: svc.events, secrets=secrets,
-                               builtins=lambda: list(svc.builtin_providers))
+                               builtins=lambda: list(svc.builtin_providers),
+                               connectors=lambda: [p for src in svc.provider_sources
+                                                   for p in src()])
     jobs = JobManager(store, soft_deadline_s=mine.soft_deadline_s,
                       hard_timeout_s=mine.hard_timeout_s, ttl=timedelta(seconds=mine.job_ttl_s),
                       clock=ctx.clock)

@@ -112,3 +112,22 @@ def test_connector_rule_matches_core():
     from selfmcp_orchestrator.models import CONNECTOR_RE
 
     assert CONNECTOR_RE.pattern == core.CONNECTOR_ID.pattern
+
+
+@pytest.mark.parametrize("value", ["localhost", "db", "db.internal", "nas.lan", "2130706433",
+                                   "0x7f.1", "127.1", "*.com", "app.localhost"])
+def test_config_host_must_be_a_public_name(value):
+    """M2a review #6: ``{config.x}`` in network.hosts cannot point at internal names, integer
+    IPv4 forms or a whole TLD."""
+    with pytest.raises(MappingError):
+        run_spec(MAIL, instance="mail_a", artifact="ab" * 12, config={"imap_host": value},
+                 secrets={"password": "pw-1234"})
+
+
+def test_orchestrator_refuses_numeric_and_tld_wildcard_hosts():
+    from selfmcp_orchestrator.models import Network
+
+    for bad in ("2130706433", "0x7f.1:993", "*.com"):
+        with pytest.raises(ValueError):
+            Network(egress="allow", hosts=(bad,))
+    assert Network(egress="allow", hosts=("verdaccio:4873",)).hosts  # test registries

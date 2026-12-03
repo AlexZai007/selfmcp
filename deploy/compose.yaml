@@ -2,6 +2,9 @@
 #   Cloud: COMPOSE_PROFILES=cloud  -> + caddy (TLS/ACME) in front; written by selfmcp-install
 #   Local: COMPOSE_PROFILES=local  -> no Caddy, app on http://127.0.0.1:${SELFMCP_LOCAL_PORT}
 #          + one-shot static token bootstrap (make local-up)
+#   + profile `connectors` (ADR 0032): the orchestrator (only holder of docker.sock), which
+#          runs connector runners and the egress proxy as its own containers; the app reads
+#          their bridge sockets from the shared `bridge-sockets` volume.
 # Values come from the project .env (see selfmcp.env.example). Memory limits follow the
 # 2 GB budget in ARCHITECTURE §1.2.
 name: selfmcp
@@ -23,8 +26,13 @@ x-app: &app-base
     SELFMCP_DATA_DIR: /data
     SELFMCP_HOST: 0.0.0.0
     SELFMCP_PORT: "8000"
+    # hub -> runner path (profile connectors); empty = remote connectors only
+    SELFMCP_CONNECTORS_ORCHESTRATOR_URL: ${SELFMCP_CONNECTORS_ORCHESTRATOR_URL:-}
+    SELFMCP_CONNECTORS_ORCHESTRATOR_TOKEN: ${SELFMCP_ORCH_TOKEN:-}
+    SELFMCP_CONNECTORS_BRIDGE_SOCKETS_DIR: /run/selfmcp-bridge
   volumes:
     - data:/data
+    - bridge-sockets:/run/selfmcp-bridge:ro
     - ./app-start.sh:/opt/selfmcp/app-start.sh:ro
     - ./local-bootstrap.sh:/opt/selfmcp/local-bootstrap.sh:ro
   cap_drop: [ALL]
@@ -109,9 +117,47 @@ services:
     mem_limit: 256m
     networks: [core]
 
-  # Placeholders, disabled until their milestone (ARCHITECTURE §1, PLAN M2/M3):
-  # vaultd:        M2 - own image, UDS shared with app, mem_limit 320m = memswap_limit
-  # orchestrator:  M3 - only holder of docker.sock, runner networks from 10.213.0.0/16
+  orchestrator:
+    # ARCH §4.7, §4.8, ADR 0029/0032. Same image as the app, its own entrypoint. Root in the
+    # container only to open docker.sock (owner rw) and write the runner firewall files on
+    # the host; no capabilities. Runners, networks, the egress proxy and its policy volume
+    # are created by it through the allow-listed API, never by compose.
+    image: ${SELFMCP_APP_IMAGE:-selfmcp-app:dev}
+    profiles: [connectors]
+    restart: unless-stopped
+    logging: *logging
+    entrypoint: ["tini", "--", "selfmcp-orchestrator"]
+    user: "0:0"
+    env_file: ["${SELFMCP_APP_ENV_FILE:-./app.env}"]
+    environment:
+      SELFMCP_ORCH_TOKEN: ${SELFMCP_ORCH_TOKEN:-}
+      SELFMCP_ORCH_LISTEN: 0.0.0.0:8090
+      SELFMCP_ORCH_FIREWALL: ${SELFMCP_ORCH_FIREWALL:-none}
+      SELFMCP_ORCH_FIREWALL_STATE_DIR: /run/selfmcp-fw
+      SELFMCP_ORCH_SOCKETS_VOLUME: selfmcp-bridge-sockets
+      SELFMCP_ORCH_TRASH_VOLUME: ${SELFMCP_DATA_VOLUME:-selfmcp_data}
+      SELFMCP_ORCH_RUNNER_PYTHON_IMAGE: ${SELFMCP_RUNNER_PYTHON_IMAGE:-selfmcp-runner-python:dev}
+      SELFMCP_ORCH_RUNNER_NODE_IMAGE: ${SELFMCP_RUNNER_NODE_IMAGE:-selfmcp-runner-node:dev}
+      SELFMCP_ORCH_EGRESS_IMAGE: ${SELFMCP_EGRESS_PROXY_IMAGE:-selfmcp-egress-proxy:dev}
+      SELFMCP_SERVICE_BUDGET_MB: ${SELFMCP_SERVICE_BUDGET_MB:-300}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /run/selfmcp-fw:/run/selfmcp-fw
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    # idle ~72 MiB; a local-source install holds the tarball base64 + decoded (ADR 0032)
+    mem_limit: 192m
+    networks: [core]
+
+  # Placeholder, disabled until its milestone (ARCHITECTURE §1, PLAN M3):
+  # vaultd:        M3 - own image, UDS shared with app, mem_limit 320m = memswap_limit
 
 networks:
   core:
@@ -121,5 +167,7 @@ networks:
 volumes:
   data: {}
   pgdata: {}
+  bridge-sockets:
+    name: selfmcp-bridge-sockets  # the orchestrator's SELFMCP_ORCH_SOCKETS_VOLUME
   caddy-data: {}
   caddy-config: {}

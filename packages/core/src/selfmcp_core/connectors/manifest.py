@@ -9,7 +9,9 @@ The model satisfies ``selfmcp_core.contracts.ConnectorManifest`` structurally.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
+import re
 from collections.abc import Mapping
 from fnmatch import fnmatchcase
 from typing import Annotated, Any, Literal
@@ -30,6 +32,7 @@ from selfmcp_core.contracts.types import (
     RunMode,
     Transport,
 )
+from selfmcp_core.netdeny import host_problem
 
 SCHEMA_ID = "selfmcp.connector/v1"
 MAX_TITLE = 80
@@ -369,6 +372,8 @@ class Network(_M):
                 continue
             if T.global_network(h) is None and not T.is_hostname(h, wildcard=True):
                 raise ValueError(f"network: {h!r} is neither a public CIDR nor a host name")
+            if T.global_network(h) is None and (problem := host_problem(h.lower())):
+                raise ValueError(f"network: {h!r} is {problem}")
         return self
 
 
@@ -650,15 +655,34 @@ def manifest_hash(m: Manifest) -> str:
 
 # ------------------------------------------------------------------ parsing
 
+_KEY_TOKENS = re.compile(r"[-_.:]+")
+
+
+def is_trust_key(key: object) -> bool:
+    """A key that claims trust: a trust word itself, or a vendor extension (``x-...``,
+    ``_...``) any of whose words, or adjacent word pairs, is one (``x-selfmcp-trust``,
+    ``x_first_party``)."""
+    if not isinstance(key, str):
+        return False
+    k = key.lower()
+    if k in TRUST_KEYS:
+        return True
+    if not k.startswith(("x-", "x_", "_")):
+        return False
+    words = [w for w in _KEY_TOKENS.split(k) if w]
+    pairs = [a + b for a, b in itertools.pairwise(words)]
+    return any(w in TRUST_KEYS for w in words + pairs)
+
+
 def _trust_claims(data: Mapping[str, Any]) -> list[str]:
     """Trust-looking keys at the top level or in the sections that describe the package.
     Config/event schemas, tool hints and provenance hold data whose keys are free names."""
-    found = [k for k in data if isinstance(k, str) and k.lower() in TRUST_KEYS]
+    found = [k for k in data if is_trust_key(k)]
     for sec in ("publisher", "source", "run", "network", "entrypoint"):
         sub = data.get(sec)
         if isinstance(sub, Mapping):
-            found += [f"{sec}.{k}" for k in sub if isinstance(k, str) and k.lower() in TRUST_KEYS]
-    return found
+            found += [f"{sec}.{k}" for k in sub if is_trust_key(k)]
+    return [str(k) for k in found]
 
 
 MAX_MANIFEST_BYTES = 256 * 1024

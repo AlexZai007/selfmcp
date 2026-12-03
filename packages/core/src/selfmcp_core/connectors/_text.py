@@ -6,6 +6,8 @@ import ipaddress
 import re
 import unicodedata
 
+from selfmcp_core.netdeny import INTERNAL_SUFFIXES
+
 # Same rule as the connector registry (WS-C3); to move into ``contracts`` (one constant).
 CONNECTOR_ID = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 SLOT_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -100,7 +102,7 @@ def global_network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network 
 
 
 _NUMERIC_LABEL = re.compile(r"^(?:0x[0-9a-f]*|[0-9]+)$")
-_INTERNAL_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".invalid")
+_INTERNAL_SUFFIXES = INTERNAL_SUFFIXES
 
 
 def _inet_aton(h: str) -> int | None:
@@ -132,7 +134,10 @@ def _inet_aton(h: str) -> int | None:
 def internal_host(host: str) -> bool:
     """``localhost``, local-only suffixes, and IP literals that are not public.
 
-    Offline check only; the SSRF guard on resolved addresses runs where connections are made.
+    Offline check only, on template text (``{config.x}`` is not filled yet). Where the app
+    connects, the filled URL and every resolved address are checked again
+    (``selfmcp_server.connectors.remote_net``, ``auth.cimd``; runners go through the egress
+    proxy).
     """
     h = host.strip("[]").lower().rstrip(".")
     if not h or h == "localhost" or h.endswith(_INTERNAL_SUFFIXES):

@@ -6,6 +6,8 @@ requires-python = ">=3.12,<3.14"
 license = "AGPL-3.0-only"
 dependencies = [
     "selfmcp-core",
+    # orchestrator client, bridge socket client, manifest -> RunSpec (hub -> runner, F7)
+    "selfmcp-orchestrator",
     # MCP SDK v2 (dual-era). Only mcp_front/sdk_adapter.py imports server internals.
     "mcp>=2.3,<3",
     "fastapi>=0.120",

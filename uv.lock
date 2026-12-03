@@ -1331,6 +1331,12 @@ requires-dist = [
 name = "selfmcp-egress-proxy"
 version = "0.1.0.dev0"
 source = { editable = "packages/egress-proxy" }
+dependencies = [
+    { name = "selfmcp-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "selfmcp-core", editable = "packages/core" }]
 
 [[package]]
 name = "selfmcp-eval"
@@ -1390,6 +1396,7 @@ dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "selfmcp-core" },
     { name = "starlette" },
     { name = "uvicorn" },
 ]
@@ -1399,6 +1406,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "selfmcp-core", editable = "packages/core" },
     { name = "starlette", specifier = ">=0.48" },
     { name = "uvicorn", specifier = ">=0.35" },
 ]
@@ -1421,6 +1429,7 @@ dependencies = [
     { name = "python-multipart" },
     { name = "pyyaml" },
     { name = "selfmcp-core" },
+    { name = "selfmcp-orchestrator" },
     { name = "snowballstemmer" },
     { name = "starlette" },
     { name = "typer" },
@@ -1442,6 +1451,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "selfmcp-core", editable = "packages/core" },
+    { name = "selfmcp-orchestrator", editable = "packages/orchestrator" },
     { name = "snowballstemmer", specifier = ">=3.0" },
     { name = "starlette", specifier = ">=0.48" },
     { name = "typer", specifier = ">=0.20" },

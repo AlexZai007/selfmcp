@@ -7,6 +7,8 @@ Shared foundation used by every other package. Owned by WS0; others request chan
 - `contracts/` — Protocols + dataclasses (PLAN M1 Interfaces, M2a WS-C0): the parallel-build seam.
 - `connectors/` — (M2a WS-C1) manifest model, trust, `server.json` import, offline inference.
 - `db/` — async engine, ORM models, Alembic chain (expand-only).
+- `netdeny.py` — the one outbound deny list (orchestrator CIDRs, egress proxy, CIMD) and
+  host-rule check; standard library only, so images install core with `--no-deps` (ADR 0031).
 - `scrub.py` — single scrub layer for every persisted/logged string.
 - `events.py` — `LocalEventBus` (one process), `PgEventBus` (LISTEN/NOTIFY across workers).
 - `logging.py` — JSON logger with field allow-list, scrubbed.

@@ -373,8 +373,40 @@ async def firewall(ctx: StepContext, reconnect: Reconnect) -> StepResult:
         await r.run("systemctl restart selfmcp-docker-user.service")
         changed = True
     await r.run("iptables -w -C DOCKER-USER -j SELFMCP-RUNNERS")
+    detail = ""
+    if ctx.cfg.connectors:
+        changed = await _runner_firewall(ctx) or changed
+        detail = "; runner allow/input chains"
     ports = ",".join(str(p) for p in ssh_ports)
-    return _ok("firewall", changed, f"ufw ssh {ports}/tcp, 80, 443; DOCKER-USER runner rules")
+    return _ok("firewall", changed,
+               f"ufw ssh {ports}/tcp, 80, 443; DOCKER-USER runner rules{detail}")
+
+
+async def _runner_firewall(ctx: StepContext) -> bool:
+    """Connector runners (ADR 0029 #5, ADR 0032): the watcher that applies the
+    orchestrator's rule files (chains SELFMCP-ALLOW in DOCKER-USER, SELFMCP-INPUT in INPUT)
+    and acks them; the orchestrator starts an allow runner only after the ack."""
+    r = ctx.remote
+    c1 = await r.write_file("/usr/local/sbin/selfmcp-runner-fw-rules",
+                            ctx.bundle("docker-user.rules"), mode="0755")
+    c2 = await r.write_file("/usr/local/sbin/selfmcp-runner-fw",
+                            ctx.bundle("host/selfmcp-runner-fw.sh"), mode="0755")
+    c3 = await r.write_file("/etc/systemd/system/selfmcp-runner-fw.service",
+                            ctx.bundle("host/selfmcp-runner-fw.service"))
+    changed = False
+    if c1 or c2 or c3:
+        await r.run("systemctl daemon-reload && systemctl enable selfmcp-runner-fw.service "
+                    ">/dev/null 2>&1 && systemctl restart selfmcp-runner-fw.service")
+        changed = True
+    elif not (await r.run("systemctl is-active --quiet selfmcp-runner-fw", check=False)).ok:
+        await r.run("systemctl restart selfmcp-runner-fw.service")
+        changed = True
+    for _ in range(30):
+        if (await r.run("iptables -w -C INPUT -j SELFMCP-INPUT && "
+                        "iptables -w -C DOCKER-USER -j SELFMCP-ALLOW", check=False)).ok:
+            return changed
+        await asyncio.sleep(1)
+    raise ProvisionError("runner firewall chains did not appear (selfmcp-runner-fw)")
 
 
 # --------------------------------------------------------------------------- reachability

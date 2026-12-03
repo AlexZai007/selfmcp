@@ -134,6 +134,10 @@ class SourceOrigin:
     path: str | None = None  # image path (/app/connectors/<id>) or catalog file
     digest: str | None = None  # tarball sha256 / image digest / commit / lockfile hash
     channel: InputChannel = "owner"
+    # ``connectors.manifest_hash`` of the manifest being installed. Set by core (the
+    # registry overwrites whatever a caller passed); curated trust needs it to equal the
+    # shipped catalog manifest's hash (ADR 0020 #2).
+    manifest_hash: str | None = None
 
 
 # ------------------------------------------------------------------ connector vs instance

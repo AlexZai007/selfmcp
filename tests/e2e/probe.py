@@ -5,6 +5,12 @@ Prints one JSON object. Never prints the token. Usage (see tests/fake_vps/harnes
   python probe.py --site selfmcp.test --minica /probe/minica.pem [--query-marker X]
       [--note-path e2e/x.md --fixture-ns fixture] | [--get-once /path?q]
   env PROBE_TOKEN=<static token> enables the MCP client round trip.
+  env PROBE_STEPS=<JSON list> (with PROBE_TOKEN): only run these MCP steps, e.g.
+      [{"op": "search", "query": "echo", "upstream": "echo"},
+       {"op": "call", "suffix": "echo", "upstream": "echo", "arguments": {...}}]
+  env PROBE_SETUP=<JSON> drives a connector setup page as the owner:
+      {"instance": "u_x", "password": ..., "totp_secret": ..., "secrets": {...},
+       "answers": [{"phone": ...}, {"code": ...}]}
 """
 
 from __future__ import annotations
@@ -84,6 +90,88 @@ async def mcp_round_trip(base: str, ctx: ssl.SSLContext, token: str, note_path: 
     return out
 
 
+async def mcp_steps(base: str, ctx: ssl.SSLContext, token: str,
+                    steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """search_tools / call_tool through the real front, gateway and connector hub."""
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+
+    out: list[dict[str, Any]] = []
+    async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, verify=ctx,
+                                  timeout=httpx2.Timeout(30, read=180)) as h, \
+            Client(streamable_http_client(f"{base}/mcp", http_client=h), mode="auto") as c:
+        found: dict[str, list[str]] = {}
+        for st in steps:
+            if st["op"] == "search":
+                args = {"query": st["query"]}
+                if st.get("upstream"):
+                    args["upstream"] = st["upstream"]
+                res = await c.call_tool("search_tools", args)
+                names = [t.get("name", "") for t in (_structured(res).get("tools") or [])]
+                found[st.get("upstream", "")] = names
+                out.append({"op": "search", "names": names, **_outcome(res)})
+            elif st["op"] == "call":
+                name = st.get("name")
+                if not name:
+                    pool = found.get(st.get("upstream", ""), [])
+                    name = next((n for n in pool if n.endswith(st["suffix"])), None)
+                if not name:
+                    out.append({"op": "call", "error": "tool not found in search"})
+                    continue
+                res = await c.call_tool("call_tool", {"name": name,
+                                                      "arguments": st.get("arguments", {})})
+                out.append({"op": "call", "name": name, **_outcome(res)})
+    return out
+
+
+async def setup_page(base: str, ctx: ssl.SSLContext, spec: dict[str, Any]) -> dict[str, Any]:
+    """Owner walk through ``/c/<instance>/setup``: sign-in (password + TOTP), the config
+    form (secret slots), then each step's answers. Returns the view seen at each stage."""
+    import re
+
+    import pyotp
+
+    iid = spec["instance"]
+    page = f"{base}/c/{iid}/setup"
+    hdr = {"Origin": base, "Sec-Fetch-Site": "same-origin"}
+    views: list[str] = []
+
+    def view(html: str) -> str:
+        if 'name="totp"' in html:
+            return "login"
+        if 'value="config"' in html:
+            return "config"
+        if 'value="step"' in html:
+            return "step:" + ",".join(re.findall(r'name="ans\.([a-z_]+)"', html))
+        if "Setup is finished" in html:
+            return "done"
+        return "other"
+
+    async with httpx2.AsyncClient(verify=ctx, timeout=60, follow_redirects=False) as c:
+        r = await c.post(f"{page}/login", headers=hdr, data={
+            "password": spec["password"], "totp": pyotp.TOTP(spec["totp_secret"]).now()})
+        if r.status_code != 303:
+            return {"error": f"login {r.status_code}", "body": r.text[-600:]}
+        html = (await c.get(page)).text
+        views.append(view(html))
+        csrf = (re.findall(r'name="csrf" value="([^"]+)"', html) or [""])[0]
+        if views[-1] == "config":
+            data = {"action": "config", "csrf": csrf}
+            data.update({f"secret.{k}": v for k, v in (spec.get("secrets") or {}).items()})
+            data.update({f"cfg.{k}": v for k, v in (spec.get("config") or {}).items()})
+            r = await c.post(page, headers=hdr, data=data)
+            html = (await c.get(page)).text
+            views.append(view(html))
+        for ans in spec.get("answers") or []:
+            data = {"action": "step", "csrf": csrf}
+            data.update({f"ans.{k}": v for k, v in ans.items()})
+            r = await c.post(page, headers=hdr, data=data)
+            html = (await c.get(page)).text
+            views.append(view(html))
+    body = re.sub(r"<style>.*?</style>", " ", html, flags=re.S)
+    return {"views": views, "last": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))[-600:]}
+
+
 def _outcome(result: Any) -> dict[str, Any]:
     return {"is_error": bool(getattr(result, "is_error", False)), "text": _text(result)[:400],
             "structured": _structured(result)}
@@ -148,7 +236,15 @@ async def main() -> int:
         except Exception:
             result["untrusted_ca_rejected"] = True
     token = os.environ.get("PROBE_TOKEN", "")
-    if token:
+    if os.environ.get("PROBE_SETUP"):
+        result["setup"] = await setup_page(base, ctx, json.loads(os.environ["PROBE_SETUP"]))
+    if token and os.environ.get("PROBE_STEPS"):
+        try:
+            result["steps"] = await mcp_steps(base, ctx, token,
+                                              json.loads(os.environ["PROBE_STEPS"]))
+        except Exception as exc:
+            result["steps"] = [{"error": _describe(exc)[:1200]}]
+    elif token:
         try:
             result["mcp"] = await mcp_round_trip(base, ctx, token, args.note_path,
                                                  args.fixture_ns)

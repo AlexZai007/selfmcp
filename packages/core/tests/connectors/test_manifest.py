@@ -278,3 +278,14 @@ def test_yaml_aliases_and_size_refused():
         parse_manifest(bomb)
     with pytest.raises(ManifestInvalid, match="larger than"):
         parse_manifest("x: " + "y" * 300_000)
+
+
+@pytest.mark.parametrize("host", ["db.internal", "nas.lan", "printer.home.arpa", "localhost",
+                                  "*.com", "app.localhost"])
+def test_static_network_hosts_must_be_public_names(host):
+    """M2a review #6: the same host rule as ``{config.x}`` values (``selfmcp_core.netdeny``)."""
+    from selfmcp_core.connectors.manifest import Network
+
+    with pytest.raises(ValueError):
+        Network(egress="allow", hosts=[host])
+    assert Network(egress="allow", hosts=["imap.example.com", "*.example.org"]).hosts

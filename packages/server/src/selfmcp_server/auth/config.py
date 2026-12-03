@@ -46,9 +46,12 @@ class AuthConfig(BaseSettings):
     # private ranges, i.e. Caddy on the compose network; the app port is never public.
     trusted_proxies: list[str] = Field(default_factory=lambda: list(DEFAULT_TRUSTED_PROXIES))
 
-    # Owner password hashing (Argon2id). ARCH §5.4: m = 256 MiB.
-    argon2_memory_kib: int = 262144
-    argon2_time_cost: int = 3
+    # Owner login hash (Argon2id), ARCH §5.4 / ADR 0033: m = 64 MiB, t = 4, p = 1 (above
+    # the OWASP floor of 46 MiB, t = 1). Two concurrent logins (login_concurrency) peak at
+    # 128 MiB, which fits next to the app (~140 MiB) in its 350m limit; 256 MiB did not.
+    # The vault KEK keeps m = 256 MiB inside vaultd (320 MB limit, M3).
+    argon2_memory_kib: int = 65536
+    argon2_time_cost: int = 4
     argon2_parallelism: int = 1
 
     cimd_timeout_s: float = 5.0

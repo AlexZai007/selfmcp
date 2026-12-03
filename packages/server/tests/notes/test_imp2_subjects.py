@@ -63,3 +63,61 @@ def test_guest_never_matches_a_family_even_if_verified() -> None:
     p = Permissions.parse(RULES)
     g = guest(family="claude-code", client_verified=True)
     assert p.access("Work/x.md", g).write == "none"
+
+
+# ---------------------------------------------------------------- M1 file upgrade (review #8)
+
+M1_FILE = """\
+# my own notes about who may write where
+default: {read: all, write: none}
+rules:
+  - {path: "AI/", write: all}
+  - {path: "Work/", write: [claude-code, laptop-claude]}
+  - {path: "Desk/", write: [other, "My Laptop"]}
+  - {path: "Private/", read: none, write: none}
+"""
+
+
+def test_m1_permissions_file_is_migrated_not_failed_closed(tmp_path) -> None:
+    from selfmcp_server.modules.notes.permissions import PermissionsFile
+
+    path = tmp_path / "permissions.yaml"
+    path.write_text(M1_FILE)
+    perms = PermissionsFile(path).get()
+    assert not perms.fingerprint.startswith("deny-all")
+    owner = principal(family="claude-code", client_verified=True)
+    assert perms.access("AI/x.md", owner).write == "all"          # untouched rule kept
+    assert perms.access("Notes/x.md", owner).read                  # default kept
+    assert perms.access("Work/x.md", owner).write == "all"         # valid subject kept
+    assert perms.access("Desk/x.md", owner).write == "none"        # only labels -> none
+    assert not perms.access("Private/x.md", owner).read
+    # labels and "other" never widen: an unverified client named like the label gets nothing
+    labelled = principal(family="other", label="laptop-claude")
+    assert perms.access("Work/x.md", labelled).write == "none"
+    new = path.read_text()
+    assert new.startswith("# SelfMCP note permissions") and "\nversion: 2\n" in new
+    assert "# dropped: rule 'Work/' write: 'laptop-claude'" in new
+    assert "# dropped: rule 'Desk/' write: 'other'" in new
+    assert (tmp_path / "permissions.yaml.m1").read_text() == M1_FILE  # original kept
+    # second load: already version 2, nothing rewritten, backup not overwritten
+    (tmp_path / "permissions.yaml.m1").write_text("kept")
+    again = PermissionsFile(path).get()
+    assert again.fingerprint == perms.fingerprint
+    assert (tmp_path / "permissions.yaml.m1").read_text() == "kept"
+
+
+def test_versioned_file_with_bad_subject_still_fails_closed(tmp_path) -> None:
+    from selfmcp_server.modules.notes.permissions import PermissionsFile
+
+    path = tmp_path / "permissions.yaml"
+    path.write_text('version: 2\nrules:\n  - {path: "W/", write: [laptop]}\n')
+    assert PermissionsFile(path).get().fingerprint.startswith("deny-all")
+    with pytest.raises(PermissionsError, match="unsupported version"):
+        Permissions.parse("version: 3\n")
+
+
+def test_default_template_is_current_version() -> None:
+    from selfmcp_server.modules.notes.permissions import DEFAULT_TEMPLATE
+
+    assert Permissions.parse(DEFAULT_TEMPLATE).default.write == "none"
+    assert "\nversion: 2\n" in DEFAULT_TEMPLATE

@@ -12,6 +12,7 @@ from selfmcp_installer.provision.config import ProvisionConfig
 CADDY_ACME_ROOT = "/etc/selfmcp-caddy/acme-root.pem"
 # Keys generated once on the server and preserved on every later run.
 PRESERVED_KEYS = ("POSTGRES_PASSWORD",)
+CONNECTOR_KEYS = ("SELFMCP_ORCH_TOKEN",)  # generated once when connectors are on
 
 
 class TemplateError(ValueError):
@@ -59,8 +60,12 @@ def render_compose_env(cfg: ProvisionConfig, existing: dict[str, str]) -> str:
     for key in PRESERVED_KEYS:
         current = existing.get(key, "")
         values[key] = current if re.fullmatch(r"[0-9a-f]{32,}", current) else new_secret()
+    if cfg.connectors:
+        for key in CONNECTOR_KEYS:
+            current = existing.get(key, "")
+            values[key] = current if re.fullmatch(r"[0-9a-f]{32,}", current) else new_secret()
     values.update({
-        "COMPOSE_PROFILES": "cloud",
+        "COMPOSE_PROFILES": "cloud,connectors" if cfg.connectors else "cloud",
         "SELFMCP_ENV": cfg.env,
         "SELFMCP_MODE": "cloud",
         "SELFMCP_PUBLIC_URL": cfg.public_url,
@@ -69,6 +74,15 @@ def render_compose_env(cfg: ProvisionConfig, existing: dict[str, str]) -> str:
         "SELFMCP_CADDY_IMAGE": cfg.images["caddy"].ref,
         "SELFMCP_APP_ENV_FILE": "./app.env",
     })
+    if cfg.connectors:
+        values.update({
+            "SELFMCP_CONNECTORS_ORCHESTRATOR_URL": "http://orchestrator:8090",
+            "SELFMCP_ORCH_FIREWALL": "host",
+            "SELFMCP_RUNNER_PYTHON_IMAGE": cfg.images["runner_python"].ref,
+            "SELFMCP_EGRESS_PROXY_IMAGE": cfg.images["egress_proxy"].ref,
+        })
+        if "runner_node" in cfg.images:
+            values["SELFMCP_RUNNER_NODE_IMAGE"] = cfg.images["runner_node"].ref
     if "compose.yaml" in cfg.overlay:
         # Setting COMPOSE_FILE turns off the implicit override file, so list it too.
         files = ["compose.yaml"]

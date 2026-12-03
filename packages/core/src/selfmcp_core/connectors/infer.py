@@ -39,7 +39,8 @@ from selfmcp_core.connectors.supersedes import SupersedeMatch, SupersedesIndex
 from selfmcp_core.contracts.types import InputChannel
 
 Outcome = Literal["draft", "device_capability", "superseded", "unsupported", "rejected"]
-Detected = Literal["remote", "npm", "pypi", "oci", "git", "registry", "unknown"]
+Detected = Literal["remote", "npm", "pypi", "oci", "git", "registry", "connection_string",
+                   "unknown"]
 
 MAX_INPUT = 64 * 1024
 SHELLS = frozenset({"bash", "sh", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "cmd",
@@ -53,6 +54,21 @@ _REGISTRY_NAME = re.compile(r"^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+/[a-zA-Z0-9._-]+$"
 _LOCAL_PATH = re.compile(r"^(?:~|\.{1,2}/|/|[A-Za-z]:[\\/]|\\\\)")
 _PYPI_SPEC = re.compile(
     r"^([A-Za-z0-9._-]+)(?:\[[A-Za-z0-9,._-]+\])?(?:(?:==|@)([A-Za-z0-9.+!_-]+))?$")
+# Database / broker addresses: the owner pasted what a connector *connects to*, not a
+# connector. Never echoed, never kept (a password in it is dropped with the text).
+_DSN_URL = re.compile(
+    r"^(?:jdbc:)?(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?|"
+    r"mssql|sqlserver|clickhouse|cockroachdb|sqlite3?|oracle|couchdb|neo4j(?:\+s)?|bolt|"
+    r"nats|kafka|memcached|cassandra|ldaps?)(?:\+[a-z0-9]+)?:(?://|[a-z]+:)", re.I)
+_KW_DSN = re.compile(r"(?i)(?:^|\s)(?:host|hostaddr|dbname|user|password|port|sslmode)="
+                     r"\S*(?:\s+\S+=\S*)+\s*$")
+# ADO.NET / ODBC: ``Server=tcp:h,1433;Database=d;User Id=u;Password=p;``
+_SEMI_DSN_HOST = re.compile(r"(?i)(?:^|;)\s*(?:server|data source|address|addr|host|"
+                            r"network address|dsn|driver)\s*=")
+_SEMI_DSN_AUTH = re.compile(r"(?i)(?:^|;)\s*(?:password|pwd|user id|uid|user|"
+                            r"initial catalog|database|integrated security|trusted_connection)"
+                            r"\s*=")
+_ENV_PREFIX = re.compile(r"^(?:export\s+)?[A-Z][A-Z0-9_]{0,63}=(?=\S)")
 _AFFIXES = re.compile(r"^(?:mcp-server-|server-|mcp-)|(?:-mcp-server|-mcp|-server|_mcp)$")
 
 
@@ -700,6 +716,17 @@ def _structured(ctx: _Ctx, text: str) -> InferResult | None:
     return InferResult(ctx.channel, tuple(items))
 
 
+def _connection_string(text: str) -> bool:
+    """URL-style, libpq keyword or ADO.NET/ODBC connection string, also behind one
+    ``ENV_NAME=`` prefix (``DATABASE_URL=postgres://...``)."""
+    for t in (text, _ENV_PREFIX.sub("", text, count=1).strip("'\"")):
+        if _DSN_URL.match(t) or (_KW_DSN.search(t) and "=" in t.split()[0]):
+            return True
+        if ";" in t and _SEMI_DSN_HOST.search(t) and _SEMI_DSN_AUTH.search(t):
+            return True
+    return False
+
+
 def infer(text: str, channel: InputChannel, *, catalog: InferCatalog = EMPTY_CATALOG,
           origin: str | None = None, existing_ids: Collection[str] = ()) -> InferResult:
     """Classify pasted text offline. ``channel`` decides what happens to detected secrets:
@@ -720,6 +747,10 @@ def infer(text: str, channel: InputChannel, *, catalog: InferCatalog = EMPTY_CAT
         return InferResult(channel, (_fail("unsupported", "unknown",
                                            "paste one URL, command or config snippet"),))
     low = text.lower()
+    if _connection_string(text):
+        return InferResult(channel, (_fail(
+            "unsupported", "connection_string", "a database or service address (connection "
+            "string), not a connector; nothing was kept"),))
     if low.startswith(("https://", "http://")):
         return InferResult(channel, (_remote(ctx, text, {}, None),))
     m = re.match(r"^git@([a-z0-9.-]+):([\w.-]+)/([\w.-]+?)(?:\.git)?$", text)

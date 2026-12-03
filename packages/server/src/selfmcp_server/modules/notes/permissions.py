@@ -24,6 +24,12 @@ Prefixes match ignoring letter case and Unicode form, so a case-insensitive file
 cannot alias a hidden folder (``private/`` is ``Private/``).
 The file is owner-only: tools cannot reach it (dot folder) and it is not tracked by git.
 An unreadable or invalid file fails closed (nothing readable, nothing writable).
+
+Format version: the file carries ``version: 2``. A file without it is the M1 format, whose
+``who`` lists also took ``other`` and connection labels; it is migrated once on load (ADR
+0031): labels and ``other`` are dropped (a list left empty becomes ``none``), so a migration
+only ever narrows access; the original is kept next to it as ``permissions.yaml.m1`` and
+the new file lists what was dropped in its header.
 """
 
 from __future__ import annotations
@@ -48,12 +54,14 @@ WriteLevel = Literal["none", "append", "all"]
 ReadSpec = Literal["all", "none"] | tuple[str, ...]
 WriteSpec = Literal["all", "none", "append"] | tuple[str, ...]
 
+FORMAT_VERSION = 2
 DEFAULT_TEMPLATE = """\
 # SelfMCP note permissions (owner only; edit here or in the panel).
 # Longest matching prefix wins, field by field. read: all|none|[who]; write:
 # all|none|append|[who], where "who" is a verified client family (claude-code,
 # claude-web, codex), connection:<id>, owner or guest:<id>. Labels and devices are
 # never subjects. sensitive: reads taint the session (M2).
+version: 2
 default: {read: all, write: none}
 rules:
   - {path: "AI/", write: all}
@@ -149,9 +157,12 @@ class Permissions:
             raise PermissionsError(f"invalid YAML: {exc}") from exc
         if not isinstance(doc, dict):
             raise PermissionsError("top level must be a mapping")
-        unknown = set(doc) - {"default", "rules"}
+        unknown = set(doc) - {"version", "default", "rules"}
         if unknown:
             raise PermissionsError(f"unknown keys: {sorted(unknown)}")
+        if doc.get("version", FORMAT_VERSION) != FORMAT_VERSION:
+            raise PermissionsError(f"unsupported version {doc.get('version')!r} "
+                                   f"(expected {FORMAT_VERSION})")
         d = _rule("", doc.get("default") or {})
         default = Rule("", read=d.read or "all", write=d.write or "none",
                        sensitive=bool(d.sensitive))
@@ -243,6 +254,57 @@ def _spec(value: Any, words: tuple[str, ...], name: str) -> str | tuple[str, ...
     raise PermissionsError(f"{name} must be one of {words} or a list of names")
 
 
+MIGRATION_HEADER = """\
+# SelfMCP note permissions (owner only; edit here or in the panel).
+# Migrated from the M1 format; the original is kept as permissions.yaml.m1.
+# "who" is now a verified client family (claude-code, claude-web, codex),
+# connection:<id>, owner or guest:<id>. Labels, devices and "other" never match.
+"""
+
+
+def migrate_v1(text: str) -> tuple[str, list[str]]:
+    """M1 file -> version 2 text + what was dropped. Raises ``PermissionsError`` when the
+    text is not a mapping at all (then the file stays as it is and fails closed)."""
+    try:
+        doc = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise PermissionsError(f"invalid YAML: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise PermissionsError("top level must be a mapping")
+    dropped: list[str] = []
+
+    def fix(where: str, spec: Any) -> Any:
+        for field in ("read", "write"):
+            value = spec.get(field) if isinstance(spec, dict) else None
+            if not isinstance(value, list):
+                continue
+            kept: list[str] = []
+            for who in value:
+                try:
+                    check_subject(str(who))
+                except PermissionsError:
+                    dropped.append(f"{where} {field}: {str(who)[:80]!r}")
+                else:
+                    kept.append(str(who).strip())
+            spec[field] = kept if kept else "none"
+        return spec
+
+    if isinstance(doc.get("default"), dict):
+        doc["default"] = fix("default", doc["default"])
+    for item in doc.get("rules") or []:
+        if isinstance(item, dict):
+            fix(f"rule {str(item.get('path'))[:80]!r}", item)
+    out: dict[str, Any] = {"version": FORMAT_VERSION}
+    out.update({k: v for k, v in doc.items() if k != "version"})
+    notes = "".join(f"# dropped: {_comment(d)}\n" for d in dropped)
+    body = yaml.safe_dump(out, sort_keys=False, allow_unicode=True, default_flow_style=None)
+    return MIGRATION_HEADER + notes + body, dropped
+
+
+def _comment(text: str) -> str:
+    return "".join(ch if ch.isprintable() else "?" for ch in text)
+
+
 class PermissionsFile:
     """Loads the YAML file, reloading when it changes; creates the default if missing."""
 
@@ -267,9 +329,36 @@ class PermissionsFile:
         if self._current is not None and stamp == self._stamp:
             return self._current
         try:
-            perms = Permissions.parse(self.path.read_text(encoding="utf-8"))
+            text = self.path.read_text(encoding="utf-8")
+            if _needs_migration(text):
+                text = self._migrate(text)
+                st = os.stat(self.path)
+                stamp = (st.st_mtime_ns, st.st_size)
+            perms = Permissions.parse(text)
         except (OSError, UnicodeDecodeError, PermissionsError) as exc:
             log.error("notes permissions file invalid; denying all note access: %s", exc)
             perms = Permissions.deny_all("invalid")
         self._stamp, self._current = stamp, perms
         return perms
+
+    def _migrate(self, text: str) -> str:
+        """Rewrite an M1 file as version 2; the original is kept as ``<name>.m1`` (an
+        existing backup is never overwritten)."""
+        new, dropped = migrate_v1(text)
+        backup = self.path.with_name(self.path.name + ".m1")
+        if not backup.exists():
+            backup.write_text(text, encoding="utf-8")
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(new, encoding="utf-8")
+        os.replace(tmp, self.path)
+        log.warning("notes permissions migrated to version %d; %d subject(s) dropped "
+                    "(listed in the file header)", FORMAT_VERSION, len(dropped))
+        return new
+
+
+def _needs_migration(text: str) -> bool:
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return False  # fails closed in ``parse``
+    return isinstance(doc, dict) and "version" not in doc

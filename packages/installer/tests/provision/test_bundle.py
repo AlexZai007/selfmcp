@@ -18,10 +18,20 @@ def _mb(value: str) -> int:
 
 
 def test_every_service_has_a_memory_limit_within_budget() -> None:
-    always_on = [s for name, s in SERVICES.items() if name != "local-bootstrap"]
-    assert all("mem_limit" in s for s in always_on)
+    always_on = [s for name, s in SERVICES.items()
+                 if name != "local-bootstrap" and "connectors" not in s.get("profiles", [])]
+    assert all("mem_limit" in s for s in SERVICES.values())
     total = sum(_mb(s["mem_limit"]) for s in always_on)
     assert total <= 1100, total  # ARCH §1.2: leaves room for host, vaultd, runners in 2 GB
+    # opt-in connectors profile (ADR 0032): + orchestrator; runners have their own budget
+    with_connectors = total + sum(_mb(s["mem_limit"]) for s in SERVICES.values()
+                                  if "connectors" in s.get("profiles", []))
+    assert with_connectors <= 1300, with_connectors
+    # M3 total of limits (ARCH §1.2, ADR 0033): + service-runner budget 300, two on-demand
+    # runners 2 x 160, egress proxy 48, vaultd 320. Limits are caps, not reservations; on a
+    # 2 GB host this relies on the installer's swapfile, 3 GB is recommended.
+    m3 = with_connectors + 300 + 2 * 160 + 48 + 320
+    assert m3 <= 2250, m3
 
 
 def test_modes_are_profiles() -> None:

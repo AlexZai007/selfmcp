@@ -63,13 +63,17 @@ class GatewayRegistry:
     def __init__(self, *, store: GatewayStore, settings: GatewaySettings,
                  catalog: Callable[[], CatalogStore], events: Callable[[], EventBus | None],
                  secrets: Callable[[], SecretResolver | None],
-                 builtins: Callable[[], list[ToolProvider]]) -> None:
+                 builtins: Callable[[], list[ToolProvider]],
+                 connectors: Callable[[], list[ToolProvider]] | None = None) -> None:
         self.store = store
         self.settings = settings
         self._catalog = catalog
         self._events = events
         self._secrets = secrets
         self._builtins = builtins
+        # Connector instances (F7): their state lives in the instance row, owned by the
+        # connector lifecycle, so sync never writes upstream state for them.
+        self._connectors = connectors or (lambda: [])
         self._remotes: dict[str, RemoteUpstream] = {}
         self._loaded = False
         self._load_lock = asyncio.Lock()
@@ -115,12 +119,12 @@ class GatewayRegistry:
         return uid
 
     def providers(self) -> list[ToolProvider]:
-        return [*self._builtins(), *self._remotes.values()]
+        return [*self._builtins(), *self._remotes.values(), *self._connectors()]
 
     def provider(self, uid: str) -> ToolProvider | None:
         if uid in self._remotes:
             return self._remotes[uid]
-        return next((p for p in self._builtins() if p.id == uid), None)
+        return next((p for p in (*self._builtins(), *self._connectors()) if p.id == uid), None)
 
     async def health(self) -> list[UpstreamHealth]:
         await self.load()
@@ -133,6 +137,8 @@ class GatewayRegistry:
                 state = "degraded"
             out.append(UpstreamHealth(r.id, r.namespace, "remote", state,  # type: ignore[arg-type]
                                       tools=r.tool_count, last_error=r.last_error))
+        for c in self._connectors():
+            out.append(UpstreamHealth(c.id, c.namespace, c.kind, "ok"))
         return out
 
     # ---- loading and sync
@@ -179,18 +185,21 @@ class GatewayRegistry:
         provider = self.provider(uid)
         if provider is None:
             raise RegistryError(f"unknown upstream {uid}")
+        own_state = provider.kind != "connector"
         async with self._lock(uid):
             try:
                 tools = await provider.list_tools()
             except Exception as exc:
                 msg = default_scrubber.scrub(f"{type(exc).__name__}: {exc}")[:500]
-                await self.store.set_upstream_state(uid, "error", msg)
+                if own_state:
+                    await self.store.set_upstream_state(uid, "error", msg)
                 raise
             if provider.kind == "builtin":
                 await self.store.upsert_upstream(UpstreamRecord(
                     id=uid, ns=provider.namespace, kind="builtin"))
             diff = await self._catalog().sync_upstream(uid, provider.namespace, tools)
-            await self.store.set_upstream_state(uid, "active", None)
+            if own_state:
+                await self.store.set_upstream_state(uid, "active", None)
         if not diff.is_empty:
             # The real catalog store publishes the event itself (ADR 0016); only stores
             # that do not (test stubs) need the registry to do it.
@@ -204,7 +213,8 @@ class GatewayRegistry:
     async def sync_all(self) -> dict[str, CatalogDiff | str]:
         await self.load()
         out: dict[str, CatalogDiff | str] = {}
-        for p in self.providers():
+        # connector instances are synced by the connector hub when they change state
+        for p in [*self._builtins(), *self._remotes.values()]:
             try:
                 out[p.id] = await self.sync(p.id)
             except Exception as exc:

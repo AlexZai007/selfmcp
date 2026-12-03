@@ -129,10 +129,12 @@ class NotesProvider:
     # ---- handlers
     async def _search(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         return await self.service.search(ctx.principal, _str(a, "query"),
-                                         folder=a.get("folder"), limit=int(a.get("limit", 8)))
+                                         folder=a.get("folder"), limit=int(a.get("limit", 8)),
+                                         device=ctx.device, device_ids=_device_ids(ctx))
 
     async def _read(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
-        return await self.service.read(ctx.principal, _str(a, "path"), range_=a.get("range"))
+        return await self.service.read(ctx.principal, _str(a, "path"), range_=a.get("range"),
+                                       device=ctx.device, device_ids=_device_ids(ctx))
 
     async def _write(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         return await self.service.write(ctx, _str(a, "path"), _str(a, "content", empty=True),
@@ -161,6 +163,25 @@ def _str(a: dict[str, Any], key: str, *, empty: bool = False) -> str:
     return value
 
 
+def _device_ids(ctx: CallContext) -> dict[str, str]:
+    """Owner device names -> ids, so ``applies_to: [device:<name>]`` resolves (ARCH §5.5):
+    the call's device plus the other devices in the verified token's claims."""
+    from selfmcp_server.devices.identity import other_devices_from_token
+
+    devices = [*([ctx.device] if ctx.device is not None else []),
+               *(other_devices_from_token() if ctx.principal.is_owner else [])]
+    return {d.name: str(d.id) for d in devices if not d.revoked}
+
+
+def _applies_note(d: dict[str, Any]) -> str:
+    if d.get("applies") is False:
+        missing = ", ".join(d.get("missing") or [])
+        return f" (not on this device{': missing ' + missing if missing else ''})"
+    if "applies" in d and d["applies"] is None:
+        return " (unknown on this device: no facts reported)"
+    return ""
+
+
 def _error(code: str, message: str, extra: dict[str, Any] | None = None) -> ToolResult:
     return ToolResult.text(f"Error ({code}): {message}",
                            structured={"error": code, "message": message, **(extra or {})},
@@ -172,12 +193,12 @@ def _render(name: str, d: dict[str, Any]) -> str:
     if name == "notes_read":
         head = f"{d['path']} (lines {d['start_line']}-{d['end_line']} of {d['total_lines']}"
         head += ", truncated: use range for the rest)" if d["truncated"] else ")"
-        return f"{head}\n\n{d['content']}"
+        return f"{head}{_applies_note(d)}\n\n{d['content']}"
     if name == "notes_search":
         if not d["hits"]:
             return "No matching notes."
         return "\n".join(f"- {h['path']}" + (f" # {h['heading']}" if h["heading"] else "")
-                         + f": {h['snippet']}" for h in d["hits"])
+                         + _applies_note(h) + f": {h['snippet']}" for h in d["hits"])
     if name == "notes_list":
         lines = [e["path"] for e in d["entries"]] or ["(empty)"]
         return "\n".join(lines) + ("\n(truncated)" if d["truncated"] else "")

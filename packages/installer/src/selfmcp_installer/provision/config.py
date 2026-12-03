@@ -15,7 +15,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 ProvisionEnv = Literal["prod", "fakevps"]
-ImageName = Literal["app", "postgres", "caddy"]
+ImageName = Literal["app", "postgres", "caddy", "runner_python", "runner_node", "egress_proxy"]
 
 _LABEL = r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)"
 HOSTNAME_RE = re.compile(rf"^{_LABEL}(?:\.{_LABEL})*$")
@@ -37,6 +37,14 @@ DEFAULT_IMAGES: dict[ImageName, str] = {
     "app": "selfmcp-app:dev",
     "postgres": "pgvector/pgvector:0.8.1-pg16",
     "caddy": "caddy:2.10.2-alpine",
+}
+
+
+# Connector images (ADR 0032): deployed only with ``connectors: true``. The orchestrator
+# itself runs from the app image. runner_node is optional (node sources need it).
+CONNECTOR_IMAGES: dict[ImageName, str] = {
+    "runner_python": "selfmcp-runner-python:dev",
+    "egress_proxy": "selfmcp-egress-proxy:dev",
 }
 
 
@@ -102,6 +110,9 @@ class ProvisionConfig(BaseModel):
     # Test-only (env=fakevps): extra files copied to <deploy_dir>/overlay/. A
     # ``compose.yaml`` among them is added to COMPOSE_FILE (e.g. the e2e remote fixture).
     overlay: dict[str, Path] = Field(default_factory=dict)
+    # Connector runtime (ADR 0032): orchestrator service, runner images, the runner
+    # firewall watcher on the host. Off until the runner images are published (M6).
+    connectors: bool = False
     healthz_timeout: float = Field(180.0, gt=0, le=1800)
 
     @field_validator("host")
@@ -196,6 +207,16 @@ class ProvisionConfig(BaseModel):
         merged.update(v)
         return merged
 
+    @model_validator(mode="before")
+    @classmethod
+    def _connector_images(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("connectors"):
+            images = dict(data.get("images") or {})
+            for name, ref in CONNECTOR_IMAGES.items():
+                images.setdefault(name, {"ref": ref})
+            data = {**data, "images": images}
+        return data
+
     @field_validator("app_env")
     @classmethod
     def _app_env(cls, v: dict[str, str]) -> dict[str, str]:
@@ -227,6 +248,9 @@ class ProvisionConfig(BaseModel):
         if self.env == "prod" and self.app_env.get("SELFMCP_USE_FAKES", "").lower() in (
                 "1", "true", "yes"):
             raise ValueError("SELFMCP_USE_FAKES is not allowed in prod")
+        extra = set(self.images) - set(DEFAULT_IMAGES)
+        if extra and not self.connectors:
+            raise ValueError(f"images {sorted(extra)} need connectors: true")
         if self.user == self.admin_user and self.user != "root":
             raise ValueError("admin_user must differ from the initial login user")
         return self

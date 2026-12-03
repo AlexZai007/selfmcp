@@ -147,7 +147,8 @@ def build_router(driver: SetupDriver, *, verifier: OwnerVerifier | None, signer:
         pub = mj.get("publisher") if isinstance(mj.get("publisher"), dict) else {}
         req = driver.last_request(iid)
         return {"title": inst.title, "trust": inst.trust,
-                "publisher": policy.publisher_line(inst.trust, (pub or {}).get("name")),
+                "publisher": policy.publisher_line(inst.trust, (pub or {}).get("name"),
+                                                   server_hosts=driver.server_hosts),
                 "base": f"/c/{iid}/setup", "account": inst.account_label,
                 "started": (req[0], req[1], req[2].strftime("%Y-%m-%d %H:%M UTC"))
                 if req else None}

@@ -33,6 +33,7 @@ from selfmcp_core.contracts.connectors import (
 )
 from selfmcp_core.contracts.types import InputChannel
 from selfmcp_core.scrub import default_scrubber
+from selfmcp_server.connectors import policy
 from selfmcp_server.connectors.ports import Infer, ParseManifest, Prober
 from selfmcp_server.connectors.registry import ConnectorService, ReviewChoices
 
@@ -209,7 +210,7 @@ class ReviewBackend:
             "id": m.get("id"), "title": m.get("title"),
             "source": (m.get("source") or {}).get("kind"),
             "publisher": f"claimed by the package, not verified: "
-                         f"{(m.get('publisher') or {}).get('name', 'unknown')}",
+                         f"{_publisher(m, self.registry)}",
             "effects": m.get("effects") or "every tool is send until reviewed",
             "egress": (m.get("network") or {}).get("egress", "none"),
             "run": m.get("run") or {"mode": "on_demand"},
@@ -266,3 +267,13 @@ def channel_of(principal: Principal | None) -> InputChannel:
 
 __all__: Sequence[str] = ("Draft", "DraftStore", "FileDraftStore", "MemoryDraftStore",
                           "ReviewBackend", "channel_of")
+
+
+def _publisher(manifest: Mapping[str, Any], registry: Any) -> str:
+    pub = manifest.get("publisher")
+    name = pub.get("name") if isinstance(pub, Mapping) else None
+    if not name:
+        return "unknown"
+    safe = policy.safe_publisher(str(name),
+                                 server_hosts=getattr(registry, "server_hosts", ()))
+    return safe or "name refused (looks like core wording)"

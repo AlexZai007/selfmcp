@@ -1,0 +1,14 @@
+[Unit]
+Description=SelfMCP runner firewall (applies the orchestrator's rule files)
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/selfmcp-docker-user
+ExecStart=/usr/local/sbin/selfmcp-runner-fw
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=docker.service

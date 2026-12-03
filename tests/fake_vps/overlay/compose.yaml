@@ -1,6 +1,8 @@
 # Test-only compose overlay for the fake VPS e2e (copied to <deploy_dir>/overlay/ by the
 # provisioner's `overlay` option, env=fakevps only). Adds the WS4 remote fixture as an
-# upstream; the app registers it from SELFMCP_GATEWAY_REMOTES (see harness.config()).
+# upstream (the app registers it from SELFMCP_GATEWAY_REMOTES, see harness.config()),
+# GreenMail for the mail connector, and the packed connector sources + e2e manifests
+# (mounted read-only at /opt/e2e = SELFMCP_CONNECTORS_SOURCES_DIR, ADR 0032).
 services:
   remote-fixture:
     image: ${SELFMCP_APP_IMAGE:-selfmcp-app:dev}
@@ -20,7 +22,36 @@ services:
     mem_limit: 128m
     networks: [core]
 
+  greenmail:
+    # Test mail server (no real accounts). Its certificate names the two aliases below and
+    # is trusted only by the e2e runner image (selfmcp-runner-python:e2e).
+    image: greenmail/standalone@sha256:d6db42a4fc258fec0948b1ae7b579fd06947cc92087c162ec0597972a6c36850  # 2.1.3
+    restart: unless-stopped
+    environment:
+      JAVA_OPTS: "-Xmx96m -Xss512k -XX:+UseSerialGC"
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=alice:alice-pass@example.test,bob:bob-pass@example.test
+        -Dgreenmail.users.login=email
+        -Dgreenmail.tls.keystore.file=/certs/gm.p12 -Dgreenmail.tls.keystore.password=changeit
+    volumes:
+      - ./overlay/greenmail.p12:/certs/gm.p12:ro
+    mem_limit: 256m
+    networks:
+      mail:
+        aliases: [imap.mail.example.org, smtp.mail.example.org]
+
   app:
     # The app lists upstream tools at start; the fixture must answer by then.
     depends_on:
       remote-fixture: {condition: service_healthy}
+    volumes:
+      - ./overlay:/opt/e2e:ro
+
+networks:
+  mail:
+    # The orchestrator attaches its egress proxy here (SELFMCP_ORCH_EGRESS_EXTRA_NETWORKS)
+    # and lets it reach this private range (SELFMCP_ORCH_EGRESS_ALLOW_PRIVATE).
+    name: selfmcp-e2e-mail
+    ipam:
+      config: [{subnet: 10.215.99.0/24}]

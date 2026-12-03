@@ -9,8 +9,9 @@ Host entries are exact names or one-label wildcards (``*.example.org`` matches
 allows any TCP port on that name (the owner approves hosts, not ports: a mail connector's
 ``{config.imap_host}`` is reached on its configured port, ADR 0029); ``name:port`` pins one.
 IP literals are never accepted here (CIDR entries are firewall rules, not proxy rules).
-Resolved addresses in private, loopback, link-local, CGNAT, multicast or reserved ranges are
-refused unless listed in ``allow_private`` (test registries only).
+Resolved addresses on the shared deny list (``selfmcp_core.netdeny``: private, loopback,
+link-local, CGNAT, multicast, reserved, 6to4, Teredo; NAT64 and IPv4-mapped by the IPv4 they
+embed) are refused unless listed in ``allow_private`` (test registries only).
 """
 
 from __future__ import annotations
@@ -23,11 +24,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from selfmcp_core.netdeny import address_denied, embedded_ipv4, host_problem
+
 IPNet = ipaddress.IPv4Network | ipaddress.IPv6Network
 IPAddr = ipaddress.IPv4Address | ipaddress.IPv6Address
 LABEL = r"(?!-)[a-z0-9-]{1,63}(?<!-)"
 NAME_RE = re.compile(rf"^(\*\.)?{LABEL}(\.{LABEL})*$")
-CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
 class PolicyError(ValueError):
@@ -62,6 +64,9 @@ class HostRule:
             port = int(p)
         if is_ip_literal(name) or not NAME_RE.match(name):
             raise PolicyError(f"not a host name: {entry!r}")
+        problem = host_problem(name, internal_ok=True)
+        if problem:
+            raise PolicyError(f"{entry!r}: {problem}")
         return cls(name, frozenset({port}) if port else None)
 
     def matches(self, host: str, port: int) -> bool:
@@ -118,12 +123,11 @@ class Policy:
     def address_allowed(self, addr: IPAddr) -> bool:
         if any(addr.version == n.version and addr in n for n in self.allow_private):
             return True
-        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
-            return self.address_allowed(addr.ipv4_mapped)
-        bad = (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast
-               or addr.is_reserved or addr.is_unspecified
-               or (addr.version == 4 and addr in CGNAT))
-        return not bad
+        if isinstance(addr, ipaddress.IPv6Address):
+            v4 = embedded_ipv4(addr)
+            if v4 is not None and any(v4 in n for n in self.allow_private if n.version == 4):
+                return True
+        return not address_denied(addr)
 
 
 class PolicyFile:

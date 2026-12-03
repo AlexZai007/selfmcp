@@ -74,6 +74,9 @@ def test_replayed_flow(make_harness, flow: Flow):
     assert re.search(rf'value="{flow.default_mode}" selected', page.text)
     if flow.kind == "cimd":
         assert "claude.ai" in page.text
+    elif flow.verified:  # DCR verified by its claude.ai return address (review #3)
+        assert "(verified by its return address, self-registered)" in page.text
+        assert "(chosen by the app, not verified)" in page.text
     else:
         assert "self-registered, unverified" in page.text
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]

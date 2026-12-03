@@ -22,6 +22,12 @@ class BridgeError(Exception):
     pass
 
 
+# The bridge is on loopback in the same container. Runners with egress get HTTP(S)_PROXY
+# and an empty NO_PROXY (nothing may bypass the egress proxy), so the default opener would
+# send this request to the proxy, which refuses loopback (ADR 0032). Never use a proxy here.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _url(path: str) -> str:
     return os.environ.get("SELFMCP_BRIDGE_URL", DEFAULT_URL).rstrip("/") + path
 
@@ -34,7 +40,7 @@ def _post(path: str, body: Mapping[str, Any]) -> None:
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:  # noqa: S310
+        with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
             if resp.status >= 300:
                 raise BridgeError(f"bridge answered {resp.status}")
     except OSError as exc:  # URLError, HTTPError, timeouts

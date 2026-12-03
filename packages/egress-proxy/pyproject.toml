@@ -4,8 +4,9 @@ version = "0.1.0.dev0"
 description = "SelfMCP egress proxy: HTTP CONNECT / TLS SNI allow-list proxy for connector runners."
 requires-python = ">=3.12,<3.14"
 license = "AGPL-3.0-only"
-# Standard library only (asyncio); see ADR 0022.
-dependencies = []
+# Standard library only (asyncio) plus ``selfmcp_core.netdeny`` (stdlib-only module; the
+# image installs core with --no-deps), see ADR 0022 and ADR 0031.
+dependencies = ["selfmcp-core"]
 
 [project.scripts]
 selfmcp-egress-proxy = "selfmcp_egress_proxy:main"

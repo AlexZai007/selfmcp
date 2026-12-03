@@ -111,10 +111,8 @@ def explain_trust(origin: SourceOrigin, release: ReleaseDigests = EMPTY_RELEASE)
             return TrustDecision("community", "not a file of the shipped curated catalog")
         if not _same(origin.digest, release.catalog.get(cid)):
             return TrustDecision("community", f"{cid}: artifact pin differs from the catalog")
-        # ``SourceOrigin.manifest_hash`` is a pending contract field (shared change); until
-        # core sets it, no catalog origin is curated: fail closed.
-        seen = getattr(origin, "manifest_hash", None)
-        if not _same(seen, release.catalog_manifests.get(cid)):
+        # set by the registry from the manifest being installed; absent = not curated
+        if not _same(origin.manifest_hash, release.catalog_manifests.get(cid)):
             return TrustDecision("community", f"{cid}: manifest differs from the shipped one")
         return TrustDecision("curated", f"{cid}: curated catalog entry, pin and manifest match")
     if k in ("registry", "paste", "git"):

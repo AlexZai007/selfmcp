@@ -2,6 +2,8 @@
 
 Identity shown on consent = the CIMD URL host, or "self-registered, unverified" for DCR.
 Verified badge: CIMD host on the trusted list, or redirect URIs that only reach claude.ai.
+A client verified by its redirect is shown by that return address; the name it registered
+is always labelled as chosen by the app (M2a review #3).
 Family (drives the default mode, ARCH §3.6) is a UX hint and never a permission.
 """
 
@@ -49,6 +51,14 @@ class ClientInfo:
     verified: bool
     family: ClientFamily
     identity: str                   # what consent shows as "who is asking"
+    # How ``verified`` was established: "cimd" (trusted metadata host), "redirect" (every
+    # redirect URI is a known claude.ai callback) or None. Only a "cimd" name is vouched
+    # for; a "redirect" client's name is still chosen by whoever registered it.
+    verified_by: str | None = None
+
+    @property
+    def name_verified(self) -> bool:
+        return self.verified_by == "cimd"
 
     def match_redirect(self, requested: str | None) -> str | None:
         """Effective redirect URI, or None if the request must not be redirected."""
@@ -104,12 +114,16 @@ class ClientRegistry:
         return "other"
 
     def verified_for(self, kind: str, client_id: str, redirect_uris: list[str]) -> bool:
+        return self.verified_how(kind, client_id, redirect_uris) is not None
+
+    def verified_how(self, kind: str, client_id: str, redirect_uris: list[str]) -> str | None:
+        if kind == "cimd" and _host_in(urlsplit(client_id).hostname or "",
+                                       self.config.verified_cimd_hosts):
+            return "cimd"
         if redirect_uris and all(r in self.config.claude_web_redirect_uris
                                  for r in redirect_uris):
-            return True
-        if kind == "cimd":
-            return _host_in(urlsplit(client_id).hostname or "", self.config.verified_cimd_hosts)
-        return False
+            return "redirect"
+        return None
 
     def _info(self, rec: ClientRec) -> ClientInfo:
         md = rec.metadata
@@ -120,11 +134,17 @@ class ClientRegistry:
         else:
             name = clean_name(md.get("client_name"), "Unnamed client")
             identity = "self-registered, unverified" if rec.kind == "dcr" else "pre-registered"
+        how = self.verified_how(rec.kind, rec.client_id, uris)
+        if how == "redirect":
+            # Verified by where the code goes, not by the name it registered with.
+            hosts = sorted({urlsplit(u).hostname or "" for u in uris})
+            identity = f"{', '.join(hosts)} (verified by its return address" + (
+                ", self-registered)" if rec.kind == "dcr" else ")")
         return ClientInfo(
             rec_id=rec.id, client_id=rec.client_id, kind=rec.kind, name=name,
             redirect_uris=tuple(uris), auth_method=md.get("token_endpoint_auth_method", "none"),
             secret_sha256=md.get("client_secret_sha256"),
-            verified=self.verified_for(rec.kind, rec.client_id, uris),
+            verified=how is not None, verified_by=how,
             family=self.family_for(rec.kind, rec.client_id, uris, name), identity=identity)
 
     # ---- lookup

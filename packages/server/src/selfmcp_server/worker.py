@@ -10,6 +10,7 @@ from selfmcp_server.app import AppContext
 
 async def run_worker_async(ctx: AppContext, *, queues: Sequence[str] | None = None,
                            concurrency: int = 1) -> None:
+    ctx.process = "worker"
     for hook in ctx.startup:
         await hook()
     try:

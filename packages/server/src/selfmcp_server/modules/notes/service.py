@@ -63,8 +63,47 @@ def _brief(exc: BaseException) -> str:
     return type(exc).__name__ + (f" (SQLSTATE {code})" if code else "")
 
 
+FRONT_MATTER_MAX = 8 * 1024
+
+
+def front_matter(text: str) -> dict[str, Any] | None:
+    """YAML front matter (``---`` block at the very top, at most 8 KB), or None."""
+    if not text.startswith("---"):
+        return None
+    head = text[:FRONT_MATTER_MAX + 8]
+    m = re.match(r"---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", head, re.S)
+    if not m:
+        return None
+    import yaml
+
+    try:
+        meta = yaml.safe_load(m.group(1))
+    except yaml.YAMLError:
+        return None
+    return meta if isinstance(meta, dict) else None
+
+
+def applies_fields(text: str, device: DeviceView | None,
+                   device_ids: dict[str, str] | None = None) -> dict[str, Any]:
+    """``applies`` / ``missing`` of a note for the calling device (ARCH §5.5, §8.5): only
+    for notes whose front matter has ``applies_to`` or ``requires``; flags, never hides."""
+    from selfmcp_server.devices.applies import SpecError, flag, spec_from_front_matter
+
+    meta = front_matter(text)
+    if not meta or not ({"applies_to", "requires"} & set(meta)):
+        return {}
+    try:
+        spec = spec_from_front_matter(meta, device_ids)
+    except SpecError:
+        return {}
+    return flag(spec, device)
+
+
 def _client(ctx: CallContext) -> str:
-    return f"{ctx.principal.client_family}, call {ctx.call_id}"
+    """Commit subject tag: the verified family only; a self-chosen one reads "unverified"
+    (the family of a DCR client comes from its own name, IMP-2/IMP-6)."""
+    family = ctx.principal.verified_family or "unverified"
+    return f"{family}, call {ctx.call_id}"
 
 
 class NotesService:
@@ -278,7 +317,11 @@ class NotesService:
 
     # ------------------------------------------------------------ tools
     async def search(self, principal: Principal, query: str, *, folder: str | None = None,
-                     limit: int = 8) -> dict[str, Any]:
+                     limit: int = 8, device: DeviceView | None = None,
+                     device_ids: dict[str, str] | None = None) -> dict[str, Any]:
+        """Hits for ``principal``. With ``device`` (the call's snapshot) a hit whose note has
+        ``applies_to``/``requires`` carries ``applies``/``missing`` and non-applying hits
+        rank after the others (flag, not hide)."""
         self._check_principal(principal, "notes:read")
         perms = await self._ready()
         folder_rel = self._norm(folder or "", allow_root=True)
@@ -308,13 +351,25 @@ class NotesService:
                                    "score": round(h.score, 4)}
             if acc.sensitive:
                 hit["sensitive"] = True
+            hit.update(self._applies(h.path, device, device_ids))
             hits.append(hit)
-            if len(hits) >= limit:
+            if len(hits) >= limit * 2:  # room to rank non-applying hits lower
                 break
-        return {"query": query, "hits": hits}
+        hits.sort(key=lambda x: x.get("applies") is False)  # stable: score order otherwise
+        return {"query": query, "hits": hits[:limit]}
+
+    def _applies(self, rel: str, device: DeviceView | None,
+                 device_ids: dict[str, str] | None) -> dict[str, Any]:
+        try:
+            with open(self._fs(rel), encoding="utf-8") as fh:
+                head = fh.read(FRONT_MATTER_MAX + 16)
+        except (OSError, UnicodeDecodeError, NotesError):
+            return {}
+        return applies_fields(head, device, device_ids)
 
     async def read(self, principal: Principal, path: str, *,
-                   range_: str | None = None) -> dict[str, Any]:
+                   range_: str | None = None, device: DeviceView | None = None,
+                   device_ids: dict[str, str] | None = None) -> dict[str, Any]:
         self._check_principal(principal, "notes:read")
         perms = await self._ready()
         shown = self._norm(path)
@@ -353,6 +408,7 @@ class NotesService:
                                "end_line": end, "total_lines": total, "truncated": truncated}
         if acc.sensitive:
             out["sensitive"] = True
+        out.update(applies_fields(content, device, device_ids))
         return out
 
     async def write(self, ctx: CallContext, path: str, content: str, mode: str = "create", *,

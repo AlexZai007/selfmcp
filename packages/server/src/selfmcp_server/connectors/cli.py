@@ -110,6 +110,72 @@ def build_connector_cli(source: Source) -> typer.Typer:
                   if inst.state in ("needs_config", "authenticating") else None})
         run(go)
 
+    @app.command("install")
+    def install(
+        manifest_file: Annotated[Path, typer.Argument(help="selfmcp.connector.yaml")],
+        ns: Annotated[str | None, typer.Option(help="Namespace, <= 12 chars")] = None,
+        config: Annotated[list[str] | None, typer.Option(
+            help="KEY=VALUE (JSON values allowed), repeatable")] = None,
+        secret: Annotated[list[str] | None, typer.Option(
+            help="Input slot whose value is read from the next stdin line, repeatable")]
+        = None,
+        accept_effects: Annotated[bool, typer.Option(
+            help="Take the declared effects of a non-curated source")] = False,
+        enable_hints: Annotated[bool, typer.Option(
+            help="Turn on tool hints proposed by a non-curated source")] = False,
+    ) -> None:
+        """Owner upload: install a connector from its manifest. A ``local`` source is read
+        from the server's sources directory; the install checks its sha256 and the first build
+        sets the approved pin (``<source>+lock:<sha>``, ADR 0032)."""
+        import yaml
+
+        from selfmcp_core.contracts.connectors import SourceOrigin
+
+        raw = yaml.safe_load(manifest_file.read_text(encoding="utf-8"))
+        cfg: dict[str, Any] = {}
+        for pair in config or []:
+            k, sep, v = pair.partition("=")
+            if not sep or not k:
+                raise typer.BadParameter(f"--config expects KEY=VALUE, got {pair!r}")
+            try:
+                cfg[k] = json.loads(v)
+            except ValueError:
+                cfg[k] = v
+        values = {slot: sys.stdin.readline().rstrip("\n") for slot in secret or []}
+
+        async def go(mod: ConnectorModule) -> None:
+            if mod.parse_manifest is None:
+                raise ConnectorError("manifest parser unavailable")
+            manifest = mod.parse_manifest(raw)
+            inst = await mod.registry.install(
+                manifest, origin=SourceOrigin(kind="upload", digest=None, channel="owner"),
+                namespace=ns, config=cfg,
+                review=ReviewChoices(accept_effects=accept_effects, enable_hints=enable_hints))
+            if values:
+                for slot, value in values.items():
+                    await mod.secrets.bind_input(inst.id, slot, value)
+                if inst.state == "needs_config":
+                    inst = await mod.registry.mark_configured(inst.id)
+                elif inst.state == "running" and mod.runner is not None:
+                    # optional slots: the service started without them; the new spec
+                    # carries the secrets (start answers 409 -> restart). On-demand
+                    # runners pick them up on the next call the same way.
+                    await mod.runner.start(inst.id, run_mode="service")
+            _out({"instance": inst.id, "state": inst.state, "trust": inst.trust,
+                  "last_error": inst.last_error,
+                  "setup_url": setup_url(mod.base_url, inst.id)
+                  if inst.state in ("needs_config", "authenticating") else None})
+        run(go)
+
+    @app.command("rule-add")
+    def rule_add(instance: str, event_type: str) -> None:
+        """Notify the owner (log sink in M2a) about one event type of one instance."""
+        async def go(mod: ConnectorModule) -> None:
+            rule = await mod.rules.add(instance, event_type)
+            _out({"rule": str(rule.id), "instance": instance, "type": event_type,
+                  "sinks": list(rule.sinks)})
+        run(go)
+
     @app.command("list")
     def list_() -> None:
         async def go(mod: ConnectorModule) -> None:

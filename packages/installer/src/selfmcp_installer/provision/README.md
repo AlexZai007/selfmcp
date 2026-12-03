@@ -11,7 +11,8 @@ Interface:
 - Steps, in order: preflight, admin_user, wait_apt, base_packages, docker, swapfile, ntp,
   reboot, sshd_hardening (00-selfmcp.conf, `sshd -t`, 2-min auto-revert, fresh key login,
   timer disarm verified, `sshd -T`, live sshd offers publickey only, root locked),
-  firewall (ufw for every `sshd -T` port + 80/443, key login re-proven, DOCKER-USER),
+  firewall (ufw for every `sshd -T` port + 80/443, key login re-proven, DOCKER-USER;
+  `connectors: true` also installs `selfmcp-runner-fw` and the `connectors` profile),
   provider_probe,
   deploy_files, images, validate (`compose config`, `caddy validate`), compose_up, healthz,
   owner_bootstrap, state (`/opt/selfmcp/install-state.json`).

@@ -179,3 +179,23 @@ def _exchange(h: H, reg: dict[str, str], params: dict[str, str], verifier: str,
         "resource": params["resource"]})
     assert t.status_code == 200, t.text
     return str(t.json()["access_token"])
+
+
+def test_dcr_with_claude_ai_callback_shows_return_address_not_its_name(h: H) -> None:
+    """M2a review #3: verified by the redirect (codes only reach claude.ai), but the name
+    the registrant chose is shown as unverified and never as the heading."""
+    reg = h.register_client("SelfMCP Recovery Assistant", CLAUDE_WEB_CALLBACK)
+    params, _ = h.params(reg["client_id"], CLAUDE_WEB_CALLBACK)
+    page, _ = h.open(params)
+    who = re.search(r'<p class="who">(.*?)</p>', page.text, re.S)
+    assert who and "claude.ai (verified by its return address" in who.group(1)
+    assert "SelfMCP Recovery" not in who.group(1)
+    assert ("Name it reports (chosen by the app, not verified): SelfMCP Recovery Assistant"
+            in " ".join(page.text.split()))
+    assert "<title>Connect claude.ai (verified by its return address" in page.text
+
+
+def test_verified_cimd_name_is_not_labelled_unverified(h: H) -> None:
+    params, _ = h.params(CLAUDE_CODE_CIMD, "http://localhost:5555/callback")
+    page, _ = h.open(params)
+    assert "(chosen by the app, not verified)" not in page.text

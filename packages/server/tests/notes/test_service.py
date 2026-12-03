@@ -31,7 +31,8 @@ async def test_each_write_is_one_commit_with_author(svc, notes_root, ctx):
     assert author == "owner via unverified client on unknown device <noreply@selfmcp.invalid>"
     assert git(notes_root, "log", "-1", "--format=%cn").strip() == "SelfMCP"
     msg = git(notes_root, "log", "-1", "--format=%s").strip()
-    assert msg == "notes_write: AI/idea.md (claude-code, call c_abc)"
+    # the family is self-chosen here (unverified), so the subject does not repeat it
+    assert msg == "notes_write: AI/idea.md (unverified, call c_abc)"
     assert git(notes_root, "rev-parse", "HEAD").strip() == r["note_commit"]
     files = git(notes_root, "show", "--name-only", "--format=", "HEAD").split()
     assert files == ["AI/idea.md"]
@@ -43,6 +44,18 @@ async def test_each_write_is_one_commit_with_author(svc, notes_root, ctx):
     r = await svc.write(ctx, "AI/idea.md", "brand", "patch", old_text="new")
     assert (notes_root / "AI/idea.md").read_text() == "brand body\n"
     assert commit_count(notes_root) == before + 2
+
+
+async def test_commit_subject_names_verified_family_only(svc, notes_root):
+    p = principal(family="claude-code", client_verified=True)
+    await svc.write(call_context(p, call_id="c_v"), "AI/v.md", "x", "create")
+    msg = git(notes_root, "log", "-1", "--format=%s").strip()
+    assert msg == "notes_write: AI/v.md (claude-code, call c_v)"
+    q = principal(family="codex", client_verified=False)
+    await svc.write(call_context(q, call_id="c_u"), "AI/u.md", "x", "create")
+    msg = git(notes_root, "log", "-1", "--format=%s").strip()
+    assert msg == "notes_write: AI/u.md (unverified, call c_u)"
+    assert "codex" not in msg
 
 
 async def test_noop_write_makes_no_commit(svc, notes_root, ctx):

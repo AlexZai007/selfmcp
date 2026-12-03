@@ -143,5 +143,7 @@ def test_proxy_imports_stdlib_only():
                 names = [node.module]
             for n in names:
                 top = n.split(".")[0]
+                # selfmcp_core.netdeny is the one core module allowed: stdlib-only itself
+                # (packages/core/tests/test_netdeny.py), installed with --no-deps.
                 assert top in ("selfmcp_egress_proxy", "__future__") or \
-                    top in sys.stdlib_module_names, n
+                    n == "selfmcp_core.netdeny" or top in sys.stdlib_module_names, n

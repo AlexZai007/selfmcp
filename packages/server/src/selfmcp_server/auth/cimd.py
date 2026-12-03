@@ -2,8 +2,9 @@
 
 Rules: https only, no userinfo/fragment, non-root path; host is not a single-label name
 (Docker service names) or on the deny list; DNS is resolved **once**, every address must
-be public (no RFC 1918, CGNAT, loopback, link-local, ULA, IPv4-mapped, NAT64, 6to4,
-Teredo, multicast, ``0.0.0.0``); the connection goes to the pinned IP (SNI and Host keep
+be public per the shared deny list ``selfmcp_core.netdeny`` (RFC 1918, CGNAT, loopback,
+link-local, ULA, multicast, ``0.0.0.0``, 6to4, Teredo; IPv4-mapped and NAT64 judged by the
+IPv4 they embed); the connection goes to the pinned IP (SNI and Host keep
 the name, so TLS still verifies the name); no redirects; 5 s; 64 KB.
 
 M1 runs this in-process; ARCH §5.1 moves it behind an egress-only helper later.
@@ -21,14 +22,12 @@ from urllib.parse import SplitResult, urlsplit
 
 import httpx
 
+from selfmcp_core.netdeny import INTERNAL_SUFFIXES, address_denied
 from selfmcp_server.auth.config import AuthConfig
 from selfmcp_server.auth.redirects import valid_redirect_uri
 
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 
-_EXTRA_DENY = [ipaddress.ip_network(n) for n in (
-    "0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "64:ff9b::/96",
-    "64:ff9b:1::/48", "2002::/16", "2001::/32", "fc00::/7", "fe80::/10")]
 
 
 class CimdError(Exception):
@@ -47,16 +46,9 @@ async def system_resolve(host: str, port: int) -> list[str]:
 
 
 def is_public_ip(ip: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(ip.split("%", 1)[0])
-    except ValueError:
-        return False
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        return False
-    if (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast
-            or addr.is_reserved or addr.is_unspecified or not addr.is_global):
-        return False
-    return not any(addr in net for net in _EXTRA_DENY if net.version == addr.version)
+    """The shared deny list (``selfmcp_core.netdeny``), as used by the egress proxy and
+    the orchestrator."""
+    return not address_denied(ip)
 
 
 def is_cimd_client_id(client_id: str) -> bool:
@@ -93,7 +85,7 @@ class CimdFetcher:
         except ValueError:
             is_ip = False
         if not is_ip and ("." not in host or host in self.config.cimd_denied_hosts
-                          or host.endswith((".local", ".internal", ".localhost"))):
+                          or host == "localhost" or host.endswith(INTERNAL_SUFFIXES)):
             raise CimdError(f"client_id host '{host}' is not allowed")
         return u
 
