@@ -255,3 +255,44 @@ async def test_pg_outbox_expiry_is_atomic_and_approve_sends_once(db_settings, mo
         with pytest.raises(DraftNotPending):
             await ob.approve(ok, Approval("cli", "o", ob.clock.now()))
         assert sent == [{"t": 2}] and (await ob.get(ok)).status == "sent"
+
+
+class _CommitThenFail:
+    """Commits for real, then fails on the way out: a lost commit reply."""
+
+    def __init__(self, engine, fails):
+        self.engine, self.fails = engine, fails
+
+    def begin(self):
+        import contextlib
+
+        @contextlib.asynccontextmanager
+        async def cm():
+            async with self.engine.begin() as conn:
+                yield conn
+            if self.fails:
+                self.fails -= 1
+                raise ConnectionError("connection lost after commit")
+        return cm()
+
+
+async def test_batch_requeued_after_commit_is_written_once(db_engine):
+    """ADR 0073 #5: a batch re-queued after Postgres committed it is not duplicated."""
+    tag = uuid.uuid4().hex[:8]
+    flaky = _CommitThenFail(db_engine, fails=1)
+    log = PgCallLog(lambda: flaky)
+    now = datetime.now(UTC)
+    for i in range(3):
+        await log.record(rec(f"dup_{tag}_{i}", ts=now))
+    with pytest.raises(ConnectionError):
+        await log.flush()
+    assert log.pending == 3  # kept, the writer cannot know the commit happened
+    await log.flush()
+    assert log.pending == 0
+    async with db_engine.connect() as conn:
+        n = (await conn.execute(text("SELECT count(*) FROM tool_call WHERE tool LIKE :p"),
+                                {"p": f"dup_{tag}_%"})).scalar_one()
+        keys = (await conn.execute(text(
+            "SELECT count(DISTINCT write_key) FROM tool_call WHERE tool LIKE :p"),
+            {"p": f"dup_{tag}_%"})).scalar_one()
+    assert n == 3 and keys == 3

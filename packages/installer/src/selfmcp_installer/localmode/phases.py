@@ -1,5 +1,6 @@
 """Local mode phases: 1 "preflight" (Docker Desktop) and 4 "provision" (compose ``local``
-profile up, health check, canonical URL ``http://127.0.0.1:<port>/mcp``). Phase 3 "ssh"
+profile + the vaultd overlays up, health check, vaultd's own database role, canonical URL
+``http://127.0.0.1:<port>/mcp``). Phase 3 "ssh"
 is skipped by the contract (``LOCAL_SKIPS``)."""
 
 from __future__ import annotations
@@ -23,8 +24,10 @@ from selfmcp_installer.localmode.stack import (
     pick_port,
     port_free,
     repo_bundle,
+    vault_overlay_dir,
 )
 from selfmcp_installer.localmode.stack import app_image as resolve_image
+from selfmcp_installer.localmode.stack import vaultd_image as resolve_vaultd_image
 
 if TYPE_CHECKING:
     from selfmcp_installer.daemon import FlowContext
@@ -32,29 +35,39 @@ if TYPE_CHECKING:
 HEALTH_WAIT = 300.0
 
 
-def _image(ctx: FlowContext) -> str:
-    """``--app-image``, else the one this install already wrote to ``local.env`` (a
-    resumed daemon), else the release pin."""
-    if ctx.app_image:
-        return ctx.app_image
+def _kept(ctx: FlowContext, key: str) -> str | None:
     env = ctx.home.root / "local" / "local.env"
     if env.is_file():
         from selfmcp_installer.provision.render import parse_env
 
-        got = parse_env(env.read_text("utf-8")).get("SELFMCP_APP_IMAGE")
-        if got:
-            return got
-    return resolve_image(None)
+        return parse_env(env.read_text("utf-8")).get(key) or None
+    return None
+
+
+def _image(ctx: FlowContext) -> str:
+    """``--app-image``, else the one this install already wrote to ``local.env`` (a
+    resumed daemon), else the release pin."""
+    return ctx.app_image or _kept(ctx, "SELFMCP_APP_IMAGE") or resolve_image(None)
+
+
+def _vaultd_image(ctx: FlowContext) -> str:
+    """``--vaultd-image``, else the one in ``local.env``, else the release pin."""
+    return (ctx.vaultd_image or _kept(ctx, "SELFMCP_VAULTD_IMAGE")
+            or resolve_vaultd_image(None))
 
 
 def _stack(ctx: FlowContext, state: InstallState, docker: str = "docker") -> LocalStack:
     bundle = ctx.bundle_dir or repo_bundle()
     if bundle is None or not (bundle / "compose.yaml").is_file():
         raise PhaseFailed("the SelfMCP compose files are missing from this installer")
+    vault_dir = vault_overlay_dir(bundle)
+    if vault_dir is None:
+        raise PhaseFailed("the vault service compose files are missing from this installer")
     port = state.target.local_port or DEFAULT_PORT
     return LocalStack(host=ctx.host, state_dir=ctx.home.root / "local", bundle_dir=bundle,
-                      port=port, app_image=_image(ctx),
-                      docker=docker, project=ctx.extra.get("compose_project", PROJECT))
+                      port=port, app_image=_image(ctx), vaultd_image=_vaultd_image(ctx),
+                      vault_dir=vault_dir, docker=docker,
+                      project=ctx.extra.get("compose_project", PROJECT))
 
 
 class LocalPreflightPhase:
@@ -116,6 +129,8 @@ class LocalProvisionPhase:
                                 "open Docker Desktop, check the selfmcp containers, then "
                                 "press Retry")
             await asyncio.sleep(self.poll)
+        if await asyncio.to_thread(stack.ensure_vault_role):
+            ui.progress("the vault service now uses its own database role")
         ui.progress("SelfMCP is running on this computer")
         target = state.target.model_copy(update={"canonical_url": f"{stack.url}/mcp"})
         return state.touch(target=target)

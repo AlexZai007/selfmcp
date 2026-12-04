@@ -213,6 +213,12 @@ class SetupService:
         return bool(st.get("totp_confirmed") or not st.get("owner_via_setup"))
 
     def _finished(self, st: Mapping[str, Any]) -> bool:
+        """Callers know the owner exists. An owner this API did not make (admin CLI, a
+        server set up before M5) closes the owner setup from the start: otherwise any
+        fresh setup token could still pick the statistics and backup target and receive
+        the restic password (ADR 0072 #1, ADR 0073 #1)."""
+        if not st.get("owner_via_setup"):
+            return True
         return (self._totp_done(st) and st.get("statistics") is not None
                 and st.get("backup") is not None)
 

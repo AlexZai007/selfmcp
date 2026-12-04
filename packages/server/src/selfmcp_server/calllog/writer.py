@@ -3,6 +3,11 @@
 ``record()`` only appends to an in-memory buffer (O(1), no I/O). A background task
 flushes every ``flush_interval_s`` or as soon as ``batch_size`` rows are waiting. Every
 string field is scrubbed at flush time, before it reaches Postgres.
+
+Writes are idempotent (ADR 0073 #5): each row gets a ``write_key`` when it is recorded and
+keeps it while it waits; the insert skips a ``(ts, write_key)`` that is already stored. A
+batch that is re-queued because an error came after Postgres committed it (a lost commit
+reply, a cancel on the way out) is then not written twice.
 """
 
 from __future__ import annotations
@@ -10,13 +15,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import uuid
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import insert, select, text
+from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -51,9 +58,11 @@ def is_row_error(exc: BaseException) -> bool:
     return isinstance(state, str) and state[:2] in ("22", "23")
 
 
-def scrub_record(rec: CallRecord, scrubber: Scrubber) -> dict[str, Any]:
+def scrub_record(rec: CallRecord, scrubber: Scrubber,
+                 write_key: uuid.UUID | None = None) -> dict[str, Any]:
     """Scrubbed, Postgres-safe row: no NUL anywhere, model-chosen fields length-capped."""
     row = asdict(rec)
+    row["write_key"] = write_key
     for name in _STR_FIELDS:
         value = row.get(name)
         if isinstance(value, str):
@@ -63,6 +72,15 @@ def scrub_record(rec: CallRecord, scrubber: Scrubber) -> dict[str, Any]:
     if row["ts"].tzinfo is None:
         row["ts"] = row["ts"].replace(tzinfo=UTC)
     return row
+
+
+def _insert() -> Any:
+    """Insert that skips rows already written (same ``ts`` and ``write_key``)."""
+    return pg_insert(ToolCall).on_conflict_do_nothing(
+        index_elements=[ToolCall.ts, ToolCall.write_key])
+
+
+Pending = tuple[uuid.UUID, CallRecord]
 
 
 class PgCallLog:
@@ -76,7 +94,7 @@ class PgCallLog:
         self.batch_size = batch_size
         self.max_buffer = max_buffer
         self.scrubber = scrubber or default_scrubber
-        self._buf: deque[CallRecord] = deque()
+        self._buf: deque[Pending] = deque()
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._flush_lock = asyncio.Lock()
@@ -89,7 +107,7 @@ class PgCallLog:
         if len(self._buf) >= self.max_buffer:
             self._buf.popleft()
             self.dropped += 1
-        self._buf.append(rec)
+        self._buf.append((uuid.uuid4(), rec))
         if len(self._buf) >= self.batch_size:
             self._wake.set()
         if self._task is None:
@@ -156,9 +174,9 @@ class PgCallLog:
                 batch = [self._buf.popleft()
                          for _ in range(min(self.batch_size * 5, len(self._buf)))]
                 try:
-                    rows = [scrub_record(r, self.scrubber) for r in batch]
+                    rows = [scrub_record(r, self.scrubber, k) for k, r in batch]
                     async with self._engine().begin() as conn:
-                        await conn.execute(insert(ToolCall), rows)
+                        await conn.execute(_insert(), rows)
                 except Exception as exc:
                     if not is_row_error(exc):
                         self._buf.extendleft(reversed(batch))
@@ -174,12 +192,12 @@ class PgCallLog:
                 self.written += len(rows)
         return total
 
-    async def _insert_one_by_one(self, batch: list[CallRecord]) -> int:
+    async def _insert_one_by_one(self, batch: list[Pending]) -> int:
         written = 0
-        for i, rec in enumerate(batch):
+        for i, (key, rec) in enumerate(batch):
             try:
                 async with self._engine().begin() as conn:
-                    await conn.execute(insert(ToolCall), [scrub_record(rec, self.scrubber)])
+                    await conn.execute(_insert(), [scrub_record(rec, self.scrubber, key)])
             except Exception as exc:
                 if not is_row_error(exc):
                     self._buf.extendleft(reversed(batch[i:]))

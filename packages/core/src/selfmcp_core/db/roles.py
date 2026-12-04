@@ -6,7 +6,8 @@ selfmcp_core.db.roles migrate``) creates or updates the role and grants it SELEC
 UPDATE, DELETE on every table of the schema except vaultd's ``vault_*`` tables (ARCH §6.4:
 vaultd is their only reader) and read-only on ``alembic_version``. It never grants CREATE,
 TRUNCATE, REFERENCES or TRIGGER, and it re-runs cleanly: a new migration's tables get their
-grants on the next start. Nothing is dropped or deleted here.
+grants on the next start. TEMPORARY on the database is revoked from PUBLIC and from the
+role. Nothing is dropped or deleted here.
 
 The one schema change the app makes at run time, a monthly ``tool_call`` partition
 (``selfmcp_ensure_tool_call_partition``), runs with the owner's rights: the function is set
@@ -91,6 +92,14 @@ def ensure_app_role(owner_conninfo: str, password: str, *, role: str = APP_ROLE,
                 who, sql.Literal(verifier)))
             ns, db = conn.execute("SELECT current_schema(), current_database()").fetchone()
             conn.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                sql.Identifier(db), who))
+            # No temporary objects: a temp table or function in ``pg_temp`` is a place to
+            # shadow names for a SECURITY DEFINER caller and to stage data unseen. PUBLIC
+            # holds TEMPORARY by default, so it is taken from PUBLIC and from the role
+            # (ADR 0073 #4). The app never creates temporary objects.
+            conn.execute(sql.SQL("REVOKE TEMPORARY ON DATABASE {} FROM PUBLIC").format(
+                sql.Identifier(db)))
+            conn.execute(sql.SQL("REVOKE TEMPORARY ON DATABASE {} FROM {}").format(
                 sql.Identifier(db), who))
             conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
                 sql.Identifier(ns), who))

@@ -10,6 +10,8 @@ Interface: slot `calllog` = `PgCallLog` (`record()` non-blocking, batched 1 s / 
 Every string field is scrubbed (`selfmcp_core.scrub`) and made Postgres-safe (`pgsafe.py`:
 NUL replaced, `tool`/`error_code` capped at 200) before insert. A row Postgres still refuses
 (SQLSTATE 22/23) is dropped and counted (`rejected`); connection errors keep rows queued.
+Each row gets a `write_key` when recorded; the insert skips a stored `(ts, write_key)`, so
+a batch re-queued after its commit is not written twice (ADR 0073).
 Monthly `tool_call` partitions are created ahead at startup and daily.
 Settings: `SELFMCP_CALLLOG_*` (`settings.py`). With `SELFMCP_USE_FAKES=1` the fake is used.
 

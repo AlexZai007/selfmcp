@@ -48,7 +48,8 @@ def test_app_role_has_data_privileges_only(migrated_db_url, app_role):
         for stmt in ("SELECT * FROM vault_meta", "SELECT * FROM vault_slot",
                      "UPDATE alembic_version SET version_num = version_num",
                      "CREATE TABLE app_made (id int)", "TRUNCATE tool_call_default",
-                     "CREATE ROLE app_made_role", "CREATE SCHEMA app_made_schema"):
+                     "CREATE ROLE app_made_role", "CREATE SCHEMA app_made_schema",
+                     "CREATE TEMP TABLE app_made_temp (id int)"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 c.execute(stmt)
         missing = [t for (t,) in c.execute(
@@ -99,3 +100,23 @@ def test_vault_sequences_stay_closed_and_password_is_sent_hashed(migrated_db_url
         finally:
             admin.execute(sql.SQL("DROP TABLE {}").format(vault_t))
     assert roles.role_facts(url)["superuser"] is False  # the hashed password signs in
+
+
+def test_no_temporary_objects_for_the_app_or_public(migrated_db_url, app_role):
+    """ADR 0073 #4: TEMPORARY on the database is taken from PUBLIC and the app role."""
+    import psycopg
+
+    name, pw, url = app_role
+    roles.ensure_app_role(migrated_db_url, pw, role=name)
+    with psycopg.connect(migrated_db_url, autocommit=True) as admin:
+        assert not admin.execute(
+            "SELECT has_database_privilege(%s, current_database(), 'TEMPORARY')",
+            (name,)).fetchone()[0]
+        acl = admin.execute("SELECT coalesce(datacl::text, '') FROM pg_database WHERE "
+                            "datname = current_database()").fetchone()[0]
+        # PUBLIC's entry ("=...") holds no T (temporary) any more
+        public = [e for e in acl.strip("{}").split(",") if e.startswith("=")]
+        assert acl and all("T" not in e.split("/")[0] for e in public)
+    with psycopg.connect(url, autocommit=True) as c, \
+            pytest.raises(psycopg.errors.InsufficientPrivilege):
+        c.execute("CREATE TEMPORARY TABLE app_made_temp (id int)")

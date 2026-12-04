@@ -181,3 +181,25 @@ def test_local_env_keeps_password(tmp_path: Path) -> None:
     assert (state / "app.env").read_text() == "SELFMCP_LOG_LEVEL=DEBUG\n"  # never overwritten
     with pytest.raises(ValueError):
         write_local_env(state, port=0)
+
+
+def test_local_env_vaultd_is_opt_in_and_kept(tmp_path: Path) -> None:
+    """ADR 0073 #2: ``make local-up`` (no vaultd image) gets no vault keys; the installer's
+    Local mode gets the image and a kept role password, and the role URL once switched."""
+    state = tmp_path / ".local"
+    plain = render.parse_env(write_local_env(state, port=8123).read_text())
+    assert not [k for k in plain if "VAULTD" in k]
+    first = render.parse_env(write_local_env(state, port=8123,
+                                             vaultd_image="selfmcp-vaultd:t").read_text())
+    assert first["SELFMCP_VAULTD_IMAGE"] == "selfmcp-vaultd:t"
+    assert "SELFMCP_VAULTD_DATABASE_URL" not in first
+    switched = render.parse_env(write_local_env(
+        state, port=8123, vaultd_image="selfmcp-vaultd:t", vault_role=True).read_text())
+    pw = first["SELFMCP_VAULTD_DB_PASSWORD"]
+    assert switched["SELFMCP_VAULTD_DB_PASSWORD"] == pw
+    assert switched["SELFMCP_VAULTD_DATABASE_URL"] == render.vault_role_url(pw)
+    kept = render.parse_env(write_local_env(state, port=8123,
+                                            vaultd_image="selfmcp-vaultd:t").read_text())
+    assert kept == switched  # a re-run never switches vaultd back to the shared role
+    with pytest.raises(ValueError):
+        write_local_env(state, vaultd_image="not an image!")

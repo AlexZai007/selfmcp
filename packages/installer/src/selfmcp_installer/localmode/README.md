@@ -11,9 +11,11 @@ Interface:
   `NeedsUser` instruction; nothing is installed or changed.
 - `LocalPreflightPhase` ("preflight"), `LocalProvisionPhase` ("provision"):
   port pick (default 8765, next free), `~/.selfmcp/local/local.env` (owner-only, kept),
-  `docker compose -p selfmcp ... up -d --remove-orphans`, `/healthz` wait, canonical URL.
-  Phase 3 "ssh" is skipped by the contract. Bundle: `selfmcp_installer/_deploy` in the
-  wheel, else `deploy/` of a checkout; image: `--app-image` / `local.env` / release pin.
+  `docker compose -p selfmcp ... up -d --remove-orphans` with the vaultd overlays,
+  `/healthz` wait, vault tables to vaultd's own role (`ensure_vault_role`, ADR 0073),
+  canonical URL. Phase 3 "ssh" is skipped by the contract. Bundle: `_deploy` in the
+  wheel, else `deploy/` + `packages/vaultd` of a checkout; images: `--app-image` /
+  `--vaultd-image`, else `local.env`, else the release pin.
 - `LocalSetupToken`: the owner-setup token via `docker compose exec -T app selfmcp admin
   setup-token` (memory only). `local_phases(ctx)` wires it into `FlowContext`.
 - Docker volumes are never removed by the installer.

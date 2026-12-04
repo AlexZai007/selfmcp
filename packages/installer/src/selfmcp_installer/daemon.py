@@ -457,6 +457,7 @@ class FlowContext:
     reset_host_key: bool = False
     bundle_dir: Path | None = None  # compose files (cloud upload / local compose)
     app_image: str | None = None
+    vaultd_image: str | None = None  # Local mode (ADR 0073 #2)
     server_state: ServerStateStore | None = None
     setup_token: SetupTokenSource | None = None
     kit: KitMemory = field(default_factory=KitMemory)
@@ -738,6 +739,7 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     p.add_argument("--reset-host-key", action="store_true")
     p.add_argument("--bundle-dir", type=Path)
     p.add_argument("--app-image")
+    p.add_argument("--vaultd-image")
     p.add_argument("--no-browser", action="store_true")
     return p.parse_args(argv)
 
@@ -782,7 +784,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ctx = FlowContext(host=host, home=home, installer_version=installer_version(),
                       ssh_password=password, ssh_key_path=a.ssh_key,
                       reset_host_key=a.reset_host_key, bundle_dir=a.bundle_dir,
-                      app_image=a.app_image)
+                      app_image=a.app_image, vaultd_image=a.vaultd_image)
     home.write_pid(os.getpid())
     try:
         asyncio.run(serve(ctx, open_browser=not a.no_browser))

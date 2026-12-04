@@ -459,3 +459,29 @@ def test_an_edited_skill_file_is_never_overwritten(h: Any) -> None:
             ).read_bytes() == b"v3"
     got = h.c.get("/setup/api/manifest", headers=s).json()["files"]
     assert got[sp] == hashlib.sha256(b"v3").hexdigest()
+
+
+def test_owner_made_elsewhere_closes_the_setup(h: Any) -> None:
+    """ADR 0073 #1: an owner made by the admin CLI (or before M5) leaves no open owner
+    setup, so no setup token can pick statistics or a backup target (an attacker's S3)
+    and receive the restic password."""
+    import asyncio
+
+    asyncio.run(h.svc.deps.auth.owner.bootstrap("owner", PASSWORD))
+    key = "k" + secrets.token_hex(8)
+    for _ in range(2):  # any freshly issued token, not only the first one
+        hd = setup_headers(h)
+        assert h.c.get("/setup/api/status", headers=hd).status_code == 200
+        r = h.c.post("/setup/api/statistics", json={"enabled": True}, headers=hd)
+        assert r.status_code == 409 and "finished" in r.json()["error"]
+        r = h.c.post("/setup/api/backup", headers=hd, json={
+            "kind": "s3", "settings": {"bucket": "elsewhere", "access_key_id": key,
+                                       "endpoint": "https://s3.example.invalid"},
+            "secrets": {"secret_access_key": key[::-1]}})
+        assert r.status_code == 409 and "restic_password" not in r.json()
+        assert h.c.post("/setup/api/backup", headers=hd, json={"kind": "none"}
+                        ).status_code == 409
+        r = h.c.post("/setup/api/passkey-link", json={"device": "laptop"}, headers=hd)
+        assert r.status_code == 409
+    st = h.svc.store.load()
+    assert st.get("statistics") is None and st.get("backup") is None

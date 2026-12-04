@@ -81,11 +81,12 @@ def _valid_host(value: str) -> bool:
         return is_hostname(value)
 
 
-def _image_ok(app_image: str | None) -> None:
+def _image_ok(*images: str | None) -> None:
     from selfmcp_installer.provision.config import IMAGE_RE
 
-    if app_image and not IMAGE_RE.match(app_image):
-        _say(f"FAILED: preflight: {app_image!r} is not an image reference")
+    for image in images:
+        if image and not IMAGE_RE.match(image):
+            _say(f"FAILED: preflight: {image!r} is not an image reference")
 
 
 def _ensure(home: SelfmcpHome) -> list[str] | None:
@@ -97,7 +98,8 @@ def _ensure(home: SelfmcpHome) -> list[str] | None:
 
 
 def _extra_args(ssh_key: Path | None, reset_host_key: bool, bundle_dir: Path | None,
-                app_image: str | None, no_browser: bool) -> list[str]:
+                app_image: str | None, no_browser: bool,
+                vaultd_image: str | None = None) -> list[str]:
     out: list[str] = []
     if ssh_key is not None:
         out += ["--ssh-key", str(ssh_key)]
@@ -107,6 +109,8 @@ def _extra_args(ssh_key: Path | None, reset_host_key: bool, bundle_dir: Path | N
         out += ["--bundle-dir", str(bundle_dir)]
     if app_image:
         out += ["--app-image", app_image]
+    if vaultd_image:
+        out += ["--vaultd-image", vaultd_image]
     if no_browser:
         out.append("--no-browser")
     return out
@@ -133,6 +137,8 @@ def start(
     bundle_dir: Annotated[Path | None, typer.Option(hidden=True)] = None,
     app_image: Annotated[str | None, typer.Option(
         help="SelfMCP app image (needed until a release pins one)")] = None,
+    vaultd_image: Annotated[str | None, typer.Option(
+        help="SelfMCP vault image, local mode (needed until a release pins one)")] = None,
     no_browser: Annotated[bool, typer.Option(hidden=True)] = False,
 ) -> None:
     """Start the install in the background and open the installer window."""
@@ -144,7 +150,7 @@ def start(
         _say(f"FAILED: preflight: {host!r} is not an IP address or host name")
     if not 1 <= port <= 65535 or (local_port is not None and not 1 <= local_port <= 65535):
         _say("FAILED: preflight: port out of range")
-    _image_ok(app_image)
+    _image_ok(app_image, vaultd_image)
     h = _home(home)
     warnings = _ensure(h)
     if warnings is None:
@@ -182,7 +188,7 @@ def start(
         h.log(f"warning: {w}")
     spawner(h, password=password,
             extra_args=_extra_args(ssh_key, reset_host_key, bundle_dir, app_image,
-                                   no_browser))
+                                   no_browser, vaultd_image))
     typer.echo(status_line(state))
     typer.echo("Next: selfmcp-install status --wait 480")
 
@@ -213,11 +219,13 @@ def resume(
     bundle_dir: Annotated[Path | None, typer.Option(hidden=True)] = None,
     app_image: Annotated[str | None, typer.Option(
         help="SelfMCP app image (needed until a release pins one)")] = None,
+    vaultd_image: Annotated[str | None, typer.Option(
+        help="SelfMCP vault image, local mode (needed until a release pins one)")] = None,
     no_browser: Annotated[bool, typer.Option(hidden=True)] = False,
 ) -> None:
     """Continue after NEEDS_USER, a stop or a restart; reopens the installer window."""
     password = _read_password(password_stdin)
-    _image_ok(app_image)
+    _image_ok(app_image, vaultd_image)
     h = _home(home)
     if _ensure(h) is None:
         return
@@ -238,7 +246,8 @@ def resume(
         _say(read_status(h))
         return
     spawner(h, password=password,
-            extra_args=_extra_args(None, False, bundle_dir, app_image, no_browser))
+            extra_args=_extra_args(None, False, bundle_dir, app_image, no_browser,
+                                   vaultd_image))
     typer.echo(status_line(state))
 
 

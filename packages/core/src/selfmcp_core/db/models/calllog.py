@@ -28,6 +28,8 @@ class ToolCall(Base):
         Index("ix_tool_call_ts", "ts"),
         Index("ix_tool_call_tool_ts", "tool", "ts"),
         Index("ix_tool_call_client_connection_id_ts", "client_connection_id", "ts"),
+        # the writer's idempotency key (ADR 0073 #5); holds ``ts``, the partition key
+        Index("ux_tool_call_ts_write_key", "ts", "write_key", unique=True),
         {"postgresql_partition_by": "RANGE (ts)"},
     )
 
@@ -58,3 +60,5 @@ class ToolCall(Base):
     device_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # ADR 0004
     principal_id: Mapped[str | None] = mapped_column(Text)  # v3 (F8); NULL = M1 row
     client_verified: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    # set once per row by the call-log writer; NULL on rows from before 0009
+    write_key: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))

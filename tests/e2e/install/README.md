@@ -18,8 +18,8 @@ Interface:
   phases 5-13 over HTTPS against its real `/setup/api` (setup token from
   `selfmcp admin setup-token`, TOTP sign-in, real MCP `status` calls) (ADR 0071).
 - `test_install_local.py` (`SELFMCP_E2E_LOCAL=1`) — `start --local` on this machine's
-  Docker under project `selfmcp-e2elocal`, then phases 5-13 on the macOS synthetic home
-  against the in-memory installer API; containers stopped at the end, volumes kept.
+  Docker with vaultd (project `selfmcp-e2elocal-<run id>`), then phases 5-13 against that
+  stack's real `/setup/api` (ADR 0073); containers and network removed, volumes kept.
 
 How to test: `make e2e-install FIXTURE=macos|windows` (= `e2e-install-flow`, the whole
 daemon flow on that home in a python:3.12 container, + `e2e-install-provision`);

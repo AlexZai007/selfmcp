@@ -27,4 +27,4 @@ def test_tool_call_partitioned_and_argless():
 
 
 def test_single_linear_head():
-    assert migrate.heads(Settings()) == ["0008_m4_catalog_holds"]
+    assert migrate.heads(Settings()) == ["0009_m5_tool_call_write_key"]

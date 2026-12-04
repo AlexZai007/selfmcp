@@ -33,20 +33,32 @@ GB = 1024**3
 def bundle(tmp_path: Path) -> Path:
     b = tmp_path / "bundle"
     b.mkdir(exist_ok=True)
-    (b / "compose.yaml").write_text("services: {}\n")
+    for name in ("compose.yaml", "compose.vaultd.yaml", "compose.peers.yaml"):
+        (b / name).write_text("services: {}\n")
     return b
 
 
 def docker_runner(token: str = "", up_rc: int = 0) -> FakeRunner:
+    # the vault tables belong to the owner until db-role ran, then to vaultd's role
+    owner = ["selfmcp"]
+
+    def compose(argv: list[str]) -> Completed:
+        if "setup-token" in argv:
+            return Completed(0, token.encode() + b"\n")
+        if "psql" in argv:
+            return Completed(0, owner[0].encode() + b"\n")
+        if "/bin/sh" in argv:  # selfmcp-vaultd db-role
+            owner[0] = "selfmcp_vault"
+            return Completed(0)
+        return Completed(up_rc, b"", b"pull access denied\n")
+
     info = {"OSType": "linux", "OperatingSystem": "Docker Desktop", "MemTotal": 8 * GB,
             "ServerVersion": "28.3.0", "KernelVersion": "x-microsoft-standard-WSL2"}
     return FakeRunner({
         ("docker", "info"): Completed(0, json.dumps(info).encode()),
         ("docker", "compose", "version"): Completed(0, b"2.39.1"),
         ("wsl", "--status"): Completed(0, b"Default Version: 2"),
-        ("docker", "compose", "-p"): lambda argv: (
-            Completed(0, token.encode() + b"\n") if "setup-token" in argv
-            else Completed(up_rc, b"", b"pull access denied\n")),
+        ("docker", "compose", "-p"): compose,
     })
 
 
@@ -68,6 +80,7 @@ def make_ctx(tmp_path: Path, r: FakeRunner, *, kind: str = "macos",
     home = SelfmcpHome(home.root, free_host)
     return FlowContext(host=free_host, home=home, installer_version="0",
                        bundle_dir=bundle(tmp_path), app_image="selfmcp-app:test",
+                       vaultd_image="selfmcp-vaultd:test",
                        extra={"http_get": http_get, "port_free": lambda p: p != 8765,
                               **extra})
 
@@ -234,3 +247,50 @@ async def test_resumed_daemon_reuses_the_image_from_local_env(tmp_path: Path) ->
     ctx.app_image = None  # a new daemon started by `resume` without --app-image
     out = await step(LocalProvisionPhase(ctx, wait=0.05, poll=0.01), st, FakeWizard())
     assert out.phases["provision"].status == "done"
+
+
+async def test_local_stack_runs_vaultd_with_its_own_role(tmp_path: Path) -> None:
+    """ADR 0073 #2: the vaultd overlays are part of the Local stack; once the app migrated,
+    the vault tables go to vaultd's own role (owner URL on stdin, never an argument),
+    vaultd is recreated with it and waited for; a second run changes nothing."""
+    r = docker_runner()
+    ctx = make_ctx(tmp_path, r)
+    st = new_state(mode="local").touch(target=new_state(mode="local").target.model_copy(
+        update={"local_port": 8766}))
+    out = await step(LocalProvisionPhase(ctx, wait=0.05, poll=0.01), st, FakeWizard())
+    assert out.phases["provision"].status == "done", out.phases["provision"].message
+    up = next(a for a in r.argvs("docker") if "--remove-orphans" in a)
+    files = [up[i + 1] for i, a in enumerate(up) if a == "-f"]
+    assert [Path(f).name for f in files] == ["compose.yaml", "compose.vaultd.yaml",
+                                             "compose.peers.yaml"]
+    env = (ctx.home.root / "local" / "local.env").read_text()
+    from selfmcp_installer.provision.render import parse_env
+
+    vals = parse_env(env)
+    assert vals["SELFMCP_VAULTD_IMAGE"] == "selfmcp-vaultd:test"
+    assert vals["SELFMCP_VAULTD_DATABASE_URL"].startswith("postgresql://selfmcp_vault:")
+    assert vals["SELFMCP_VAULTD_DB_PASSWORD"] not in (vals["POSTGRES_PASSWORD"],
+                                                     vals["SELFMCP_APP_DB_PASSWORD"])
+    role = [(a, i) for a, i in r.calls if "/bin/sh" in a]
+    assert len(role) == 1
+    _argv, stdin = role[0]
+    assert stdin is not None and vals["POSTGRES_PASSWORD"].encode() in stdin
+    assert not any(vals["POSTGRES_PASSWORD"] in part for cmd, _ in r.calls for part in cmd)
+    assert any(a[-4:] == ["up", "-d", "--wait", "vaultd"] for a in r.argvs("docker"))
+    n = len(r.calls)
+    again = await step(LocalProvisionPhase(ctx, wait=0.05, poll=0.01), st, FakeWizard())
+    assert again.phases["provision"].status == "done"
+    assert not [a for a, _ in r.calls[n:] if "/bin/sh" in a]
+    assert parse_env((ctx.home.root / "local" / "local.env").read_text()) == vals
+
+
+async def test_no_vaultd_image_is_needs_user(tmp_path: Path) -> None:
+    r = docker_runner()
+    ctx = make_ctx(tmp_path, r)
+    ctx.vaultd_image = None
+    st = new_state(mode="local").touch(target=new_state(mode="local").target.model_copy(
+        update={"local_port": 8766}))
+    out = await step(LocalProvisionPhase(ctx, wait=0.05, poll=0.01), st, FakeWizard())
+    assert out.phases["provision"].status == "needs_user"
+    assert "--vaultd-image" in (out.phases["provision"].message or "")
+    assert not [a for a in r.argvs("docker") if "up" in a]

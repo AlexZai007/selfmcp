@@ -3,11 +3,13 @@
 # the in-memory installer API and against the real /setup/api routes of an in-process app;
 # then a fresh fake VPS: provisioning, and the whole install over HTTPS against the stack
 # it deployed (mk/provision.mk).
-# `e2e-install-local`: Local mode on this machine's Docker under its own project
-# (selfmcp-e2elocal); containers are stopped afterwards, volumes are kept.
+# `e2e-install-local`: Local mode on this machine's Docker (with vaultd) under its own
+# project per run (selfmcp-e2elocal-<id>), the whole install against the real /setup/api;
+# its containers and network are removed afterwards, volumes are kept (ADR 0073 #2).
 FIXTURE ?= macos
 E2E_LINUX_IMAGE ?= python:3.12-bookworm
 E2E_LOCAL_APP_IMAGE ?= selfmcp-app:e2elocal
+E2E_LOCAL_VAULTD_IMAGE ?= selfmcp-vaultd:e2elocal
 E2E_LOCAL_PROJECT ?= selfmcp-e2elocal
 E2E_UV_VERSION := $(shell $(UV) --version 2>/dev/null | awk '{print $$2}')
 
@@ -30,7 +32,9 @@ e2e-install-flow: ## M5: daemon phases on the FIXTURE synthetic home (Linux cont
 			  packages/installer/tests/filter packages/installer/tests/home \
 			  -q -p no:cacheprovider"
 
-e2e-install-local: ## M5 Local mode: real Docker preflight + compose `local` profile, then the whole flow
+e2e-install-local: ## M5 Local mode: real Docker preflight + `local` profile with vaultd, then the whole flow against the real /setup/api
 	docker build -q -f deploy/images/app.Dockerfile -t $(E2E_LOCAL_APP_IMAGE) .
-	SELFMCP_E2E_LOCAL=1 SELFMCP_APP_IMAGE=$(E2E_LOCAL_APP_IMAGE) E2E_LOCAL_PROJECT=$(E2E_LOCAL_PROJECT) $(UV) run pytest \
+	docker build -q -f packages/vaultd/Dockerfile -t $(E2E_LOCAL_VAULTD_IMAGE) .
+	SELFMCP_E2E_LOCAL=1 SELFMCP_APP_IMAGE=$(E2E_LOCAL_APP_IMAGE) SELFMCP_VAULTD_IMAGE=$(E2E_LOCAL_VAULTD_IMAGE) \
+	E2E_LOCAL_PROJECT=$(E2E_LOCAL_PROJECT) $(UV) run pytest \
 		tests/e2e/install/test_install_local.py -q -s -p no:cacheprovider
