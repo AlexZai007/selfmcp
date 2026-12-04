@@ -77,7 +77,7 @@ the workstreams' notes as "taken". The DBRole review left seven minor findings o
 | `make fakevps-e2e` (second bed `selfmcp-fakevps-m5fin`, own ports and state, fresh volumes) | 15 passed, 329 s: no regression |
 | `make dist-check` | wheels byte-identical over two builds; no untracked file in the wheel; package data found from the install |
 | `make ci-local` | lint, mypy (438 files), licences, static, db check, unit native 3828 passed / 9 skipped, unit Linux 3807 / 30 skipped, tg 81 passed: green; integration 120 passed / 1 skipped on its own re-run (see below); Windows not run (B1/B7) |
-| gitleaks v8.30.1 `git` over full history (after the commit) | GITLEAKS |
+| gitleaks v8.30.1 `git` over full history (after commit ffc10ad) | no leaks, 40 commits |
 
 Flakes met on the way (none in M5 code):
 - `orchestrator/tests/test_engine.py::test_host_firewall_ack_gates_start_and_covers_installs`
