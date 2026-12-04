@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import hmac
+import os
 import secrets
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -271,6 +272,7 @@ class FakeVaultState:
     decrypts: list[tuple[str, str]] = field(default_factory=list)  # (item, field)
     available: bool = True
     scrubber: Scrubber | None = None
+    server_key: bytes = field(default_factory=lambda: os.urandom(32))
 
 
 def _rpc[**P, R](fn: Callable[Concatenate[FakeVault, P], Coroutine[Any, Any, R]]
@@ -774,6 +776,27 @@ class FakeVault:
         if not data.startswith(tag):
             raise VaultError("cannot unseal")
         return bytes(b ^ 0x5A for b in data[len(tag):])
+
+    # ---- backups (ADR 0078): not encryption, just the shapes and the rules
+    @_rpc
+    async def wrap_server_key(self, app_keys: Mapping[str, bytes]) -> bytes:
+        import json as _json
+
+        body = {"vault": self.state.recovery, "vaultd": self.state.server_key.hex(),
+                "app": {k: v.hex() for k, v in app_keys.items()}}
+        return b"fskw1" + _json.dumps(body, sort_keys=True).encode()
+
+    @_rpc
+    async def unwrap_server_key(self, wrapped: bytes) -> dict[str, bytes]:
+        import json as _json
+
+        if not wrapped.startswith(b"fskw1"):
+            raise VaultInvalidParams("not a wrapped server key")
+        body = _json.loads(wrapped[5:])
+        if body["vault"] != self.state.recovery:
+            raise VaultBadCredentials("the wrapped key belongs to another vault")
+        self.state.server_key = bytes.fromhex(body["vaultd"])
+        return {k: bytes.fromhex(v) for k, v in body["app"].items()}
 
 
 # ------------------------------------------------------------------ inbox, taint, sessions

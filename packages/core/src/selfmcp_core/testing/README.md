@@ -14,10 +14,10 @@ Interface (`selfmcp_core.testing.fakes`):
   (`sign(challenge, uv=)`, `approvals.approve(...)`), `fake_totp`, `FakeVault`
   (`.unlocked()`, `.as_role("worker")`, relock by `Clock`), `FakeInbox`, `FakeTaint`,
   `FakePanelSessions`; `browser.py`: `passkey_page(url)` = Chromium + virtual authenticator
-- M4 (`m4_fakes.py`, ADR 0050): `FakeCuratedCatalog` + `curated_entry()`, `FakeRegistrySource`,
-  `FakeRegistrySnapshots`, `FakeEffectsReview`, `FakeAnnotations`, `FakeEmbedder`,
-  `FakeTagger` (no paid calls), `FakeSkillStore`, `FakeProfileStore`, `FakeFileStore`,
-  `FakePreReceive`, `FakeScaffold` + `FakeSandbox`, `FakeImageBuilder`
+- M4 (`m4_fakes.py`, ADR 0050): curated catalog, registry, effects review, annotations,
+  embedder, tagger (no paid calls), skills, profile, files, pre-receive, scaffold, builder
+- M6 (`m6_fakes.py`, ADR 0074): release feed/signature (keyed hash), updater ports, restic,
+  pg_dump, statistics collector
 - factories: `principal(...)` (`kind="guest"` → `guest:<uuid>` + space/link ids,
   `client_verified=`), `guest(...)`, `call_context(..., device=)`, `tool_def(...)`
 - `FakeServices.build()` — all of the above wired together

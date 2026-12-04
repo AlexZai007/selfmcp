@@ -126,9 +126,10 @@ def totp_token(code: str, action: ApprovalAction, target: ApprovalTarget | str, 
 
 
 def make_engine(*, store: Store | None = None, clock: Clock = system_clock,
-                server_key: bytes | None = None, rp: RelyingParty = TEST_RP) -> Engine:
+                server_key: bytes | None = None, rp: RelyingParty = TEST_RP,
+                key_writer: Callable[[bytes], None] | None = None) -> Engine:
     return Engine(store or MemoryStore(), server_key or os.urandom(32), clock=clock,
-                  kdf=FAST_KDF, rp=rp)
+                  kdf=FAST_KDF, rp=rp, key_writer=key_writer)
 
 
 @contextlib.asynccontextmanager

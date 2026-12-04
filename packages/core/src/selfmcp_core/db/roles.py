@@ -171,7 +171,9 @@ def role_facts(conninfo: str) -> dict[str, Any]:
 def main(argv: list[str], env: dict[str, str]) -> int:
     """``python -m selfmcp_core.db.roles migrate|grant``.
 
-    ``migrate``: Alembic upgrade to head, then the grants. ``grant``: only the grants.
+    ``migrate``: Alembic upgrade to head (skipped when the database is at a newer
+    revision than this code knows: a rolled-back update), then the grants. ``grant``:
+    only the grants.
     The owner's URL is ``SELFMCP_DATABASE_URL``; the app role's password is
     ``SELFMCP_APP_DB_PASSWORD`` (environment only, never an argument)."""
     if len(argv) != 1 or argv[0] not in ("migrate", "grant"):
@@ -187,8 +189,13 @@ def main(argv: list[str], env: dict[str, str]) -> int:
     if argv[0] == "migrate":
         from selfmcp_core.db import migrate
 
-        migrate.upgrade(settings)
-        print("database at head")
+        newer = migrate.unknown_revision(settings)
+        if newer is not None:
+            # a rolled-back update left a newer (expand-only) schema: run on it as is
+            print(f"database is at {newer}, newer than this version: left as is")
+        else:
+            migrate.upgrade(settings)
+            print("database at head")
     try:
         report = ensure_app_role(settings.libpq_conninfo(), password,
                                  role=env.get("SELFMCP_APP_DB_ROLE") or APP_ROLE)

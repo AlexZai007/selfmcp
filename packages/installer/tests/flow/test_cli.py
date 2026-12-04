@@ -262,9 +262,13 @@ def test_rollback_refused_while_clients_phase_runs(env: dict[str, Any]) -> None:
     assert r.exit_code == 1 and "changing the AI apps right now" in r.output
 
 
-def test_restore_is_a_placeholder(env: dict[str, Any]) -> None:
+def test_restore_refuses_without_a_source_or_unlock_secret(env: dict[str, Any]) -> None:
     r = runner.invoke(cli.app, ["restore", "--host", "203.0.113.10"])
-    assert r.exit_code == 2 and "Nothing was changed" in r.output
+    assert r.exit_code == 1 and "--from" in r.output
+    r = runner.invoke(cli.app, ["restore", "--host", "203.0.113.10", "--from",
+                                "s3:https://s3.example.org/b/selfmcp"],
+                      input='{"restic_password": "x"}')
+    assert r.exit_code == 1 and "Nothing was changed" in r.output
 
 
 def test_version(env: dict[str, Any]) -> None:

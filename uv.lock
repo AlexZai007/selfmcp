@@ -14,6 +14,8 @@ members = [
     "selfmcp-installer",
     "selfmcp-orchestrator",
     "selfmcp-server",
+    "selfmcp-telemetry-relay",
+    "selfmcp-updater",
     "selfmcp-vaultd",
     "selfmcp-workspace",
 ]
@@ -2107,6 +2109,46 @@ requires-dist = [
 ]
 
 [[package]]
+name = "selfmcp-telemetry-relay"
+version = "0.1.0.dev0"
+source = { editable = "packages/telemetry-relay" }
+dependencies = [
+    { name = "httpx" },
+    { name = "selfmcp-core" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "selfmcp-core", editable = "packages/core" },
+    { name = "starlette", specifier = ">=0.48" },
+    { name = "uvicorn", specifier = ">=0.35" },
+]
+
+[[package]]
+name = "selfmcp-updater"
+version = "0.1.0.dev0"
+source = { editable = "packages/updater" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pynacl" },
+    { name = "selfmcp-core" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "pynacl", specifier = ">=1.5" },
+    { name = "selfmcp-core", editable = "packages/core" },
+    { name = "starlette", specifier = ">=0.48" },
+    { name = "uvicorn", specifier = ">=0.35" },
+]
+
+[[package]]
 name = "selfmcp-vaultd"
 version = "0.1.0.dev0"
 source = { editable = "packages/vaultd" }
@@ -2147,6 +2189,8 @@ dependencies = [
     { name = "selfmcp-installer" },
     { name = "selfmcp-orchestrator" },
     { name = "selfmcp-server" },
+    { name = "selfmcp-telemetry-relay" },
+    { name = "selfmcp-updater" },
     { name = "selfmcp-vaultd" },
 ]
 
@@ -2179,6 +2223,8 @@ requires-dist = [
     { name = "selfmcp-installer", editable = "packages/installer" },
     { name = "selfmcp-orchestrator", editable = "packages/orchestrator" },
     { name = "selfmcp-server", editable = "packages/server" },
+    { name = "selfmcp-telemetry-relay", editable = "packages/telemetry-relay" },
+    { name = "selfmcp-updater", editable = "packages/updater" },
     { name = "selfmcp-vaultd", editable = "packages/vaultd" },
 ]
 

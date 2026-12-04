@@ -146,7 +146,8 @@ services:
     # container only to open docker.sock (owner rw) and write the runner firewall files on
     # the host; no capabilities. Runners, networks, the egress proxy and its policy volume
     # are created by it through the allow-listed API, never by compose.
-    image: ${SELFMCP_APP_IMAGE:-selfmcp-app:dev}
+    # its own variable so a release can pin it (ADR 0076); the app image by default
+    image: ${SELFMCP_ORCHESTRATOR_IMAGE:-${SELFMCP_APP_IMAGE:-selfmcp-app:dev}}
     profiles: [connectors]
     restart: unless-stopped
     logging: *logging

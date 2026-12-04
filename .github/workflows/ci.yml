@@ -95,6 +95,9 @@ jobs:
       # exit code 5 = no M5 integration test collected yet (foundation only).
       - name: integrated M5 tests
         run: uv run pytest tests/integration -q -m m5 || test $? -eq 5
+      # M6 (ADR 0074): exit code 5 = no M6 integration test collected yet (foundation only).
+      - name: integrated M6 tests
+        run: uv run pytest tests/integration -q -m m6 || test $? -eq 5
 
   # M5 acceptance (ADR 0067): the whole install on both synthetic homes, provisioning on a
   # fresh fake VPS, Local mode on the runner's Docker. Never run on GitHub yet (B1).

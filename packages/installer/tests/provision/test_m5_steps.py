@@ -283,3 +283,63 @@ async def test_new_caddyfile_restarts_a_running_caddy(cfg_data: dict[str, Any]) 
     r.commands.clear()
     await st.deploy_files(ctx)  # nothing new
     assert (await st.compose_up(ctx)).status == "ok" and not r.ran("restart caddy")
+
+
+# ---------------------------------------------------------------- backup job (ADR 0078)
+async def test_backup_job_only_with_a_backup_image(cfg_data: dict[str, Any]) -> None:
+    r = FakeRemote()
+    res_ = await st.backup_job(ctx_for(cfg_data, r))
+    assert res_.status == "ok" and not r.files and "not scheduled" in res_.detail
+    ctx = ctx_for(cfg_data, r, images={"backup": {"ref": "selfmcp-backup:test"}},
+                  deploy_dir="/srv/selfmcp")
+    r.on(r"is-enabled", 1)
+    assert (await st.backup_job(ctx)).status == "changed"
+    assert r.files["/usr/local/sbin/selfmcp-backup"].startswith(b"#!/bin/sh")
+    unit = r.files["/etc/systemd/system/selfmcp-backup.service"].decode()
+    assert "Environment=SELFMCP_DEPLOY_DIR=/srv/selfmcp\n" in unit
+    assert "OnCalendar" in r.files["/etc/systemd/system/selfmcp-backup.timer"].decode()
+    assert r.ran("systemctl enable --now selfmcp-backup.timer selfmcp-backup-check.timer")
+    env = render.render_compose_env(ctx.cfg, {}, public_url="https://selfmcp.test")
+    assert "SELFMCP_BACKUP_IMAGE=selfmcp-backup:test" in env
+    written, _ = await st.write_deploy_files(ctx)
+    assert "compose.backup.yaml" in written
+    r.on(r"is-enabled", 0)
+    n = len(r.commands)
+    assert (await st.backup_job(ctx)).status == "ok"  # nothing new to do
+    assert not any("enable --now" in c for c in r.commands[n:])
+
+
+# ---------------------------------------------------------------- updater wiring (ADR 0082)
+async def test_updater_overlay_token_and_feed_only_with_an_updater_image(
+        cfg_data: dict[str, Any]) -> None:
+    r = FakeRemote()
+    plain = ctx_for(cfg_data, r)
+    env = render.render_compose_env(plain.cfg, {}, public_url="https://selfmcp.test")
+    assert "SELFMCP_UPDATER" not in env and "compose.updater.yaml" not in env
+    written, _ = await st.write_deploy_files(plain)
+    assert "compose.ops.yaml" in written and "compose.updater.yaml" not in written
+
+    r = FakeRemote()
+    ctx = ctx_for(cfg_data, r, images={"updater": {"ref": "selfmcp-updater:test"}},
+                  deploy_dir="/srv/selfmcp", updater_feed="https://feed.example/stable")
+    first = render.parse_env(render.render_compose_env(ctx.cfg, {}))
+    assert first["SELFMCP_UPDATER_IMAGE"] == "selfmcp-updater:test"
+    assert first["SELFMCP_UPDATER_FEED"] == "https://feed.example/stable"
+    assert first["SELFMCP_STACK_DIR"] == "/srv/selfmcp"
+    assert "compose.updater.yaml" in first["COMPOSE_FILE"].split(":")
+    token = first["SELFMCP_UPDATER_TOKEN"]
+    assert len(token) >= 32
+    again = render.parse_env(render.render_compose_env(ctx.cfg, first))
+    assert again["SELFMCP_UPDATER_TOKEN"] == token  # generated once, then kept
+    written, _ = await st.write_deploy_files(ctx)
+    assert {"compose.updater.yaml", "compose.ops.yaml"} <= set(written)
+
+
+def test_updater_feed_rules(cfg_data: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="needs an updater image"):
+        ProvisionConfig.model_validate({**cfg_data, "updater_feed": "https://f.example"})
+    with pytest.raises(ValueError, match="https"):
+        ProvisionConfig.model_validate({
+            **cfg_data, "env": "prod", "updater_feed": "http://f.example",
+            "images": {**cfg_data.get("images", {}),
+                       "updater": {"ref": "selfmcp-updater:test"}}})

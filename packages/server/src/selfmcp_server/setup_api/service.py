@@ -397,8 +397,9 @@ class SetupService:
             raise SetupError(409, "a backup target is already set on this server; change "
                              "it in your panel")
         await self._maybe_close()
-        return {"ok": True, "message": "saved; the first backup runs when the backup "
-                "service is installed", "restic_password": restic}
+        return {"ok": True, "message": "saved; the nightly backup job sends the first "
+                "backup, and local cleanup stays off until one has succeeded",
+                "restic_password": restic}
 
     async def rotate_recovery(self, password: str, ip: str) -> str:
         await self.check_password(password, ip)

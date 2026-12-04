@@ -19,7 +19,11 @@ Interface (import from `selfmcp_core.contracts`):
   `Tagger`, `check_tag_result`), `skills` (skills rule + `ProfileStore`,
   `extract_summary`), `files` (`FileStore`, signed URLs), `notes_git` (pre-receive rules),
   `scaffold` (`SCAFFOLD_TOOLS`, limits, validators, OCI/build/launcher rules)
+- M6 `releases` (`release.json`, minisign formats, `decide`, apply window, `KeyRing`),
+  `updater` (phases, `advance`, `rollback_plan`, maintenance, health gate, state, ports),
+  `backups` (targets, sources, retention, `RESTORE_ORDER`), `bundle` (export archive
+  format, table policy), `stats` (payload schema, buckets, relay check, send rule)
 
-Decisions: ADR 0003 (M1), 0022 (M2a), 0040 (M3), 0050 (M4). Changing a contract = foundation
+Decisions: ADR 0003 (M1), 0022 (M2a), 0040 (M3), 0050 (M4), 0074 (M6). Changing a contract = foundation
 change.
 Test: `uv run pytest packages/core/tests/test_contracts.py packages/core/tests/contracts -q`.

@@ -1,0 +1,42 @@
+# The updater (ARCH §14.1, ADR 0074, ADR 0076), an overlay on compose.yaml:
+#   COMPOSE_FILE=...:compose.updater.yaml, SELFMCP_UPDATER_TOKEN (>= 32 chars) and
+#   SELFMCP_UPDATER_IMAGE in .env (written by selfmcp-install).
+# It holds docker.sock (root-equivalent, as the orchestrator) and sees the stack folder at
+# the same path as the host, so `docker compose` inside resolves the stack's relative bind
+# mounts to the host's files. It never recreates itself (`up` skips the updater service).
+# The app reaches its API on the core network for the panel's Updates screen.
+services:
+  updater:
+    image: ${SELFMCP_UPDATER_IMAGE:-selfmcp-updater:dev}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    environment:
+      SELFMCP_UPDATER_DATA: /var/lib/selfmcp-updater
+      SELFMCP_STACK_DIR: ${SELFMCP_STACK_DIR:-/opt/selfmcp}
+      SELFMCP_UPDATER_FEED: ${SELFMCP_UPDATER_FEED:-}
+      SELFMCP_UPDATER_TOKEN: ${SELFMCP_UPDATER_TOKEN:?set SELFMCP_UPDATER_TOKEN}
+      SELFMCP_UPDATER_LISTEN: 0.0.0.0:8095
+      SELFMCP_UPDATER_UTC_OFFSET_MIN: ${SELFMCP_UPDATER_UTC_OFFSET_MIN:-0}
+      COMPOSE_PROJECT_NAME: selfmcp
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${SELFMCP_STACK_DIR:-/opt/selfmcp}:${SELFMCP_STACK_DIR:-/opt/selfmcp}
+      - updater-state:/var/lib/selfmcp-updater
+    working_dir: ${SELFMCP_STACK_DIR:-/opt/selfmcp}
+    cap_drop: [ALL]
+    # root without these cannot read or keep the owner of the installer's 0600 .env/app.env
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    # core: the app and postgres; edge: the release feed over HTTPS
+    networks: [core, edge]
+
+  app:
+    environment:
+      SELFMCP_UPDATER_URL: http://updater:8095
+      SELFMCP_UPDATER_TOKEN: ${SELFMCP_UPDATER_TOKEN:?set SELFMCP_UPDATER_TOKEN}
+
+volumes:
+  updater-state: {}

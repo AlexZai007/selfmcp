@@ -1,0 +1,8 @@
+# Test-only overlay for `make e2e-restore` (copied to <deploy_dir>/overlay/ by the
+# provisioner, env=fakevps only): the packed connector sources and manifests, read-only at
+# /opt/e2e = SELFMCP_CONNECTORS_SOURCES_DIR. Smaller than the fake VPS overlay (no mail
+# server, no remote fixture): the restore needs one local connector only.
+services:
+  app:
+    volumes:
+      - ./overlay:/opt/e2e:ro

@@ -210,6 +210,10 @@ _METHODS: tuple[RpcMethod, ...] = (
     # ---- server-key class sealing for other modules' rows (ARCH §7.2, §4.9)
     _m("seal", "app worker", "none", "purpose aad data", "{data}", hide="data"),
     _m("unseal", "app worker", "none", "purpose aad data", "{data}"),
+    # ---- backups (ADR 0074 #4, ADR 0078): the server keys travel only wrapped by VK
+    _m("wrap_server_key", "app", "unlocked", "app_keys", "{wrapped}", hide="app_keys"),
+    _m("unwrap_server_key", "app", "unlocked", "wrapped", "{app_keys,service_ready}",
+       hide="wrapped"),
 )
 RPC_METHODS: Mapping[str, RpcMethod] = {m.name: m for m in _METHODS}
 
@@ -410,6 +414,12 @@ class VaultClient(Protocol):
     # server-key sealing
     async def seal(self, purpose: SealPurpose, aad: bytes, data: bytes) -> bytes: ...
     async def unseal(self, purpose: SealPurpose, aad: bytes, data: bytes) -> bytes: ...
+
+    # backups (ADR 0078): ``app_keys`` = the app's key files by name. The result seals them
+    # and vaultd's own ``server.key`` under VK; ``unwrap_server_key`` installs vaultd's key
+    # (only one that opens this vault's service class) and hands the app keys back.
+    async def wrap_server_key(self, app_keys: Mapping[str, bytes]) -> bytes: ...
+    async def unwrap_server_key(self, wrapped: bytes) -> dict[str, bytes]: ...
 
 
 def schema_markdown() -> str:

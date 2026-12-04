@@ -14,6 +14,8 @@ setup = "Services"
 notes = "Notes"
 activity = "Activity"
 devices = "Devices"
+updates = "Updates"
+backups = "Backups"
 advanced = "Advanced"
 sign_out = "Sign out"
 
@@ -489,6 +491,12 @@ settings_saved = "Saved."
 push_removed = "Browser removed."
 push_test_ok = "Test notification sent."
 push_test_failed = "The test notification was not delivered."
+updater_unavailable = "The updater is not answering. Nothing was changed."
+updater_busy = "The updater is busy with an update. Try again when it is done."
+update_check_started = "Checking for an update. Reload this page in a minute."
+update_now_started = "Updating now. Tools answer \"try again in 2 min\" until it is done."
+update_held = "Updates are on hold."
+update_released = "The hold is released. The next update applies in its night window."
 
 # ---- display names of values -------------------------------------------------------
 
@@ -556,6 +564,7 @@ unknown = "This draft cannot be installed."
 "upstream.question" = "A service has a question"
 "draft.expiring" = "A draft expires soon"
 "draft.expired" = "A draft expired unsent"
+"draft.restored" = "A draft was closed by a restore; it may have been sent already"
 "vault.locked" = "The vault locked"
 "connector.error" = "A service needs attention"
 "connector.update" = "A connector update is waiting"
@@ -565,6 +574,8 @@ unknown = "This draft cannot be installed."
 "registry.snapshot" = "The public connector list could not be refreshed"
 "scaffold.install" = "A connector your AI wrote waits for review"
 "catalog.hold" = "A tool is on hold until you review it"
+"update.rolled_back" = "An update did not work and the server went back to the previous version"
+"update.failed" = "An update failed and needs your attention"
 unknown = "Notice"
 
 [egress]
@@ -640,3 +651,125 @@ unknown = "custom"
 2592000 = "30 days"
 7776000 = "90 days"
 unknown = "custom"
+
+# ---- updates (M6) ------------------------------------------------------------------
+
+[updates]
+title = "Updates"
+heading = "Updates"
+note = "Your server checks once a day for a signed release. Stable releases wait 72 hours after they come out, then apply at night between 03:00 and 05:00. If an update fails its checks, the previous version comes back without touching your data."
+installed = "Installed"
+version = "Version"
+last_check = "Last check"
+last_verified = "Last signed release information"
+frozen = "Release information expired on {when} and no fresh signed copy has arrived since. Updates are frozen until it does: check that the server can reach the release feed."
+bad = "Releases not applied again after failing on this server: {seqs}. To try one again, run `selfmcp-updater unmark <number>` on the server."
+running = "An update to {version} is in progress."
+failed_help = "The update failed and going back did not finish. AI clients get \"try again later\" until you run `selfmcp-updater resume` on the server."
+busy = "The updater is working."
+refused = "The last release offered was refused:"
+next = "Next update"
+pending = "Version {version} is waiting."
+apply_at = "Planned for"
+changelog = "What changes"
+none = "No update is waiting."
+check = "Check now"
+apply_now = "Update now"
+apply_confirm = "Update now? AI clients get \"try again in 2 min\" while it runs."
+hold = "Hold updates"
+release = "Release the hold"
+held_note = "Updates are on hold until you release them. Security fixes wait too."
+history = "Past updates"
+history_empty = "No update has run yet."
+
+[updates.problem]
+not_configured = "The updater is not running on this server (Local mode or a development setup)."
+unreachable = "The updater is not answering."
+not_initialised = "The updater has not recorded an installed release yet."
+
+[update_channel]
+stable = "stable"
+alpha = "alpha"
+unknown = "unknown channel"
+
+[update_wait]
+lag = "waits 72 hours after its release"
+window = "waits for the night window"
+held = "on hold"
+unknown = "waiting"
+
+[update_refusal]
+bad_signature = "signature does not check out"
+malformed = "release file is malformed"
+downgrade = "older than what is installed"
+expired = "release information has expired"
+too_old = "needs an intermediate update first"
+marked_bad = "failed its checks here before"
+wrong_channel = "meant for another channel"
+unknown = "refused"
+
+[update_outcome]
+done = "updated"
+rolled_back = "rolled back"
+failed = "failed, needs you"
+unknown = "unknown"
+
+[update_phase]
+maintenance = "maintenance mode"
+snapshot = "database snapshot"
+pull = "downloading"
+migrate = "database changes"
+up = "starting"
+health = "health checks"
+finishing = "finishing"
+done = "done"
+restore_db = "restoring the database"
+rollback = "going back"
+rolled_back = "rolled back"
+failed = "failed"
+unknown = "working"
+
+# ---- backups (M6) ------------------------------------------------------------------
+
+[backups]
+title = "Backups"
+heading = "Backups"
+note = "Your server backs up every night at 02:30 to the place you chose during setup and checks the backups once a week. The backup is encrypted; your vault stays sealed inside it."
+status = "Status"
+target = "Backups go to"
+last_ok = "Last successful backup"
+never = "never"
+last_check = "Last check"
+restore_help = "To move to a new server from a backup, run `selfmcp-install restore` on your computer."
+history = "Recent runs"
+history_empty = "No backup has run yet."
+
+[backups.problem]
+not_configured = "Backups are not available in this configuration."
+no_target = "No backup place is set. Choose one in setup, or your data lives only on this server."
+off = "You chose no backups. Your data lives only on this server."
+never = "No backup has succeeded yet. The first one runs tonight once the backup job is installed."
+stale = "No backup has succeeded in the last 2 days. Check the recent runs below."
+last_failed = "The last backup failed. The previous successful one is still there."
+
+[backup_kind]
+s3 = "S3-compatible storage"
+b2 = "Backblaze B2"
+r2 = "Cloudflare R2"
+sftp = "SFTP server"
+none = "no backups"
+unknown = "not set"
+
+[backup_state]
+running = "running"
+ok = "done"
+failed = "failed"
+skipped = "skipped"
+unknown = "unknown"
+
+[backup_run_kind]
+backup = "backup"
+check = "check"
+forget = "cleanup"
+restore = "restore"
+unknown = "run"

@@ -1,0 +1,21 @@
+# Backup runner overlay (ARCH §14.2, ADR 0078). Not part of the running stack: the host job
+# (deploy/host/selfmcp-backup.sh, nightly timer) runs it as a one-shot with
+#   COMPOSE_FILE="$COMPOSE_FILE:compose.backup.yaml" docker compose run --rm -T backup ...
+# The plan (target, credentials, restic password) arrives on stdin from
+# `selfmcp backup plan --json`; connector volumes marked `backup: true` are added with -v.
+services:
+  backup:
+    image: ${SELFMCP_BACKUP_IMAGE:-selfmcp-backup:dev}
+    profiles: [backup]
+    restart: "no"
+    environment:
+      # pg_dump as the database owner (the app role cannot read vaultd's tables)
+      SELFMCP_BACKUP_PG_URL: postgresql://selfmcp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/selfmcp
+      SELFMCP_BACKUP_CACHE: /data/cache/restic
+    volumes:
+      - data:/data
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]  # restore keeps owners and modes
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    networks: [core, edge]  # Postgres + the backup target

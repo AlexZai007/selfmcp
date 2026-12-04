@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly SelfMCP backup (02:30 server time, ARCH §14.2)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

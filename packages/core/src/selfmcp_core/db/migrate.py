@@ -24,6 +24,30 @@ def upgrade(settings: Settings, revision: str = "head") -> None:
     command.upgrade(alembic_config(settings), revision)
 
 
+def unknown_revision(settings: Settings) -> str | None:
+    """The database's revision when this code does not know it: a newer release migrated
+    it and the updater rolled the images back (expand-only, so the old code runs on it;
+    ADR 0081 #2). ``None`` when the revision is known or the database is empty."""
+    import psycopg
+    from alembic.script import ScriptDirectory
+    from alembic.script.revision import RevisionError
+    from alembic.util.exc import CommandError
+
+    with psycopg.connect(settings.libpq_conninfo(), connect_timeout=10) as conn:
+        exists = conn.execute("SELECT to_regclass('alembic_version')").fetchone()
+        if not exists or exists[0] is None:
+            return None
+        rows = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
+    script = ScriptDirectory.from_config(alembic_config(settings))
+    for rev in rows:
+        try:
+            if script.get_revision(rev) is None:
+                return str(rev)
+        except (CommandError, RevisionError):
+            return str(rev)
+    return None
+
+
 def current(settings: Settings) -> None:
     command.current(alembic_config(settings), verbose=False)
 

@@ -132,3 +132,7 @@ class PanelDeps:
     # M4 (ADR 0058): catalog store (held tools, release) and the bulk effects review
     catalog_store: Any = None  # selfmcp_server.catalog.CatalogBase
     effects_review: Any = None  # selfmcp_server.catalog.effects.PgEffectsReview
+    # M6 (ADR 0076): the Updates screen (``ops.update.panel.UpdatesSource``)
+    updates: Any = None
+    # M6 (ADR 0078/0082): the Backups screen (``ops.backup.panel.BackupsSource``)
+    backups: Any = None

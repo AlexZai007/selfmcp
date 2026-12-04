@@ -82,12 +82,31 @@ def build_cli(settings: Settings | None = None, *, load_modules: bool = True) ->
             raise typer.Exit(1) from exc
         typer.echo("db check ok")
 
+    @db.command("expand-check")
+    def db_expand_check(
+        from_head: Annotated[str | None, typer.Option("--from")] = None,
+    ) -> None:
+        """Fail if a revision after --from is not expand-only (the updater runs this in
+        the new image before migrating; ADR 0074). Needs no database."""
+        from selfmcp_core.db import expand_only
+
+        found = expand_only.check_after(from_head)
+        for v in found:
+            typer.echo(str(v), err=True)
+        if found:
+            raise typer.Exit(1)
+        typer.echo("expand-only ok")
+
     @db.command("current")
     def db_current() -> None:
         """Show the current revision."""
         from selfmcp_core.db import migrate
 
         migrate.current(settings)
+
+    from selfmcp_server.ops.export.cli import register as register_export
+
+    register_export(root, settings)  # `selfmcp export` / `selfmcp import` (M6, ADR 0075)
 
     if load_modules:
         _attach_module_cli(root, settings)

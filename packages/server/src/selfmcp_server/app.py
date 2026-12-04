@@ -81,6 +81,9 @@ DEFAULT_MODULES: tuple[str, ...] = (
     # after notes + panel (panel session, notes lock): /notes/*, /git/notes.git
     "selfmcp_server.modules.notes_web",  # WS-Content -> notes viewer, owner git remote
     "selfmcp_server.setup_api",        # WS-SetupAPI -> /setup/api/* (installer, ADR 0071)
+    "selfmcp_server.ops.backup",       # WS-Backup -> `selfmcp backup ...` (M6, ADR 0078)
+    "selfmcp_server.modules.telemetry",  # WS-Stats -> daily statistics via the relay (ADR 0075)
+    "selfmcp_server.ops.update",       # WS-Updater -> maintenance guard, `selfmcp ops`
     "selfmcp_server.mcp_front",        # WS1  -> /mcp (last: consumes everything)
 )
 
@@ -118,6 +121,8 @@ class Services:
     # M4 (ADR 0050/0053): skills store and files store
     skills: Any = None  # contracts.skills.SkillStore
     files: Any = None  # contracts.files.FileStore
+    # M6 (ADR 0076): ``ops.update.MaintenanceGuard``; the front refuses calls while on
+    maintenance: Any = None
     builtin_providers: list[ToolProvider] = field(default_factory=list)
     # Live provider lists that change at run time (connector instances, F7); the gateway
     # reads them on every lookup.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 from collections import deque
 from collections.abc import Callable, Mapping
@@ -72,6 +73,10 @@ REVEALS_PER_MIN, RESOLVES_PER_MIN = 30, 600
 TOUCH_PERSIST_S = 60
 BLOB_GRANT_S = 60
 _SEAL_MAGIC = b"sv1"
+_SKW_MAGIC = b"skw1"  # server keys wrapped by VK for a backup (ADR 0078)
+_SKW_AAD = b"server_key_backup|v1"
+_APP_KEY_NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+MAX_APP_KEYS, MAX_APP_KEY_BYTES = 16, 4096
 
 
 class _Window:
@@ -100,8 +105,13 @@ def _iso(t: datetime | None) -> str | None:
 class Engine:
     def __init__(self, store: Store, server_key: bytes | None, *, clock: Clock = system_clock,
                  kdf: KdfParams | None = None, rp: RelyingParty | None = None,
-                 own_hosts: tuple[str, ...] = ()) -> None:
+                 own_hosts: tuple[str, ...] = (),
+                 key_writer: Callable[[bytes], None] | None = None) -> None:
         self.store, self.clock = store, clock
+        # persists a server.key restored from a backup (``unwrap_server_key``); the daemon
+        # moves the old file aside, never deletes it
+        self._key_writer = key_writer
+        self._server_key: Key | None = None
         self.kdf = kdf or KdfParams()
         self.rp = rp or RelyingParty()
         self.own_hosts = tuple(h.lower() for h in (*own_hosts, self.rp.rp_id))
@@ -125,6 +135,7 @@ class Engine:
         meta = self.store.load_meta()
         self.meta = meta or Meta()
         if server_key is not None:
+            self._server_key = Key(server_key)
             if self.meta.wrapped_sk is None:
                 sk = Key.random()
                 self.meta.wrapped_sk = crypto.seal(server_key, sk.raw(), b"sk_class")
@@ -136,22 +147,26 @@ class Engine:
                     # Another server.key than the one that made this vault. Service class
                     # stays off; nothing is overwritten, so the right key still works later.
                     self._sk = None
-        if self._sk is not None:
-            try:
-                if self.meta.passkey_pin:
-                    self.factors.load_pins(crypto.open_(self._factor_key(), self.meta.passkey_pin,
-                                                        b"vault_meta.passkey_pin"))
-                if self.meta.totp_sealed:
-                    self.factors.load_totp(crypto.open_(self._factor_key(), self.meta.totp_sealed,
-                                                        b"vault_meta.totp_sealed"))
-            except (CryptoError, ValueError, KeyError):
-                # Tampered pins: no factor verifies until the owner pins again by password.
-                self.factors.passkeys.clear()
-                self.factors.totp_secret = None
+        self._load_factors()
         if self.meta.unlocked_at is not None:  # keys never survive a restart
             self.meta.unlocked_at, self.meta.locked_reason = None, "restart"
         if meta is None or self.meta != meta:
             self.store.save_meta(self.meta)
+
+    def _load_factors(self) -> None:
+        if self._sk is None:
+            return
+        try:
+            if self.meta.passkey_pin:
+                self.factors.load_pins(crypto.open_(self._factor_key(), self.meta.passkey_pin,
+                                                    b"vault_meta.passkey_pin"))
+            if self.meta.totp_sealed:
+                self.factors.load_totp(crypto.open_(self._factor_key(), self.meta.totp_sealed,
+                                                    b"vault_meta.totp_sealed"))
+        except (CryptoError, ValueError, KeyError):
+            # Tampered pins: no factor verifies until the owner pins again by password.
+            self.factors.passkeys.clear()
+            self.factors.totp_secret = None
 
     def _factor_key(self) -> bytes:
         return crypto.hkdf(self._service().raw(), "selfmcp-vault-factors-v1")
@@ -974,12 +989,77 @@ class Engine:
             raise VaultError("cannot unseal") from e
         return {"data": b64url(plain)}
 
+    # ------------------------------------------------------------- backups (ADR 0078)
+    def rpc_wrap_server_key(self, role: str, app_keys: Any) -> dict[str, Any]:
+        """Seal vaultd's ``server.key`` and the app's key files under VK. VK is reachable
+        from the password and the recovery phrase, so a restore to a fresh host opens it
+        with either (ADR 0074 #4)."""
+        if self._server_key is None:
+            raise VaultError("no server key")
+        if not isinstance(app_keys, Mapping) or len(app_keys) > MAX_APP_KEYS:
+            raise VaultInvalidParams("app_keys must be an object of at most 16 keys")
+        app: dict[str, str] = {}
+        for name, value in app_keys.items():
+            if not isinstance(name, str) or not _APP_KEY_NAME.match(name):
+                raise VaultInvalidParams("bad app key name")
+            raw = _bin(value, "app_keys")
+            if not 0 < len(raw) <= MAX_APP_KEY_BYTES:
+                raise VaultInvalidParams("bad app key size")
+            app[name] = b64url(raw)
+        assert self._vk is not None  # ``needs: unlocked``
+        body = json.dumps({"v": 1, "vaultd": b64url(self._server_key.raw()), "app": app},
+                          sort_keys=True).encode()
+        audit.info("wrap_server_key role=%s app_keys=%d", role, len(app))
+        return {"wrapped": b64url(_SKW_MAGIC + crypto.seal(self._vk.raw(), body, _SKW_AAD))}
+
+    def rpc_unwrap_server_key(self, role: str, wrapped: str) -> dict[str, Any]:
+        """Open a wrapped key set from a backup of *this* vault (same VK), install its
+        vaultd key when it differs from the running one, hand the app keys back."""
+        blob = _bin(wrapped, "wrapped")
+        if not blob.startswith(_SKW_MAGIC):
+            raise VaultInvalidParams("not a wrapped server key")
+        assert self._vk is not None
+        try:
+            body = json.loads(crypto.open_(self._vk.raw(), blob[len(_SKW_MAGIC):], _SKW_AAD))
+            key = b64url_decode(body["vaultd"])
+            app = {str(k): b64url_decode(v) for k, v in dict(body["app"]).items()}
+        except CryptoError as e:
+            raise VaultBadCredentials("the wrapped key belongs to another vault") from e
+        except (ValueError, KeyError, TypeError) as e:
+            raise VaultInvalidParams("malformed wrapped server key") from e
+        if len(key) != crypto.KEY_BYTES:
+            raise VaultInvalidParams("malformed wrapped server key")
+        if self.meta.wrapped_sk is not None:
+            try:
+                sk = Key(crypto.open_(key, self.meta.wrapped_sk, b"sk_class"))
+            except CryptoError as e:
+                raise VaultError("the wrapped key does not open this vault") from e
+        else:
+            sk = Key.random()
+            self.meta.wrapped_sk = crypto.seal(key, sk.raw(), b"sk_class")
+            self.store.save_meta(self.meta)
+        current = self._server_key.raw() if self._server_key is not None else None
+        if current != key:
+            if self._key_writer is None:
+                raise VaultError("this vaultd cannot store a server key")
+            self._key_writer(key)
+            if self._server_key is not None:
+                self._server_key.wipe()
+            self._server_key = Key(key)
+        if self._sk is not None:
+            self._sk.wipe()
+        self._sk = sk
+        self._load_factors()
+        audit.info("unwrap_server_key role=%s replaced=%s app_keys=%d", role, current != key,
+                   len(app))
+        return {"app_keys": {k: b64url(v) for k, v in app.items()}, "service_ready": True}
+
     def close(self) -> None:
         with self._lock:
-            for k in (self._vk, self._sk):
+            for k in (self._vk, self._sk, self._server_key):
                 if k is not None:
                     k.wipe()
-            self._vk = self._sk = None
+            self._vk = self._sk = self._server_key = None
             self.store.close()
 
 

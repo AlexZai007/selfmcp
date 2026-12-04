@@ -128,6 +128,17 @@ def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
         d.effects_review = PgEffectsReview(lambda: ctx.sessions, approvals=d.approvals,
                                            inbox=d.inbox, catalog=d.catalog_store,
                                            clock=ctx.clock)
+    if d.updates is None:
+        try:
+            from selfmcp_server.ops.update.panel import source_for
+
+            d.updates = source_for(ctx)
+        except ImportError:
+            pass
+    if d.backups is None:
+        from selfmcp_server.ops.backup.panel import source_for as backups_for
+
+        d.backups = backups_for(ctx)
     if d.catalog is None:
         cat_dir = d.settings.catalog_dir
         if cat_dir is None:

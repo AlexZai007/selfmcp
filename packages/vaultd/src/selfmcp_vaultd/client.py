@@ -312,3 +312,13 @@ class VaultdClient:
     async def unseal(self, purpose: SealPurpose, aad: bytes, data: bytes) -> bytes:
         r = await self.call("unseal", purpose=purpose, aad=b64url(aad), data=b64url(data))
         return b64url_decode(r["data"])
+
+    # ---- backups (ADR 0078)
+    async def wrap_server_key(self, app_keys: Mapping[str, bytes]) -> bytes:
+        r = await self.call("wrap_server_key",
+                            app_keys={k: b64url(v) for k, v in app_keys.items()})
+        return b64url_decode(r["wrapped"])
+
+    async def unwrap_server_key(self, wrapped: bytes) -> dict[str, bytes]:
+        r = await self.call("unwrap_server_key", wrapped=b64url(wrapped))
+        return {str(k): b64url_decode(v) for k, v in dict(r["app_keys"]).items()}

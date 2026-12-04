@@ -112,6 +112,14 @@ def render_compose_env(cfg: ProvisionConfig, existing: dict[str, str], *,
         })
         if "runner_node" in cfg.images:
             values["SELFMCP_RUNNER_NODE_IMAGE"] = cfg.images["runner_node"].ref
+    if "backup" in cfg.images:
+        values["SELFMCP_BACKUP_IMAGE"] = cfg.images["backup"].ref
+    updater = "updater" in cfg.images
+    if updater:  # ADR 0076/0082: overlay, pinned image, feed, token generated once
+        values["SELFMCP_UPDATER_TOKEN"] = _kept(existing, "SELFMCP_UPDATER_TOKEN")
+        values["SELFMCP_UPDATER_IMAGE"] = cfg.images["updater"].ref
+        values["SELFMCP_UPDATER_FEED"] = cfg.updater_feed
+        values["SELFMCP_STACK_DIR"] = cfg.deploy_dir
     if cfg.vault:
         values["SELFMCP_VAULTD_IMAGE"] = cfg.images["vaultd"].ref
         if vault_role is None:
@@ -119,11 +127,13 @@ def render_compose_env(cfg: ProvisionConfig, existing: dict[str, str], *,
         if vault_role:
             values["SELFMCP_VAULTD_DATABASE_URL"] = vault_role_url(
                 values["SELFMCP_VAULTD_DB_PASSWORD"])
-    if "compose.yaml" in cfg.overlay or cfg.vault:
+    if "compose.yaml" in cfg.overlay or cfg.vault or updater:
         # Setting COMPOSE_FILE turns off the implicit override file, so list it too.
         files = ["compose.yaml"]
         if cfg.vault:
             files += ["compose.vaultd.yaml", "compose.peers.yaml"]
+        if updater:
+            files.append("compose.updater.yaml")
         if cfg.extra_hosts:
             files.append("compose.override.yaml")
         if "compose.yaml" in cfg.overlay:

@@ -146,6 +146,9 @@ class FrontServer:
                     protocol_version: str, client_name: str | None) -> ToolResult:
         args = dict(args or {})
         started = time.monotonic()
+        guard = self._opt("maintenance")  # M6 (ADR 0076): updating -> retryable refusal
+        if guard is not None and (busy := await guard.tool_error()) is not None:
+            return ToolResult.text(str(busy["message"]), is_error=True, structured=busy)
         if name in SERVICE_TOOL_NAMES:
             if name == "call_tool":
                 return await self._call_tool(principal, args, protocol_version, client_name)

@@ -35,6 +35,7 @@ from selfmcp_core.db.models.content import (
 from selfmcp_core.db.models.devices import Device, DeviceFactRow
 from selfmcp_core.db.models.gateway import Job, OutboxDraft
 from selfmcp_core.db.models.notes import NoteChunk
+from selfmcp_core.db.models.ops import BackupRunRow, StatsReportRow, UpdateRunRow
 from selfmcp_core.db.models.panel import (
     ApprovalRow,
     ConnectionNetwork,
@@ -50,6 +51,7 @@ __all__ = [
     "ApprovalRow",
     "AuthCode",
     "AuthEvent",
+    "BackupRunRow",
     "Base",
     "CatalogAnnotationRow",
     "CatalogState",
@@ -79,9 +81,11 @@ __all__ = [
     "ScaffoldProjectRow",
     "ScaffoldTestRunRow",
     "SettingRow",
+    "StatsReportRow",
     "Token",
     "ToolCall",
     "ToolCatalog",
+    "UpdateRunRow",
     "Upstream",
     "UpstreamOAuthState",
     "VaultBlob",

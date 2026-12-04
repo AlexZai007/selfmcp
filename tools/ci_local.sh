@@ -5,7 +5,7 @@
 # test stack up (compose.test incl. the `registries` profile), unit tests of `packages`
 # and `connectors` natively with the Postgres-backed tests required, `db upgrade` +
 # `db check`, the same unit tests in a python:3.12 Linux container (against the same
-# test DB), integration `-m "m1 or m2a or m2b or m3 or m4 or m5"`, and the Telegram connector in its own
+# test DB), integration `-m "m1 or m2a or m2b or m3 or m4 or m5 or m6"`, and the Telegram connector in its own
 # locked environment (mypy strict + its tests with Telethon). Every step runs even if an earlier one fails;
 # logs and a summary go to build/ci-local/. Windows is never run here (owner-blocked: B1
 # GitHub CI, B7 Windows machine) and the summary says so. Only the compose services this
@@ -121,7 +121,7 @@ integration() {
   # (`make playwright-install`) unless SELFMCP_REQUIRE_BROWSER=1.
   docker image inspect selfmcp-vaultd:dev >/dev/null 2>&1 ||
     make --no-print-directory vaultd-image || return 1
-  env "${DB_ENV[@]}" $UV run pytest tests/integration -m "m1 or m2a or m2b or m3 or m4 or m5" -q -p no:cacheprovider
+  env "${DB_ENV[@]}" $UV run pytest tests/integration -m "m1 or m2a or m2b or m3 or m4 or m5 or m6" -q -p no:cacheprovider
 }
 
 step lint        $UV run ruff check .

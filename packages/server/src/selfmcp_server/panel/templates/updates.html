@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("updates.heading") }}</h1>
+<p class="muted">{{ t("updates.note") }}</p>
+{% if problem %}<p class="warn">{{ t("updates.problem." + problem) }}</p>{% endif %}
+{% if s %}
+<section class="card">
+<h2>{{ t("updates.installed") }}</h2>
+<dl>
+<dt>{{ t("updates.version") }}</dt><dd>{{ v(s.version) }} <span class="tag">{{ label("update_channel", s.channel) }}</span></dd>
+{% if s.last_check %}<dt>{{ t("updates.last_check") }}</dt><dd>{{ dt(s.last_check) }}</dd>{% endif %}
+{% if s.last_verified %}<dt>{{ t("updates.last_verified") }}</dt><dd>{{ dt(s.last_verified) }}</dd>{% endif %}
+</dl>
+{% if s.frozen %}<p class="warn">{{ t("updates.frozen", when=dt(s.expired_at) if s.expired_at else "") }}</p>{% endif %}
+{% if s.bad_seqs %}<p class="muted">{{ t("updates.bad", seqs=s.bad_seqs | join(", ")) }}</p>{% endif %}
+{% if s.run %}
+<p class="warn">{{ t("updates.running", version=s.run.to) }} <span class="tag">{{ label("update_phase", s.run.phase) }}</span></p>
+{% if s.run.phase == "failed" %}<p class="warn">{{ t("updates.failed_help") }}</p>{% if s.run.error %}<p><span data-v>{{ s.run.error }}</span></p>{% endif %}{% endif %}
+{% elif s.busy %}<p class="muted">{{ t("updates.busy") }}</p>{% endif %}
+{% if s.reject %}
+<p class="warn">{{ t("updates.refused") }} <span class="tag">{{ label("update_refusal", s.reject.reason) }}</span></p>
+<p class="muted"><span data-v>{{ s.reject.message }}</span></p>
+{% endif %}
+</section>
+<section class="card">
+<h2>{{ t("updates.next") }}</h2>
+{% if s.pending %}
+<p>{{ t("updates.pending", version=s.pending.version) }} <span class="tag">{{ label("update_wait", s.pending.reason) }}</span></p>
+{% if s.pending.apply_at %}<p class="muted">{{ t("updates.apply_at") }} {{ dt(s.pending.apply_at) }}</p>{% endif %}
+{% if s.changelog %}<h3>{{ t("updates.changelog") }}</h3><pre data-v>{{ s.changelog }}</pre>{% endif %}
+{% else %}
+<p class="muted">{{ t("updates.none") }}</p>
+{% endif %}
+<div class="row">
+<form method="post" action="/panel/updates/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("updates.check") }}</button></form>
+{% if s.pending %}<form method="post" action="/panel/updates/apply-now"><input type="hidden" name="csrf" value="{{ csrf }}"><button data-confirm="{{ t('updates.apply_confirm') }}">{{ t("updates.apply_now") }}</button></form>{% endif %}
+<form method="post" action="/panel/updates/hold"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="held" value="{{ 'off' if s.held else 'on' }}"><button>{{ t("updates.release") if s.held else t("updates.hold") }}</button></form>
+</div>
+{% if s.held %}<p class="muted">{{ t("updates.held_note") }}</p>{% endif %}
+</section>
+{% endif %}
+<section class="card">
+<h2>{{ t("updates.history") }}</h2>
+{% if not history %}<p class="muted">{{ t("updates.history_empty") }}</p>{% endif %}
+<ul class="plain">
+{% for r in history %}<li>{{ dt(r.started_at) }} · {{ v(r.from_version) }} → {{ v(r.to_version) }} <span class="tag">{{ label("update_outcome", r.outcome) }}</span>{% if r.failed_phase %} · {{ label("update_phase", r.failed_phase) }}{% endif %}{% if r.error_scrubbed %} · <span data-v>{{ r.error_scrubbed }}</span>{% endif %}</li>{% endfor %}
+</ul>
+</section>
+{% endblock %}

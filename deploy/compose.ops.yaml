@@ -1,0 +1,7 @@
+# One-shot operations overlay (ADR 0075): `selfmcp export` / `selfmcp import` run in a
+# `docker compose run --no-deps app ...` container while app, worker and vaultd are
+# stopped. Argon2id (256 MiB, the vault's cost) does not fit the app's 350 MB limit, and
+# the stopped services leave the memory free. Add with `-f compose.ops.yaml` for that run.
+services:
+  app:
+    mem_limit: 768m

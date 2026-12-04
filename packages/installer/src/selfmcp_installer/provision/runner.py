@@ -166,6 +166,7 @@ async def provision(cfg: ProvisionConfig, *, port_probe: st.PortProbe | None = N
         await _timed(report, st.vault_db_role(ctx))
         await _timed(report, st.stack_running(ctx))
         await _timed(report, st.owner_bootstrap(ctx))
+        await _timed(report, st.backup_job(ctx))
         report.url = ctx.public_url
         if ctx.hostname is not None:
             report.hostname_kind = ctx.hostname.kind or ""

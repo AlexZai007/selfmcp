@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 
 ProvisionEnv = Literal["prod", "fakevps"]
 ImageName = Literal["app", "postgres", "caddy", "vaultd", "runner_python", "runner_node",
-                    "egress_proxy"]
+                    "egress_proxy", "backup", "updater"]
 
 # Let's Encrypt directories (ARCH §13.4: staging first, then production).
 LE_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory"
@@ -49,6 +49,23 @@ DEFAULT_IMAGES: dict[ImageName, str] = {
 # vaultd (ADR 0049 #7): an overlay of the stack, on by default from M5 (ADR 0064).
 VAULTD_IMAGE = "selfmcp-vaultd:dev"
 VAULTD_OVERLAYS = ("compose.vaultd.yaml", "compose.peers.yaml")
+
+
+# Backups (ADR 0078): with an image named ``backup`` the provisioner places the runner
+# overlay, the host job and its two timers. Without one (no published image yet, B8) no
+# backup runs, and the installer's cleanup stays off (it needs a successful backup).
+BACKUP_OVERLAY = "compose.backup.yaml"
+BACKUP_SCRIPT = "/usr/local/sbin/selfmcp-backup"
+BACKUP_UNITS = ("selfmcp-backup.service", "selfmcp-backup.timer",
+                "selfmcp-backup-check.service", "selfmcp-backup-check.timer")
+
+# The updater (ADR 0076, wired in ADR 0082): with an image named ``updater`` the
+# provisioner places its overlay, pins the image and the feed, and generates its API token
+# once. `selfmcp-updater init` needs a signed release.json, so it waits for B8.
+UPDATER_OVERLAY = "compose.updater.yaml"
+# Export/import one-shots (ADR 0075): `-f compose.ops.yaml` raises the memory limit for
+# Argon2id; always shipped next to compose.yaml, never in COMPOSE_FILE.
+OPS_OVERLAY = "compose.ops.yaml"
 
 
 # Connector images (ADR 0032): deployed only with ``connectors: true``. The orchestrator
@@ -152,6 +169,9 @@ class ProvisionConfig(BaseModel):
     # Connector runtime (ADR 0032): orchestrator service, runner images, the runner
     # firewall watcher on the host. Off until the runner images are published (M6).
     connectors: bool = False
+    # Release feed the updater reads (ADR 0076; https in prod). Empty = no feed yet (B8):
+    # the updater runs, reports "unreachable" and applies nothing.
+    updater_feed: str = ""
     healthz_timeout: float = Field(180.0, gt=0, le=1800)
 
     @field_validator("host")
@@ -313,9 +333,14 @@ class ProvisionConfig(BaseModel):
         if self.env == "prod" and self.app_env.get("SELFMCP_USE_FAKES", "").lower() in (
                 "1", "true", "yes"):
             raise ValueError("SELFMCP_USE_FAKES is not allowed in prod")
-        extra = set(self.images) - set(DEFAULT_IMAGES) - {"vaultd"}
+        extra = set(self.images) - set(DEFAULT_IMAGES) - {"vaultd", "backup", "updater"}
         if extra and not self.connectors:
             raise ValueError(f"images {sorted(extra)} need connectors: true")
+        if (self.env == "prod" and self.updater_feed
+                and not self.updater_feed.startswith("https://")):
+            raise ValueError("updater_feed must be an https:// URL in prod")
+        if self.updater_feed and "updater" not in self.images:
+            raise ValueError("updater_feed needs an updater image")
         if "vaultd" in self.images and not self.vault:
             raise ValueError("image vaultd needs vault: true")
         if self.vault and self.vault_overlay_dir is None:

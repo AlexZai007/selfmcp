@@ -14,6 +14,9 @@ files the provisioner installs. Decisions: `docs/decisions/0011-ws7-fake-vps-dep
 | `selfmcp.env.example` | shape of the compose `.env` |
 | `images/app.Dockerfile` | app image (WS0); reproducible content, `make image-repro` (ADR 0070) |
 | `compose.test.yaml` | throwaway test Postgres (WS0) |
+| `compose.backup.yaml`, `host/selfmcp-backup*`, `images/backup.Dockerfile` | backup runner one-shot + nightly/weekly timers (ADR 0078) |
+| `compose.updater.yaml`, `images/updater.Dockerfile`, `release-images.json` | updater overlay and image, release image list (ADR 0076, 0082) |
+| `compose.ops.yaml` | `-f` overlay for `selfmcp export`/`import` one-shots (ADR 0075) |
 
 Interface: Cloud = `/opt/selfmcp` written by `selfmcp_installer.provision`.
 Local = `make local-up` (state in `deploy/.local/`, git-ignored), then

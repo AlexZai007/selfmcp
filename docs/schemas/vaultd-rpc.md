@@ -49,6 +49,8 @@ fails when they differ. Decisions: [ADR 0040](../decisions/0040-ws-m3-foundation
 | `unbind` | app | none | `upstream_id` | `{count}` | — |
 | `seal` | app, worker | none | `purpose`, `aad`, `data` | `{data}` | — |
 | `unseal` | app, worker | none | `purpose`, `aad`, `data` | `{data}` | — |
+| `wrap_server_key` | app | unlocked | `app_keys` | `{wrapped}` | — |
+| `unwrap_server_key` | app | unlocked | `wrapped` | `{app_keys,service_ready}` | — |
 
 "Needs": `none` works in any state; `initialized` needs a created vault; `unlocked` needs
 the personal class unlocked; `by_class` needs it only for `personal` items — `service`
@@ -98,7 +100,13 @@ items (every connector slot and secret output, ADR 0002 Q1) work while locked.
    `connection_revoked`.
 6. **Sealing.** `seal`/`unseal` encrypt other modules' rows under the server-key class with
    the purpose and `aad` bound in (`outbox`, `event`, `totp`, `push`, `oauth_state`).
-7. **Limits and logs.** Unlock and KDF: one at a time, rate limit before hashing. Every
+7. **Server keys for backups (ADR 0078).** `wrap_server_key` (app, unlocked) seals
+   vaultd's `server.key` and the app's key files (`app_keys`, name -> bytes) under VK;
+   the app stores the result as `secrets/server.key.wrapped` in the backup.
+   `unwrap_server_key` opens it with the VK of the restored vault, refuses a key that
+   does not open this vault's service class, installs it (the old file is renamed
+   `server.key.replaced-<time>`, never deleted) and returns the app keys.
+8. **Limits and logs.** Unlock and KDF: one at a time, rate limit before hashing. Every
    decrypt is rate limited and logged with method, role and item id — never a value.
    Parameters listed as hidden in `RPC_METHODS[..].secret_params` are never logged.
 

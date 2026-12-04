@@ -1,0 +1,10 @@
+[Unit]
+Description=SelfMCP backup (restic)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/selfmcp-backup backup
+Nice=10
+IOSchedulingClass=idle

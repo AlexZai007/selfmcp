@@ -1,0 +1,190 @@
+name: release
+
+# Release images and unsigned release.json (ARCH §14.1, ADR 0074, ADR 0076, ADR 0081).
+# Written, never run: it needs GHCR packages for this repository and the repository
+# variable SELFMCP_RELEASE_ENABLED=true (PLAN B8). The workflow never signs: the release
+# key is offline; the owner downloads release.json, signs it offline and uploads the
+# .minisig to the GitHub release.
+# Every action is pinned by commit (the images job holds packages: write and
+# id-token: write); the tag after each pin is the release it was taken from.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_LOCKED: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  images:
+    if: vars.SELFMCP_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        # orchestrator runs the app image (compose default): it is pinned to app's digest
+        # in the metadata job, never built twice
+        component: [app, vaultd, updater, backup, runner-python, runner-node, egress-proxy]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dockerfile for the component
+        id: df
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          case "$COMPONENT" in
+            vaultd) echo "file=packages/vaultd/Dockerfile" >> "$GITHUB_OUTPUT" ;;
+            *) echo "file=deploy/images/$COMPONENT.Dockerfile" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ${{ steps.df.outputs.file }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ghcr.io/${{ github.repository_owner }}/selfmcp-${{ matrix.component }}:${{ github.ref_name }}
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/selfmcp-${{ matrix.component }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Record the digest
+        env:
+          COMPONENT: ${{ matrix.component }}
+          OWNER: ${{ github.repository_owner }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p digests
+          echo "ghcr.io/${OWNER,,}/selfmcp-$COMPONENT@$DIGEST" > "digests/$COMPONENT"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: digest-${{ matrix.component }}
+          path: digests/
+
+  mirror:
+    if: vars.SELFMCP_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: "3.12"
+      - uses: imjasonh/setup-crane@31b88efe9de28ae0ffa220711af4b60be9435f6e # v0.4
+      # crane copy keeps the digest, so the release pins the GHCR copy by the same digest
+      - name: Copy third-party images to GHCR by digest
+        env:
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          uv sync --frozen --all-packages
+          echo "$GH_TOKEN" | crane auth login ghcr.io -u "$ACTOR" --password-stdin
+          uv run python tools/release.py mirror-plan --third-party deploy/release-images.json \
+            --owner "$OWNER" > plan.json
+          python3 - <<'PY'
+          import json, subprocess
+          for comp, step in json.load(open("plan.json")).items():
+              subprocess.run(["crane", "copy", step["from"], step["to"]], check=True)
+          json.dump({c: s["to"] for c, s in json.load(open("plan.json")).items()},
+                    open("third-party.json", "w"))
+          PY
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: third-party
+          path: third-party.json
+
+  metadata:
+    if: vars.SELFMCP_RELEASE_ENABLED == 'true'
+    needs: [images, mirror]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          path: in
+      # seq and the previous migration head come from the last published release.json,
+      # not from editable variables; SELFMCP_RELEASE_FIRST_SEQ/_FIRST_HEAD only bootstrap
+      # the very first release (no previous one exists)
+      - name: Previous release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p prev
+          gh release download --repo "$REPO" --pattern release.json --dir prev || true
+      - name: Release digests the app image ships
+        env:
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          app="$(cat in/digest-app/app)"
+          docker run --rm --network none --entrypoint sh "$app" -c \
+            'cat /app/release-digests.json 2>/dev/null || echo "{}"' > release-digests.json
+      - name: Unsigned release.json (expand-only gate included)
+        env:
+          TAG: ${{ github.ref_name }}
+          MIN_FROM: ${{ vars.SELFMCP_RELEASE_MIN_FROM }}
+          FIRST_SEQ: ${{ vars.SELFMCP_RELEASE_FIRST_SEQ }}
+          FIRST_HEAD: ${{ vars.SELFMCP_RELEASE_FIRST_HEAD }}
+        run: |
+          uv sync --frozen --all-packages
+          python3 - <<'PY'
+          import json, pathlib
+          imgs = {p.name: p.read_text().strip() for p in pathlib.Path("in").glob("digest-*/*")}
+          imgs["orchestrator"] = imgs["app"]  # one image, one digest
+          json.dump(imgs, open("images.json", "w"))
+          PY
+          if [ -f prev/release.json ]; then
+            from=(--previous prev/release.json)
+          else
+            from=(--seq "$FIRST_SEQ" --previous-head "$FIRST_HEAD")
+          fi
+          uv run python tools/release.py build --version "${TAG#v}" "${from[@]}" \
+            --images images.json --third-party in/third-party/third-party.json \
+            --digests release-digests.json --min-from "$MIN_FROM" --out release.json
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: release-unsigned
+          path: release.json
+          if-no-files-found: error

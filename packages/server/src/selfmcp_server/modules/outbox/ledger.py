@@ -6,8 +6,11 @@ the snapshot is back. The ledger is what remembers. A marker is created (exclusi
 atomic on every OS) before the tool runs; a second claim of the same idempotency key fails
 and the draft is closed as ``failed`` / ``already_attempted`` instead of going out twice.
 
-Limit (ADR 0041, carried to M6): the markers live on the app data volume. They survive a
-database restore in place, not a restore to a fresh host unless the volume is restored too.
+Backups (ADR 0041 #3, ADR 0078): the markers live on the app data volume and are in every
+restic snapshot (taken after the database dump, so a send claimed during the backup is
+still blocked). A send made after the snapshot has no marker in it; a restore therefore
+closes every draft the snapshot left ``pending`` or ``sending`` (``selfmcp backup
+close-drafts``) instead of letting it be approved again.
 """
 
 from __future__ import annotations

@@ -16,7 +16,12 @@ def main(argv: list[str] | None = None) -> None:
     import os
     import sys
 
-    from selfmcp_vaultd.settings import Settings, SettingsError, load_server_key
+    from selfmcp_vaultd.settings import (
+        Settings,
+        SettingsError,
+        load_server_key,
+        store_server_key,
+    )
 
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["healthcheck"]:
@@ -66,7 +71,10 @@ def main(argv: list[str] | None = None) -> None:
         store, engine = PgStore(s.database_url, schema=s.schema), None
         for _ in range(60):  # the database may still be starting
             try:
-                engine = Engine(store, key, kdf=s.kdf, rp=s.rp)
+                engine = Engine(store, key, kdf=s.kdf, rp=s.rp,
+                                key_writer=lambda k: log.info(
+                                    "server.key restored; previous kept as %s",
+                                    store_server_key(s.server_key_file, k)))
                 break
             except StoreError:
                 await asyncio.sleep(1)

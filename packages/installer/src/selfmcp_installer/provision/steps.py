@@ -19,7 +19,15 @@ from typing import Protocol
 
 from selfmcp_installer.provision import render
 from selfmcp_installer.provision import tls as tl
-from selfmcp_installer.provision.config import VAULTD_OVERLAYS, ProvisionConfig
+from selfmcp_installer.provision.config import (
+    BACKUP_OVERLAY,
+    BACKUP_SCRIPT,
+    BACKUP_UNITS,
+    OPS_OVERLAY,
+    UPDATER_OVERLAY,
+    VAULTD_OVERLAYS,
+    ProvisionConfig,
+)
 from selfmcp_installer.provision.report import (
     FAKEVPS_SKIPS,
     NeedsUser,
@@ -648,6 +656,7 @@ async def write_deploy_files(ctx: StepContext, *, vault_role: bool | None = None
         ("app-start.sh", ctx.bundle("app-start.sh"), "0644"),
         ("db-migrate.sh", ctx.bundle("db-migrate.sh"), "0644"),
         ("local-bootstrap.sh", ctx.bundle("local-bootstrap.sh"), "0644"),
+        (OPS_OVERLAY, ctx.bundle("compose.ops.yaml"), "0644"),
         ("caddy/Caddyfile", _caddyfile(ctx), "0644"),
         (".env", env.encode(), "0600"),
         ("app.env", render.render_app_env(cfg).encode(), "0600"),
@@ -662,6 +671,10 @@ async def write_deploy_files(ctx: StepContext, *, vault_role: bool | None = None
         assert vdir is not None  # ProvisionConfig refuses vault without the overlays
         for name in VAULTD_OVERLAYS:
             files.append((name, unix_text((vdir / name).read_bytes()), "0644"))
+    if "backup" in cfg.images:
+        files.append((BACKUP_OVERLAY, ctx.bundle("compose.backup.yaml"), "0644"))
+    if "updater" in cfg.images:
+        files.append((UPDATER_OVERLAY, ctx.bundle("compose.updater.yaml"), "0644"))
     for name, src in sorted(cfg.overlay.items()):
         files.append((f"overlay/{name}", overlay_bytes(src.read_bytes()), "0644"))
     override = render.render_compose_override(cfg)
@@ -683,6 +696,38 @@ async def deploy_files(ctx: StepContext) -> StepResult:
     ctx.caddyfile_changed = "caddy/Caddyfile" in written
     return _ok("deploy_files", bool(written) or removed,
                ("wrote " + ", ".join(written)) if written else "")
+
+
+def backup_unit(text: bytes, deploy_dir: str) -> bytes:
+    """A host unit with the deploy folder set (the job defaults to /opt/selfmcp)."""
+    out = unix_text(text).decode()
+    if "[Service]\n" in out:
+        out = out.replace("[Service]\n", f"[Service]\nEnvironment=SELFMCP_DEPLOY_DIR="
+                                         f"{deploy_dir}\n", 1)
+    return out.encode()
+
+
+async def backup_job(ctx: StepContext) -> StepResult:
+    """The nightly backup and the weekly check (ADR 0078): host script, systemd units,
+    timers enabled. Only with a ``backup`` image; otherwise nothing is placed."""
+    r, cfg = ctx.remote, ctx.cfg
+    if "backup" not in cfg.images:
+        return _ok("backup_job", False, "no backup image: backups are not scheduled")
+    changed = await r.write_file(BACKUP_SCRIPT, ctx.bundle("host/selfmcp-backup.sh"),
+                                 mode="0755")
+    for unit in BACKUP_UNITS:
+        data = ctx.bundle(f"host/{unit}")
+        if unit.endswith(".service"):
+            data = backup_unit(data, cfg.deploy_dir)
+        changed = await r.write_file(f"/etc/systemd/system/{unit}", data) or changed
+    if changed:
+        await r.run("systemctl daemon-reload")
+    timers = " ".join(u for u in BACKUP_UNITS if u.endswith(".timer"))
+    active = (await r.run(f"systemctl is-enabled {timers} >/dev/null 2>&1", check=False)).ok
+    if changed or not active:
+        await r.run(f"systemctl enable --now {timers}")
+    return _ok("backup_job", changed or not active,
+               "nightly backup and weekly check scheduled" if changed or not active else "")
 
 
 # --------------------------------------------------------------------------- images

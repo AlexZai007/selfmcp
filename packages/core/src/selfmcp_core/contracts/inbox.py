@@ -20,6 +20,7 @@ InboxStatus = Literal["pending", "answered", "declined", "handed", "expired", "d
 InboxTopic = Literal[
     "upstream.question",   # form or URL elicitation from a connector (ADR 0036)
     "draft.expiring", "draft.expired",
+    "draft.restored",      # closed by a restore: it may have gone out after the snapshot
     "vault.locked",
     "connector.error", "connector.update",
     "auth.new_network",    # IMP-9: a token used from a network not seen before
@@ -29,6 +30,8 @@ InboxTopic = Literal[
     "registry.snapshot",   # registry snapshot import failed / is stale
     "scaffold.install",    # an AI-scaffolded connector waits for install review
     "catalog.hold",        # a tool was quarantined or its definition changed (M4 integration)
+    # M6 (ADR 0082): written when the updater records a finished run that did not apply
+    "update.rolled_back", "update.failed",
 ]
 TaintReason = Literal["untrusted_content", "sensitive_output", "scaffold_write"]
 

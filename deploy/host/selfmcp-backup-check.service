@@ -1,0 +1,9 @@
+[Unit]
+Description=SelfMCP backup check (restic)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/selfmcp-backup check
+Nice=10

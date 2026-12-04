@@ -15,6 +15,8 @@ dependencies = [
     "selfmcp-egress-proxy",
     "selfmcp-vaultd",
     "selfmcp-embedder",
+    "selfmcp-updater",
+    "selfmcp-telemetry-relay",
 ]
 
 [tool.uv]
@@ -26,7 +28,7 @@ members = [
     "packages/core", "packages/server", "packages/installer", "packages/eval",
     "packages/connector-sdk", "packages/orchestrator", "packages/bridge",
     "packages/egress-proxy", "packages/vaultd", "packages/embedder",
-    "packages/device-helper",
+    "packages/device-helper", "packages/updater", "packages/telemetry-relay",
 ]
 # Connectors carry their own pyproject + uv.lock (manifest `source.lock`, ARCH §4.4) and are
 # built in the install container, so they are not workspace members.
@@ -44,6 +46,8 @@ selfmcp-egress-proxy = { workspace = true }
 selfmcp-vaultd = { workspace = true }
 selfmcp-embedder = { workspace = true }
 selfmcp-device-helper = { workspace = true }
+selfmcp-updater = { workspace = true }
+selfmcp-telemetry-relay = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -84,7 +88,8 @@ ignore = ["S101", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.isort]
 known-first-party = ["selfmcp_core", "selfmcp_server", "selfmcp_installer", "selfmcp_eval",
                      "selfmcp_connector_sdk", "selfmcp_orchestrator", "selfmcp_bridge",
-                     "selfmcp_egress_proxy", "selfmcp_vaultd", "selfmcp_embedder"]
+                     "selfmcp_egress_proxy", "selfmcp_vaultd", "selfmcp_embedder",
+                     "selfmcp_updater", "selfmcp_telemetry_relay"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
@@ -101,6 +106,8 @@ mypy_path = [
     "packages/vaultd/src",
     "packages/embedder/src",
     "packages/device-helper/src",
+    "packages/updater/src",
+    "packages/telemetry-relay/src",
 ]
 explicit_package_bases = true
 exclude = ['/tests/', '/migrations/versions/']
@@ -136,6 +143,7 @@ markers = [
     "scaffold: AI-scaffold tools, connector push, image builds, OCI registries (M4)",
     "m5: milestone M5 (installer: wizard, scan, filter, migration, clients, trash) tests",
     "fixtures: synthetic homes tests/fixtures/home (M5)",
+    "m6: milestone M6 (updates, backups, export/import, statistics) tests",
     "live: needs a real third-party account (B5); skipped unless SELFMCP_LIVE=1",
     "vault: vaultd / vault module tests",
     "approvals: approval factor tests (passkey, TOTP, CSRF)",

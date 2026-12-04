@@ -1,0 +1,6 @@
+# Test-only overlay for `make e2e-update`: the packed fixture connector sources and
+# manifests at /opt/e2e (SELFMCP_CONNECTORS_SOURCES_DIR, ADR 0032).
+services:
+  app:
+    volumes:
+      - ./overlay:/opt/e2e:ro

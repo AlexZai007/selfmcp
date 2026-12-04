@@ -97,3 +97,30 @@ def load_server_key(path: str) -> bytes:
     if len(key) != 32:
         raise SettingsError("server.key is not 32 bytes")
     return key
+
+
+def store_server_key(path: str, key: bytes) -> str | None:
+    """Install a ``server.key`` restored from a backup (ADR 0078). The current file is
+    renamed to ``server.key.replaced-<unix time>`` (never deleted: it may still open a
+    vault restored from elsewhere); the new one is written 0600 and renamed into place.
+    Returns the name the old file was moved to."""
+    import time
+
+    if len(key) != 32:
+        raise SettingsError("server.key is not 32 bytes")
+    aside = None
+    if os.path.exists(path):
+        aside = f"{path}.replaced-{int(time.time())}"
+        n = 0
+        while os.path.exists(aside):
+            n += 1
+            aside = f"{path}.replaced-{int(time.time())}-{n}"
+        os.rename(path, aside)
+    tmp = f"{path}.new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(key)
+        f.flush()
+        os.fsync(f.fileno())
+    os.rename(tmp, path)
+    return aside

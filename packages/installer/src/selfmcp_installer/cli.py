@@ -354,12 +354,84 @@ async def offline_rollback(state: InstallState) -> tuple[InstallState, RollbackR
 @app.command()
 def restore(
     host: Annotated[str | None, typer.Option(help="New server address")] = None,
-    source: Annotated[str | None, typer.Option("--from", help="Backup target")] = None,
+    source: Annotated[str | None, typer.Option(
+        "--from", help="The backup's restic repository, e.g. s3:https://<endpoint>/<bucket>/"
+                       "selfmcp")] = None,
+    user: Annotated[str, typer.Option(help="SSH user that may use sudo")] = "root",
+    port: Annotated[int, typer.Option(help="SSH port")] = 22,
+    ssh_key: Annotated[Path | None, typer.Option(help="Installer SSH key")] = None,
+    app_image: Annotated[str | None, typer.Option(help="SelfMCP app image")] = None,
+    backup_image: Annotated[str, typer.Option(help="Backup runner image")
+                            ] = "selfmcp-backup:dev",
+    backup_archive: Annotated[Path | None, typer.Option(
+        help="`docker save` archive of the backup runner image")] = None,
+    snapshot: Annotated[str, typer.Option(help="Snapshot id")] = "latest",
+    cacert: Annotated[Path | None, typer.Option(
+        help="CA file of an S3 endpoint with a private CA")] = None,
+    settings_file: Annotated[Path | None, typer.Option(
+        "--provision-settings", hidden=True, help="Extra provisioning settings (JSON)")
+                             ] = None,
+    home: HomeOpt = None,
 ) -> None:
-    """Restore a server from a backup (arrives with backups, M6)."""
-    typer.echo("FAILED: restore: not available yet; it arrives with backups. Nothing was "
-               "changed")
-    raise typer.Exit(2)
+    """Restore a server from a backup onto a fresh server.
+
+    Reads one JSON object on stdin: ``{"settings": {...key ids...}, "secrets": {...},
+    "restic_password": "...", "password": "<vault password>"}`` (or
+    ``"recovery_phrase"`` instead of ``"password"``)."""
+    import json
+
+    from selfmcp_core.contracts.backups import TargetError
+    from selfmcp_installer.provision.phase_set import DEPLOY_DIR, repo_bundle
+    from selfmcp_installer.restore.flow import RestoreFailed, RestoreRequest, plan_from_answers
+    from selfmcp_installer.restore.run import restore_host
+    from selfmcp_installer.ssh.keys import default_key_path
+
+    if not host or not source:
+        _say("FAILED: restore: give --host <new server> and --from <backup repository>")
+        return
+    if not _valid_host(host):
+        _say(f"FAILED: restore: {host!r} is not an IP address or host name")
+    _image_ok(app_image, backup_image)
+    try:
+        answers = json.loads(sys.stdin.read(64 * 1024) or "{}")
+        plan = plan_from_answers(source, answers.get("settings") or {},
+                                 answers.get("secrets") or {},
+                                 str(answers.get("restic_password") or ""))
+        unlock = {k: str(answers[k]) for k in ("password", "recovery_phrase")
+                  if answers.get(k)}
+        req = RestoreRequest(plan=plan, unlock=unlock, backup_image=backup_image,
+                             backup_archive=backup_archive, snapshot=snapshot,
+                             cacert=cacert)
+        req.check()
+    except (ValueError, TargetError) as e:
+        _say(f"FAILED: restore: {e}. Nothing was changed")
+        return
+    h = _home(home)
+    data: dict[str, Any] = {
+        "host": host, "port": port, "user": user,
+        "key_path": ssh_key or default_key_path(h.host.home()),
+        "known_hosts_path": h.root / "known_hosts", "bundle_dir": repo_bundle(),
+        "deploy_dir": DEPLOY_DIR}
+    if app_image:
+        data["images"] = {"app": {"ref": app_image}}
+    if settings_file is not None:
+        data.update(json.loads(settings_file.read_text()))
+    from selfmcp_core.scrub import default_scrubber
+    from selfmcp_installer.provision.config import ProvisionConfig
+
+    for v in (*unlock.values(), plan["restic_password"], *plan["secrets"].values()):
+        default_scrubber.add_secret(str(v))
+    try:
+        cfg = ProvisionConfig.model_validate(data)
+        report = asyncio.run(restore_host(cfg, req, log=typer.echo))
+    except RestoreFailed as e:
+        _say(f"FAILED: restore {e.step}: {default_scrubber.scrub(str(e))}")
+        return
+    except Exception as e:
+        _say(f"FAILED: restore: {type(e).__name__}: {default_scrubber.scrub(str(e))[:400]}")
+        return
+    typer.echo("DONE")
+    typer.echo(json.dumps(report.to_json(), sort_keys=True, default=str))
 
 
 @app.command()

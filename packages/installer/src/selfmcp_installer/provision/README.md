@@ -1,8 +1,7 @@
 # selfmcp_installer.provision
 
 Purpose: ARCH §13.4 provisioning (ADR 0064): fresh Ubuntu 24.04 over SSH -> hardened host
--> SelfMCP stack with vaultd behind Caddy, on a hostname with a trusted certificate.
-Idempotent: a re-run verifies and reports no changes.
+-> SelfMCP stack with vaultd behind Caddy, on a trusted hostname. Idempotent re-runs.
 
 Interface:
 - `phase_set.phases(ctx)` (the daemon's provider): `preflight` (this computer: OS, uv,
@@ -15,14 +14,15 @@ Interface:
   Steps: preflight, admin_user, wait_apt, base_packages, unattended_upgrades (security
   only, no auto reboot), docker (Engine >= 26), swapfile, ntp, reboot, sshd_hardening
   (live sshd offers publickey only, root locked), firewall, fail2ban, provider_probe
-  (laptop reads a random banner; links per provider), deploy_files, images, validate,
-  compose_up, healthz, hostname_tls, vault_db_role, stack (all running + healthy),
-  owner_bootstrap, state (`install-state.json` = the installer's server copy).
+  (laptop reads a random banner; links per provider), deploy_files (vaultd on by
+  default; `compose.ops.yaml`; `compose.updater.yaml` + token with an `updater` image,
+  ADR 0082), images, validate, compose_up, healthz, hostname_tls, vault_db_role, stack,
+  owner_bootstrap, backup_job (only with a `backup` image: overlay, host job, timers;
+  ADR 0079), state (`install-state.json` = the installer's server copy).
 - `tls`: chain own domain (A record checked) -> `<ip>.sslip.io` -> IP certificate
   (`shortlived`), each staging then production; rate limit / DNS refusal -> next;
-  `hostname.json` on the server; a re-run keeps a working name unless `hostname_change`.
+  `hostname.json` on the server; a re-run keeps a working name unless `hostname_change`;
   `hostname_chain: false` = M1 fixed site.
-- vaultd on by default: `compose.{vaultd,peers}.yaml`, its own DB role, worker uid 10002.
 - `env=fakevps` may skip only `FAKEVPS_SKIPS`; test-only knobs: `dns_overrides`,
   `probe_port_map`, `tls_verify_root`, `overlay`. Files reach the host with LF endings.
 

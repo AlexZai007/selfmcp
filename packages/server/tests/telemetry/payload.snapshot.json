@@ -1,0 +1,32 @@
+{
+  "catalog_ids_allow_listed": [
+    "fetch",
+    "git"
+  ],
+  "client_family_buckets": {
+    "claude-code": "1-10",
+    "claude-web": "1-10",
+    "codex": "0",
+    "other": "0"
+  },
+  "daily_id": "5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c",
+  "error_kinds": {
+    "error": "1-10",
+    "timeout": "100+"
+  },
+  "health_counters": {
+    "auto_fixes": "11-100",
+    "expired_drafts": "0",
+    "hallucinated_calls": "1-10",
+    "zero_result_searches": "0"
+  },
+  "mode": "cloud",
+  "modules": [
+    "notes",
+    "skills",
+    "vault"
+  ],
+  "os_bucket": "linux",
+  "ram_bucket": "2-4G",
+  "version": "0.1.0"
+}

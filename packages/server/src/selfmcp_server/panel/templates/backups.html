@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("backups.heading") }}</h1>
+<p class="muted">{{ t("backups.note") }}</p>
+{% if not s %}<p class="warn">{{ t("backups.problem.not_configured") }}</p>{% else %}
+<section class="card">
+<h2>{{ t("backups.status") }}</h2>
+<dl>
+<dt>{{ t("backups.target") }}</dt><dd>{{ label("backup_kind", s.kind) }}</dd>
+<dt>{{ t("backups.last_ok") }}</dt><dd>{% if s.last_ok_at %}{{ dt(s.last_ok_at) }}{% else %}{{ t("backups.never") }}{% endif %}</dd>
+{% if s.last_check %}<dt>{{ t("backups.last_check") }}</dt><dd>{{ dt(s.last_check.started_at) }} <span class="tag">{{ label("backup_state", s.last_check.state) }}</span></dd>{% endif %}
+</dl>
+{% if s.problem %}<p class="warn">{{ t("backups.problem." + s.problem) }}</p>{% endif %}
+<p class="muted">{{ t("backups.restore_help") }}</p>
+</section>
+{% endif %}
+<section class="card">
+<h2>{{ t("backups.history") }}</h2>
+{% if not history %}<p class="muted">{{ t("backups.history_empty") }}</p>{% endif %}
+<ul class="plain">
+{% for r in history %}<li>{{ dt(r.started_at) }} · {{ label("backup_run_kind", r.kind) }} <span class="tag">{{ label("backup_state", r.state) }}</span>{% if r.error_scrubbed %} · <span data-v>{{ r.error_scrubbed }}</span>{% endif %}</li>{% endfor %}
+</ul>
+</section>
+{% endblock %}

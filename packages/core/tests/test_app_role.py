@@ -120,3 +120,33 @@ def test_no_temporary_objects_for_the_app_or_public(migrated_db_url, app_role):
     with psycopg.connect(url, autocommit=True) as c, \
             pytest.raises(psycopg.errors.InsufficientPrivilege):
         c.execute("CREATE TEMPORARY TABLE app_made_temp (id int)")
+
+
+def test_migrate_runs_on_a_newer_database_as_is(migrated_db_url, capsys, monkeypatch):
+    """A rolled-back update leaves a revision this code does not know (expand-only): the
+    old version's migrate one-shot must not fail on it (ADR 0081 #2)."""
+    import psycopg
+
+    from selfmcp_core.db import migrate
+    from selfmcp_core.settings import Settings
+
+    monkeypatch.setenv("SELFMCP_DATABASE_URL", migrated_db_url)  # roles.main reads it
+    settings = Settings(database_url=migrated_db_url)  # type: ignore[arg-type]
+    assert migrate.unknown_revision(settings) is None
+    with psycopg.connect(migrated_db_url, autocommit=True) as c:
+        (old,) = c.execute("SELECT version_num FROM alembic_version").fetchone()
+        c.execute("UPDATE alembic_version SET version_num = '0999_from_a_newer_release'")
+    pw, name = secrets.token_hex(16), f"t_app_{secrets.token_hex(4)}"
+    try:
+        assert migrate.unknown_revision(settings) == "0999_from_a_newer_release"
+        code = roles.main(["migrate"], {"SELFMCP_APP_DB_PASSWORD": pw,
+                                        "SELFMCP_APP_DB_ROLE": name})
+        assert code == 0 and "newer than this version" in capsys.readouterr().out
+    finally:
+        with psycopg.connect(migrated_db_url, autocommit=True) as c:
+            c.execute("UPDATE alembic_version SET version_num = %s", (old,))
+            from psycopg import sql
+
+            if c.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (name,)).fetchone():
+                c.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(name)))
+                c.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))

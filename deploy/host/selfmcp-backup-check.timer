@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly SelfMCP backup check (restic check --read-data-subset=5%)
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00
+Persistent=true
+Unit=selfmcp-backup-check.service
+
+[Install]
+WantedBy=timers.target
