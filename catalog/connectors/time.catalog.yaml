@@ -34,3 +34,15 @@ tools:
   - часовой пояс
   - разница во времени
   - время встречи
+- name: get_time_ago
+  effect: read
+  tags_en:
+  - time ago
+  - how long ago
+  - elapsed time
+  - relative time
+  tags_ru:
+  - сколько времени прошло
+  - как давно
+  - прошедшее время
+  - относительное время

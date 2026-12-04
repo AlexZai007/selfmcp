@@ -11,6 +11,7 @@ download; locks are unresolved stubs until then) and anything live (B5).
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from sqlalchemy import text
 from selfmcp_core.connectors import derive_trust
 from selfmcp_core.connectors.trust import ReleaseDigests
 from selfmcp_core.contracts import ToolDef
+from selfmcp_core.contracts.approvals import ApprovalTarget, ApprovalToken
 from selfmcp_core.contracts.connectors import SourceOrigin
 from selfmcp_core.contracts.curated import EffectDecision
 from selfmcp_core.db.engine import create_engine, session_factory
@@ -26,7 +28,12 @@ from selfmcp_core.events import LocalEventBus
 from selfmcp_core.testing.m3_fakes import FakeInbox
 from selfmcp_server.auth.crypto import ServerKey
 from selfmcp_server.catalog.annotate import AnnotateProvider, PgAnnotations
-from selfmcp_server.catalog.core import CatalogSettings
+from selfmcp_server.catalog.core import (
+    RELEASE_ACTION,
+    CatalogSettings,
+    ReleaseNeedsApproval,
+    release_target,
+)
 from selfmcp_server.catalog.curated import FileCuratedCatalog
 from selfmcp_server.catalog.effects import ApprovalRequired, PgEffectsReview
 from selfmcp_server.catalog.registry import (
@@ -113,7 +120,16 @@ async def test_changed_description_hides_the_tool_until_approved(sessions):
     assert await cat.get("wx__forecast") is None
     assert [h.status for h in held] == ["changed"]
     assert not any(h.entry.name == "forecast" for h in await cat.search("forecast"))
-    assert await cat.release_tool("wx__forecast", actor="owner")
+    # the store refuses a release without an owner approval for this definition (ADR 0059)
+    with pytest.raises(ReleaseNeedsApproval):
+        await cat.release_tool("wx__forecast", actor="owner")
+    assert await cat.get("wx__forecast") is None
+    d = await cat.hold_detail("wx__forecast")
+    now = datetime.now(UTC)
+    token = ApprovalToken("ch_1", RELEASE_ACTION,  # type: ignore[arg-type]
+                          ApprovalTarget.of(release_target("wx__forecast", d.def_hash)),
+                          "totp", b"n" * 16, now, now + timedelta(minutes=5))
+    assert await cat.release_tool("wx__forecast", actor="owner", approval=token)
     e = await cat.get("wx__forecast")
     assert e is not None and e.description == "Forecast and radar."
     assert bus.published[-1][0] == "catalog_changed"

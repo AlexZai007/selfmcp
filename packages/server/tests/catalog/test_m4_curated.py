@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -82,14 +83,28 @@ def test_curated_effects_are_applied_by_the_gate(shipped):
         assert g.manifest.effects.of(t.name) == t.effect
 
 
-def test_install_files_empty_until_locks_resolve(shipped):
-    s = shipped.summary()
-    assert set(s["unresolved_locks"]) == {c for c in shipped.ids()
-                                          if shipped.get(c).source_kind in ("npm", "pypi")}
-    assert shipped.install_files("time") == {}
+def test_install_files_empty_until_locks_resolve(shipped, copy):
+    # shipped locks are resolved (ADR 0060); the records are not reviewed yet
+    assert shipped.summary()["unresolved_locks"] == []
+    assert set(shipped.install_files("time")) == {"requirements.txt"}
     strict = C.FileCuratedCatalog(ROOT, strict=True)
-    assert any("not resolved" in p for p in strict.problems)
     assert any("reviewed_at empty" in p for p in strict.problems)
+    # a stub carries no files and fails the release rules
+    (copy / "connectors/time.lock").write_text(_stub("pypi", "mcp-server-time", "2026.11.27"))
+    stub = C.FileCuratedCatalog(copy)
+    assert stub.summary()["unresolved_locks"] == ["time"]
+    assert stub.install_files("time") == {}
+    assert any("not resolved" in p for p in C.FileCuratedCatalog(copy, strict=True).problems)
+
+
+def _stub(eco: str, pkg: str, ver: str, constraints: list[str] | None = None) -> str:
+    data: dict[str, object] = {"format": "selfmcp.lock/v1", "ecosystem": eco, "package": pkg,
+                               "version": ver}
+    if constraints:
+        data["constraints"] = constraints
+    data.update(resolved=False, files={})
+    return ("# Unresolved lock stub: the exact package pin without the dependency tree.\n"
+            + yaml.safe_dump(data, sort_keys=False))
 
 
 def _edit(path: Path, fn) -> None:
@@ -100,8 +115,8 @@ def _edit(path: Path, fn) -> None:
 @pytest.mark.parametrize("case,edit,needle", [
     ("effect", lambda t: t.replace("effect: write", "effect: read", 1),
      "record says read"),
-    ("lock version", lambda t: t.replace("version: 2025.7.1", "version: 9.9.9"),
-     "lock does not pin"),
+    ("lock version", lambda t: t.replace("version: 2026.11.27", "version: 9.9.9"),
+     "does not pin"),
     ("lossless flag", lambda t: t.replace("server_json_lossless: true",
                                           "server_json_lossless: false"), "round trip"),
     ("unknown key", lambda t: t + "\ntrust: curated\n", "unknown keys"),
@@ -204,6 +219,7 @@ def test_resolve_lock_with_a_fake_registry(tmp_path):
     npm_lock = tmp_path / "a.lock"
     shutil.copy(ROOT / "connectors/memory.lock", npm_lock)
     calls = []
+    ins: list[str] = []
 
     def fake(argv, cwd):
         calls.append(argv[1:3])
@@ -218,16 +234,22 @@ def test_resolve_lock_with_a_fake_registry(tmp_path):
                     "node_modules/dep": {"version": "1.0.0", "integrity": "sha512-BBBB",
                                          "resolved": C.NPM_REGISTRY + "dep/-/dep-1.0.0.tgz"}}}))
         else:
+            assert "--python-platform" in argv  # resolved for the runner, not the host
+            ins.append((cwd / "requirements.in").read_text())
             (cwd / "requirements.txt").write_text(
-                "mcp-server-time==2025.8.4 \\\n    --hash=sha256:" + "c" * 64 + "\n")
+                "mcp-server-time==2025.8.4 \\\n    --hash=sha256:" + "c" * 64 + "\n"
+                "mcp==1.30.0 \\\n    --hash=sha256:" + "d" * 64 + "\n")
 
     lock = C.resolve_lock(npm_lock, run=fake)
     assert lock.resolved and "package-lock.json" in lock.files
     assert npm_lock.read_text().startswith("# Resolved lock")
     py_lock = tmp_path / "b.lock"
-    shutil.copy(ROOT / "connectors/time.lock", py_lock)
-    assert C.resolve_lock(py_lock, run=fake).files["requirements.txt"].startswith(
-        "mcp-server-time==2025.8.4")
+    py_lock.write_text(_stub("pypi", "mcp-server-time", "2025.8.4", ["mcp<2"]))
+    py = C.resolve_lock(py_lock, run=fake)
+    assert py.files["requirements.txt"].startswith("mcp-server-time==2025.8.4")
+    assert ins == ["mcp-server-time==2025.8.4\nmcp<2\n"]  # constraints reach the resolver
+    assert py.constraints == ("mcp<2",)  # and stay in the lock for the next resolve
+    assert C.parse_lock(py_lock.read_text()).constraints == ("mcp<2",)
     assert calls == [["install", "--package-lock-only"], ["pip", "compile"]]
 
 
@@ -241,8 +263,22 @@ def _fake_resolver(argv, cwd):
                 "version": ver, "integrity": "sha512-AAAA",
                 "resolved": f"{C.NPM_REGISTRY}{pkg}/-/x-{ver}.tgz"}}}))
     else:
-        pin = (cwd / "requirements.in").read_text().strip()
-        (cwd / "requirements.txt").write_text(f"{pin} \\\n    --hash=sha256:{'c' * 64}\n")
+        # the root pin as is; a constraint ("mcp<2") as some pinned release of that name
+        pins = [ln if "==" in ln else re.split(r"[<>=!~]", ln)[0] + "==1.0"
+                for ln in (cwd / "requirements.in").read_text().split()]
+        (cwd / "requirements.txt").write_text("".join(
+            f"{pin} \\\n    --hash=sha256:{'c' * 64}\n" for pin in pins))
+
+
+@pytest.mark.parametrize("cons,eco", [(["https://example.test/x.whl"], "pypi"),
+                                       (["mcp; os_name == 'nt'"], "pypi"),
+                                       (["--index-url x"], "pypi"), ("mcp<2", "pypi"),
+                                       (["mcp<2"], "npm")])
+def test_lock_constraints_are_plain_ranges_for_pypi_only(cons, eco):
+    data = yaml.safe_load(_stub(eco, "pkg", "1.0"))
+    data["constraints"] = cons
+    with pytest.raises(ValueError, match="constraints"):
+        C.parse_lock(yaml.safe_dump(data))
 
 
 def test_check_cli_exit_codes(copy, capsys, tmp_path):

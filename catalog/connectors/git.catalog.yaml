@@ -155,3 +155,27 @@ tools:
   - ветки гит
   - ветки
   - репозиторий
+- name: git_remote
+  effect: read
+  tags_en:
+  - git remotes
+  - remote url
+  - list remotes
+  - origin
+  tags_ru:
+  - удаленные репозитории
+  - адрес репозитория
+  - список удаленных
+  - источник
+- name: git_merge
+  effect: write
+  tags_en:
+  - git merge
+  - merge branch
+  - combine branches
+  - merge commit
+  tags_ru:
+  - слить ветки
+  - слияние веток
+  - объединить ветки
+  - коммит слияния

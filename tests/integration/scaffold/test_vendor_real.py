@@ -166,6 +166,10 @@ def test_unresolved_lock_is_refused(tmp_path: Path):
     ("AGPL-3.0", False, False), ("GPL-3.0-or-later", False, False),
     ("SSPL-1.0", False, False), ("LGPL-3.0", False, False), ("unknown", False, False),
     ("(MPL-2.0 OR GPL-3.0)", False, True), ("BSD-3-Clause", False, True),
+    # ADR 0060: more permissive ids, free-text aliases (exact match only)
+    ("Apache-2.0 AND CNRI-Python", False, True), ("MIT-CMU", False, True),
+    ("3-Clause BSD License", False, True), ("BSD License", True, True),
+    ("Some BSD License", False, False),
 ])
 def test_licence_gate(lic: str, root: bool, ok: bool):
     if ok:
@@ -173,6 +177,13 @@ def test_licence_gate(lic: str, root: bool, ok: bool):
     else:
         with pytest.raises(V.VendorError):
             V.check_licence("p", lic, root=root)
+
+
+def test_hand_reviewed_licence_replaces_the_metadata_only_for_that_name():
+    V.check_licence("mcp-server-sqlite", "", root=True)  # README says MIT (REVIEWED)
+    V.check_licence("pypdfium2", "BSD-3-Clause, Apache-2.0, dependency licenses", root=False)
+    with pytest.raises(V.VendorError):
+        V.check_licence("mcp-server-sqlite-fork", "", root=True)
 
 
 def test_only_allowed_download_hosts():

@@ -1,6 +1,7 @@
 # 0059 — M4 integration: content and scaffold in the default app, held tools reach the owner
 
-Date: 2026-12-04. Status: accepted (integrated locally; M4 not closed). Closes the "shared
+Date: 2026-12-04. Status: accepted (integrated locally; M4 closed locally by
+[ADR 0060](0060-m4-close.md), which reran everything below after the disk was freed). Closes the "shared
 changes" lists of [ADR 0051](0051-ws-carry-m3-review-minors.md),
 [0052](0052-ws-catalog-curated-registry-effects.md) /
 [0058](0058-ws-catalog-review-fixes.md),
@@ -85,6 +86,12 @@ fake VPS cannot run `initdb`. Nothing was pruned: freeing that space deletes sha
 and caches and is the owner's decision. Until then, `make ci-local` is red on its
 integration step and the fake VPS e2e has not run on this tree, so **no M4 item is marked
 done**, and "no regression" is proven for the native and Linux unit suites only.
+
+**Update (ADR 0060).** The owner freed the disk (~40 GB free). The rerun found two real
+failures the ENOSPC errors had hidden: two integration tests still released a held tool
+without an approval (the review fix below made it required). Both are fixed; the
+integration suite, `make ci-local`, `make fakevps-e2e` and `make vault-stack-e2e` are
+green, and #9 is met on the 10 real packages. Results and remaining gaps: ADR 0060.
 
 ## Review fixes (2026-12-04, M4 final review)
 

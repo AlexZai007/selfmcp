@@ -167,3 +167,15 @@ tools:
   - корневые папки
   - доступ
   - каталоги
+- name: read_file
+  effect: read
+  tags_en:
+  - read file
+  - file contents
+  - open file
+  - text file
+  tags_ru:
+  - прочитать файл
+  - содержимое файла
+  - открыть файл
+  - текстовый файл

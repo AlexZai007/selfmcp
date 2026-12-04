@@ -4,11 +4,11 @@ schema: selfmcp.connector/v1
 id: git
 title: Git
 description: Read and change one git repository kept on the server.
-version: 2025.7.1
+version: 2026.11.27
 source:
   kind: pypi
   identifier: mcp-server-git
-  version: 2025.7.1
+  version: 2026.11.27
   lock: git.lock
   runtime_hint: uvx
 transport: stdio
@@ -36,9 +36,11 @@ effects:
   - git_log
   - git_show
   - git_branch
+  - git_remote
   write:
   - git_commit
   - git_add
   - git_reset
   - git_create_branch
   - git_checkout
+  - git_merge

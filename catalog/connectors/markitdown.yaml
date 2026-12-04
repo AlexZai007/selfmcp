@@ -4,11 +4,11 @@ schema: selfmcp.connector/v1
 id: markitdown
 title: MarkItDown
 description: Convert documents (PDF, Word, PowerPoint, Excel, HTML) to Markdown.
-version: 0.0.1a4
+version: 0.0.1a9
 source:
   kind: pypi
   identifier: markitdown-mcp
-  version: 0.0.1a4
+  version: 0.0.1a9
   lock: markitdown.lock
   runtime_hint: uvx
 transport: stdio

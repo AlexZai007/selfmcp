@@ -4,11 +4,11 @@ schema: selfmcp.connector/v1
 id: calculator
 title: Calculator
 description: Evaluate arithmetic expressions exactly; no network, no data.
-version: 0.2.0
+version: 0.2.1
 source:
   kind: pypi
   identifier: mcp-server-calculator
-  version: 0.2.0
+  version: 0.2.1
   lock: calculator.lock
   runtime_hint: uvx
 transport: stdio

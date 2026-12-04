@@ -29,6 +29,9 @@ effects:
   - getTinyImage
   - annotatedMessage
   - getResourceReference
+  - getResourceLinks
+  - startElicitation
+  - structuredContent
 tool_hints:
   printEnv:
     sensitive_output: true

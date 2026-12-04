@@ -17,8 +17,11 @@ effects equal the manifest's; every glob matches a listed tool; tags pass the wo
 template; our own text passes the poisoning scan; the `server.json` round trip matches the
 record. Release builds use `--strict`: resolved locks and a `reviewed_at` date.
 
-Current state: 10 entries, locks unresolved (needs the public registries: owner-run
-`resolve`), tool lists not yet checked against the pinned artifacts (`reviewed_at` empty).
+Current state (ADR 0060): 10 entries, locks resolved (PyPI for CPython 3.12 on Linux; an
+optional `constraints` list caps a dependency, e.g. `mcp<2`); every pinned artifact
+installs, runs read-only under 160 MB and lists exactly the record's tools
+(`tests/integration/scaffold/test_real_packages.py`). Effects and tags are not yet
+reviewed by the owner (`reviewed_at` empty), so no release digests are written.
 
 Check: `uv run python -m selfmcp_server.catalog.curated check [--strict] [--digests out.json]`.
 Resolve (network, owner): `uv run python -m selfmcp_server.catalog.curated resolve [ids]`.

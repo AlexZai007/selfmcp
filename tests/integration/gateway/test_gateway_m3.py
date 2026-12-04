@@ -365,7 +365,17 @@ async def test_pg_catalog_carries_sensitive_output_raise_only(db_settings):
         store.invalidate()
         # held as ``changed`` (M4 pinning) until the owner releases it; raised either way
         assert await store.get(f"{ns}__read") is None
-        assert await store.release_tool(f"{ns}__read", actor="owner")
+        from datetime import UTC, datetime, timedelta
+
+        from selfmcp_core.contracts.approvals import ApprovalTarget, ApprovalToken
+        from selfmcp_server.catalog.core import RELEASE_ACTION, release_target
+
+        d = await store.hold_detail(f"{ns}__read")
+        now = datetime.now(UTC)
+        token = ApprovalToken("ch_1", RELEASE_ACTION,  # type: ignore[arg-type]
+                              ApprovalTarget.of(release_target(f"{ns}__read", d.def_hash)),
+                              "totp", b"n" * 16, now, now + timedelta(minutes=5))
+        assert await store.release_tool(f"{ns}__read", actor="owner", approval=token)
         assert (await store.get(f"{ns}__read")).sensitive_output  # and it stays raised
     finally:
         await engine.dispose()

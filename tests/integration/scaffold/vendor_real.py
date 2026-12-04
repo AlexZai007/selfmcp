@@ -50,6 +50,8 @@ MAX_FILE = 64 * 1024 * 1024
 PERMISSIVE = frozenset({
     "MIT", "MIT-0", "APACHE-2.0", "BSD-2-CLAUSE", "BSD-3-CLAUSE", "BSD", "ISC", "0BSD",
     "PSF-2.0", "PYTHON-2.0", "UNLICENSE", "CC0-1.0", "ZLIB", "BLUEOAK-1.0.0",
+    "CNRI-PYTHON",  # OSI-approved permissive (Python 1.6), e.g. part of ``regex``
+    "MIT-CMU", "HPND",  # permissive MIT variants, e.g. ``pillow``
 })
 # Dependencies only: file-level weak copyleft, redistributed unmodified into a git-ignored
 # test cache (e.g. certifi). LGPL, GPL, AGPL, SSPL, non-free and unknown are refused.
@@ -73,8 +75,18 @@ class VendorError(RuntimeError):
 
 # ------------------------------------------------------------------ licences
 
+# Free-text ``License:`` fields of older wheels -> SPDX ids (exact match only)
+ALIASES = {
+    "3-CLAUSE BSD LICENSE": "BSD-3-CLAUSE", "BSD 3-CLAUSE": "BSD-3-CLAUSE",
+    "NEW BSD LICENSE": "BSD-3-CLAUSE", "BSD LICENSE": "BSD", "MIT LICENSE": "MIT",
+    "APACHE 2.0": "APACHE-2.0", "APACHE LICENSE 2.0": "APACHE-2.0",
+    "APACHE LICENSE, VERSION 2.0": "APACHE-2.0", "APACHE SOFTWARE LICENSE": "APACHE-2.0",
+}
+
+
 def _norm(lic: str) -> str:
-    return lic.strip().strip("()").strip().upper()
+    n = lic.strip().strip("()").strip().upper()
+    return ALIASES.get(n, n)
 
 
 def permissive(expr: str) -> bool:
@@ -91,9 +103,22 @@ def permissive(expr: str) -> bool:
     return _norm(text) in PERMISSIVE
 
 
+# Packages whose metadata licence is missing or free text that the rules above cannot
+# read, reviewed by hand (ADR 0060): the SPDX expression used instead, per exact name.
+REVIEWED = {
+    # the wheel carries no licence field; its README section "License" says MIT
+    "mcp-server-sqlite": "MIT",
+    # "BSD-3-Clause, Apache-2.0, dependency licenses": PDFium binary (BSD-3-Clause) plus
+    # permissive build components and the GCC runtime (runtime library exception)
+    "pypdfium2": "Apache-2.0 OR BSD-3-Clause",
+}
+
+
 def check_licence(name: str, lic: str, *, root: bool) -> None:
     """Roots: permissive. Dependencies: permissive, or a listed weak copyleft
-    (``DEP_EXTRA``); empty or unknown licences are refused for both."""
+    (``DEP_EXTRA``); a hand-reviewed entry (``REVIEWED``) replaces the metadata licence.
+    Empty or unknown licences are refused."""
+    lic = REVIEWED.get(name, lic)
     if root and not permissive(lic):
         raise VendorError(f"{name}: root package licence {lic or 'unknown'!r} is not "
                           "permissive")

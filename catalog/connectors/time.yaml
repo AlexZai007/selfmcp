@@ -4,11 +4,11 @@ schema: selfmcp.connector/v1
 id: time
 title: Time
 description: Current time and time zone conversion; no network.
-version: 2025.8.4
+version: 2026.11.27
 source:
   kind: pypi
   identifier: mcp-server-time
-  version: 2025.8.4
+  version: 2026.11.27
   lock: time.lock
   runtime_hint: uvx
 transport: stdio
@@ -27,3 +27,4 @@ effects:
   read:
   - get_current_time
   - convert_time
+  - get_time_ago

@@ -84,13 +84,17 @@ class CatalogLock:
     version: str
     resolved: bool
     files: Mapping[str, str] = field(default_factory=dict, repr=False)
+    # PyPI only: extra requirement lines for the resolver when the root's own ranges admit
+    # a release that breaks it (e.g. ``mcp<2``); reviewed with the entry (ADR 0060)
+    constraints: tuple[str, ...] = ()
 
 
 def parse_lock(text: str) -> CatalogLock:
     data = yaml.safe_load(text)
     if not isinstance(data, Mapping) or data.get("format") != LOCK_FORMAT:
         raise ValueError(f"lock: format must be {LOCK_FORMAT}")
-    unknown = set(data) - {"format", "ecosystem", "package", "version", "resolved", "files"}
+    unknown = set(data) - {"format", "ecosystem", "package", "version", "resolved", "files",
+                           "constraints"}
     if unknown:
         raise ValueError(f"lock: unknown keys {sorted(unknown)}")
     eco = data.get("ecosystem")
@@ -108,11 +112,23 @@ def parse_lock(text: str) -> CatalogLock:
     eco_s = str(eco)
     if set(files) - LOCK_FILES[eco_s]:
         raise ValueError(f"lock: only {sorted(LOCK_FILES[eco_s])} for {eco_s}")
+    cons = data.get("constraints") or []
+    if not isinstance(cons, list) or not all(
+            isinstance(c, str) and _CONSTRAINT.fullmatch(c) for c in cons):
+        raise ValueError("lock: constraints are requirement lines like 'name<2'")
+    if cons and eco_s != "pypi":
+        raise ValueError("lock: constraints are for pypi locks only")
     if resolved:
         _check_resolved(eco_s, pkg, ver, files)
     elif files:
         raise ValueError("lock: an unresolved lock carries no files")
-    return CatalogLock(eco, pkg, ver, resolved, dict(files))  # type: ignore[arg-type]
+    return CatalogLock(eco, pkg, ver, resolved, dict(files),  # type: ignore[arg-type]
+                       tuple(cons))
+
+
+# a name and version ranges only: no URLs, markers, options or extra lines
+_CONSTRAINT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\s*(?:(?:[<>=!~]=?|===)\s*[A-Za-z0-9.*+!]+"
+                         r"\s*,?\s*)+")
 
 
 NPM_REGISTRY = "https://registry.npmjs.org/"  # where every tarball of a curated lock comes from
@@ -414,12 +430,19 @@ def resolve_lock(lock_path: Path, *, run: Runner = _run) -> CatalogLock:
             files = {"package.json": pkg_json + "\n",
                      "package-lock.json": (work / "package-lock.json").read_text()}
         else:
-            (work / "requirements.in").write_text(f"{lock.package}=={lock.version}\n")
+            (work / "requirements.in").write_text(
+                "".join(f"{r}\n" for r in (f"{lock.package}=={lock.version}",
+                                           *lock.constraints)))
+            # resolve for the runner (CPython 3.12 on Linux), not for the owner's host
             run([shutil.which("uv") or "uv", "pip", "compile", "--generate-hashes",
-                 "--no-header", "requirements.in", "-o", "requirements.txt"], work)
+                 "--no-header", "--python-version", "3.12", "--python-platform",
+                 "x86_64-manylinux_2_28", "requirements.in", "-o", "requirements.txt"], work)
             files = {"requirements.txt": (work / "requirements.txt").read_text()}
-    data = {"format": LOCK_FORMAT, "ecosystem": lock.ecosystem, "package": lock.package,
-            "version": lock.version, "resolved": True, "files": files}
+    data: dict[str, Any] = {"format": LOCK_FORMAT, "ecosystem": lock.ecosystem,
+                            "package": lock.package, "version": lock.version}
+    if lock.constraints:
+        data["constraints"] = list(lock.constraints)
+    data.update(resolved=True, files=files)
     new_text = header.replace("Unresolved lock stub: the exact package pin without the "
                               "dependency tree.", "Resolved lock: the full tree, pinned by "
                               "hash.") + yaml.safe_dump(data, sort_keys=False, width=100)

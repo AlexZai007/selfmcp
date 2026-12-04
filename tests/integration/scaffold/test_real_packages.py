@@ -27,11 +27,12 @@ from typing import Any
 import pytest
 import yaml
 
+from selfmcp_orchestrator import bodies as B
 from selfmcp_orchestrator.engine import Orchestrator
 from selfmcp_orchestrator.mapping import run_spec
 from selfmcp_orchestrator.models import InstallSpec, RunSpec
 from selfmcp_server.connectors.module import curated_lock_files
-from selfmcp_server.connectors.runner import install_spec
+from selfmcp_server.connectors.runner import PROTOCOL_VERSION, install_spec
 
 from . import vendor_real as V
 from .conftest import Rig, bridge_requests, registries_up, sh
@@ -70,17 +71,36 @@ def prod_run_spec(manifest: dict[str, Any], instance: str, artifact: str,
 
 
 def tools_list(rig: Rig, instance: str, token: str) -> list[str]:
+    """The hub's handshake (``RunnerConnectors._initialize``: initialize -> initialized),
+    then ``tools/list``; SDK stdio servers refuse requests before it."""
+    def post(body: dict[str, Any]) -> dict[str, Any]:
+        return {"method": "POST", "path": "/mcp", "token": token, "body": body}
+
+    init = post({"jsonrpc": "2.0", "id": "i1", "method": "initialize",
+                 "params": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+                            "clientInfo": {"name": "selfmcp-hub", "version": "0"}}})
+    initialized = post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    listing = post({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+    ready = False
     for _ in range(80):
         try:
-            res = bridge_requests(rig, instance, [{
-                "method": "POST", "path": "/mcp", "token": token,
-                "body": {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}}])[0]
+            if not ready:
+                first = bridge_requests(rig, instance, [init])[0]
+                ready = first["status"] == 200 and "result" in first["body"]
+                if ready:
+                    bridge_requests(rig, instance, [initialized])
+            res = bridge_requests(rig, instance, [listing])[0] if ready else first
         except RuntimeError:
             res = {"status": 0}
         if res["status"] == 200 and "result" in res["body"]:
             return sorted(t["name"] for t in res["body"]["result"]["tools"])
         subprocess.run(["sleep", "0.25"], check=False)
-    raise AssertionError(f"{instance}: no tools/list answer: {res}")
+    cid = sh("docker", "ps", "-aq", "--filter", f"label=selfmcp.prefix={rig.prefix}",
+             "--filter", f"label=selfmcp.instance={instance}", check=False).split()
+    logs = subprocess.run(["docker", "logs", "--tail", "40", cid[0]], capture_output=True,
+                          text=True, check=False) if cid else None
+    tail = (logs.stdout + logs.stderr)[-3000:] if logs else "no container"
+    raise AssertionError(f"{instance}: no tools/list answer: {res}\n{tail}")
 
 
 def memory_mb(rig: Rig, instance: str) -> tuple[float, float]:
@@ -108,10 +128,15 @@ async def install_and_list(o: Orchestrator, rig: Rig, manifest: dict[str, Any],
     if not (manifest.get("entrypoint") or {}).get("command"):
         assert res.launcher in names, (res.launcher, names)
     instance = f"real{secrets.token_hex(3)}"
+    await seed_volumes(o, rig, manifest, instance)
     st = await o.ensure(prod_run_spec(manifest, instance, res.artifact, res.launcher))
     try:
         listed = tools_list(rig, instance, st.app_token)
         used, limit = memory_mb(rig, instance)
+        V.CACHE.mkdir(parents=True, exist_ok=True)
+        with (V.CACHE / "runs.jsonl").open("a") as f:  # evidence for the ADR, git-ignored
+            f.write(json.dumps({"id": manifest["id"], "used_mib": round(used, 1),
+                                "limit_mib": round(limit, 1)}) + "\n")
         assert limit <= LIMIT_MB + 1 and used < LIMIT_MB, (used, limit)
         host = container_config(rig, instance)
         assert host["ReadonlyRootfs"] is True
@@ -120,6 +145,24 @@ async def install_and_list(o: Orchestrator, rig: Rig, manifest: dict[str, Any],
     finally:
         await o.stop(instance)
         await o.drop_artifact(res.artifact)
+
+
+# What the owner puts into a fresh volume before the first start: ``mcp-server-git``
+# exits unless ``--repository`` is a git repository (an empty volume is not).
+SEEDS = {("git", "repo"): ["git", "init", "-q", "-b", "main", "/v"]}
+
+
+async def seed_volumes(o: Orchestrator, rig: Rig, manifest: dict[str, Any],
+                       instance: str) -> None:
+    for v in manifest.get("volumes") or []:
+        cmd = SEEDS.get((manifest["id"], v["name"]))
+        if cmd is None:
+            continue
+        await o._ensure_conn_volume(instance, v["name"], v.get("size_mb", 200))
+        sh("docker", "run", "--rm", "--network", "none", "--user",
+           f"{B.CONNECTOR_UID}:{B.CONNECTOR_UID}", "--label", f"selfmcp.prefix={rig.prefix}",
+           "-v", f"{B.conn_volume(rig.settings, instance, v['name'])}:/v",
+           "--entrypoint", cmd[0], "selfmcp-runner-python:dev", *cmd[1:])
 
 
 def container_config(rig: Rig, instance: str) -> dict[str, Any]:
@@ -294,4 +337,6 @@ async def test_curated_package_installs_and_lists_its_tools(cid: str, engine: Or
     files = curated_lock_files()({**manifest, "_review": {"origin": "catalog"}})
     assert files == entry.files
     names = await install_and_list(engine, rig, manifest, files, vendored)
-    assert names == sorted(t["name"] for t in record["tools"])
+    # what the pinned artifact really lists, for the owner's review (git-ignored cache)
+    (V.CACHE / f"tools-{cid}.json").write_text(json.dumps(names, indent=1) + "\n")
+    assert names == sorted(t["name"] for t in record["tools"]), names

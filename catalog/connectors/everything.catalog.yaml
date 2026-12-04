@@ -107,3 +107,39 @@ tools:
   - ссылка
   - пример
   - тест
+- name: getResourceLinks
+  effect: read
+  tags_en:
+  - resource links
+  - test resources
+  - sample links
+  - demo
+  tags_ru:
+  - ссылки на ресурсы
+  - тестовые ресурсы
+  - пример ссылок
+  - демо
+- name: startElicitation
+  effect: read
+  tags_en:
+  - elicitation
+  - ask user
+  - test question
+  - demo
+  tags_ru:
+  - уточнение
+  - спросить пользователя
+  - тестовый вопрос
+  - демо
+- name: structuredContent
+  effect: read
+  tags_en:
+  - structured content
+  - structured output
+  - test result
+  - demo
+  tags_ru:
+  - структурированный ответ
+  - структурированный вывод
+  - тестовый результат
+  - демо

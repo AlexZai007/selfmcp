@@ -4,11 +4,11 @@ schema: selfmcp.connector/v1
 id: fetch
 title: Fetch
 description: Fetch one web page from an allowed site and return it as Markdown.
-version: 2025.4.7
+version: 2026.11.27
 source:
   kind: pypi
   identifier: mcp-server-fetch
-  version: 2025.4.7
+  version: 2026.11.27
   lock: fetch.lock
   runtime_hint: uvx
 transport: stdio
