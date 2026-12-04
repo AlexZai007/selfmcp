@@ -39,7 +39,7 @@ not seen as local) and its minor ones were fixed by the builder and recorded in 
 | `make ci-local` | all run steps green; unit-native 4256 passed / 20 skipped, unit-linux 4246 / 30, integration 120 / 2; Windows not run (B1/B7) |
 | `make fakevps-e2e` | 15 passed |
 | `make e2e-install FIXTURE=macos` | flow 144 passed / 2 skipped; provision 12 passed / 1 skipped |
-| gitleaks v8.30.1 `git` over full history | see the commit after this one |
+| gitleaks v8.30.1 `git` over full history | no leaks, 47 commits (after commit d587fb0) |
 | test VPS address in tree or history | absent |
 
 ## Not done
