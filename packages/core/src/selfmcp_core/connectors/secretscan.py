@@ -12,7 +12,7 @@ from collections import Counter
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 SECRET_NAME = re.compile(r"(?i)(token|secret|key|password|passwd|pass|auth|cookie|session|dsn"
-                         r"|credential|bearer|private)")
+                         r"|credential|bearer|private|api_?hash)")
 # Names that match SECRET_NAME but are ordinary settings.
 _NOT_SECRET_NAME = re.compile(r"(?i)^(keyword|keywords|key_?id|keyspace|monkey|authors?|"
                               r"auth_?(url|type|mode|method|provider|server|host|domain)|"
@@ -58,6 +58,19 @@ def _looks_random(v: str) -> bool:
     return classes >= 2 and entropy(v) >= MIN_ENTROPY_BITS
 
 
+def _trim_sentence_end(url: str) -> str:
+    """``http://host:8765.`` at the end of a sentence: drop the punctuation when what is
+    left parses, so the port is not read as malformed (ADR 0067 #3)."""
+    t = url.rstrip(".,;:!?)")
+    if t == url:
+        return url
+    try:
+        _ = urlsplit(t).port
+    except ValueError:
+        return url
+    return t
+
+
 def secret_value_reason(value: str) -> str | None:
     """Why ``value`` looks like a secret, or ``None``."""
     v = value.strip()
@@ -76,7 +89,7 @@ def secret_value_reason(value: str) -> str | None:
     if _KW_PASSWORD.search(v):
         return "password in connection string"
     if _URLISH.match(v) and " " not in v:
-        _, found, dropped = _split(v)
+        _, found, dropped = _split(_trim_sentence_end(v))
         if found or dropped:
             return "credential in URL"
     if _JWT.match(v):

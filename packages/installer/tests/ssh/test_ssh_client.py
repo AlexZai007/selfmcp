@@ -177,3 +177,46 @@ def test_known_hosts_patterns(tmp_path: Path) -> None:
     assert lines[1].startswith("[192.0.2.1]:2222 ssh-ed25519 ")
     assert known.asyncssh_known_hosts("192.0.2.9", 22) is None
     assert not known.forget("192.0.2.9", 22)
+
+
+# ---------------------------------------------------------------- M5 (ADR 0064)
+@pytest.mark.m5
+def test_windows_key_acl_runs_before_any_key_byte(tmp_path: Path) -> None:
+    """The Windows order, on any host: empty file -> icacls owner-only -> data."""
+    from selfmcp_installer.ssh import acl_command, write_private
+
+    calls: list[tuple[list[str], int]] = []
+
+    def run(argv: list[str]) -> None:
+        calls.append((argv, Path(argv[1]).stat().st_size))
+
+    target = tmp_path / "selfmcp_ed25519.tmp"
+    write_private(target, b"private", windows=True, run=run, user="owner")
+    assert calls == [(acl_command(target, "owner"), 0)]  # still empty when the ACL is set
+    assert calls[0][0][2:] == ["/inheritance:r", "/grant:r", "owner:F"]
+    assert target.read_bytes() == b"private"
+
+
+@pytest.mark.m5
+def test_ensure_keypair_windows_path(tmp_path: Path) -> None:
+    from pathlib import PureWindowsPath
+
+    from selfmcp_installer.ssh import default_key_path
+
+    seen: list[list[str]] = []
+    key = ensure_keypair(tmp_path / "w" / "selfmcp_ed25519", windows=True,
+                         run=lambda argv: seen.append(argv))
+    assert seen and seen[0][0] == "icacls" and seen[0][1].endswith("selfmcp_ed25519.tmp")
+    assert key.public_data == ensure_keypair(tmp_path / "w" / "selfmcp_ed25519").public_data
+    win = default_key_path(PureWindowsPath(r"C:\Users\owner"))  # type: ignore[arg-type]
+    assert str(win) == r"C:\Users\owner\.ssh\selfmcp_ed25519"
+
+
+@pytest.mark.m5
+async def test_fetch_host_key_before_auth(server: Server) -> None:
+    from selfmcp_installer.ssh import Unreachable, fetch_host_key
+
+    key = await fetch_host_key("127.0.0.1", server.port)
+    assert key.public_data == server.host_key.public_data
+    with pytest.raises(Unreachable):
+        await fetch_host_key("127.0.0.1", 1, budget=3)

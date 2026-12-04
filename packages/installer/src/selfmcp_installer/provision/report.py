@@ -37,6 +37,9 @@ class ProvisionReport:
     host_fingerprint: str = ""
     host_key_first_seen: bool = False  # TOFU: recorded on this run; compare it with the console
     login: str = ""
+    url: str = ""            # canonical public URL (after the hostname/TLS chain)
+    hostname_kind: str = ""  # domain | sslip | ip (chain mode)
+    notes: list[str] = field(default_factory=list)
     steps: list[StepResult] = field(default_factory=list)
     seconds: float = 0.0
 
@@ -65,6 +68,7 @@ class ProvisionReport:
         return (f"DONE in {self.seconds:.0f}s; changed: {', '.join(self.changed) or '-'}; "
                 f"skipped: {', '.join(self.skipped) or '-'}; "
                 f"unavailable: {', '.join(self.unavailable) or '-'}\n"
+                f"url: {self.url or '-'}\n"
                 f"host key: {self.host_fingerprint} ({seen})")
 
     def to_json(self) -> str:

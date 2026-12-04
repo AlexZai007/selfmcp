@@ -20,9 +20,10 @@ from selfmcp_installer.provision import steps as st
 from selfmcp_installer.ssh import ensure_keypair
 
 PASSWORD = "unit-test-password"
-STEP_NAMES = ("preflight", "admin_user", "wait_apt", "base_packages", "docker", "swapfile",
-              "ntp", "reboot", "firewall", "provider_probe", "deploy_files", "images",
-              "validate", "compose_up", "healthz", "owner_bootstrap")
+STEP_NAMES = ("preflight", "admin_user", "wait_apt", "base_packages", "unattended_upgrades",
+              "docker", "swapfile", "ntp", "reboot", "firewall", "fail2ban", "provider_probe",
+              "deploy_files", "images", "validate", "compose_up", "healthz", "hostname_tls",
+              "vault_db_role", "stack_running", "owner_bootstrap")
 
 
 @dataclass
@@ -99,8 +100,13 @@ def stub_steps(monkeypatch: pytest.MonkeyPatch, bed: Bed) -> list[str]:
         assert await rejected()
         return StepResult("sshd_hardening", "ok")
 
-    async def write_state(ctx: st.StepContext, steps: Any, version: str) -> StepResult:
+    async def write_state(ctx: st.StepContext, steps: Any, version: str,
+                          server_copy: Any = None) -> StepResult:
         return StepResult("state", "ok")
+
+    async def prepare(ctx: st.StepContext, resolve: Any) -> list[str]:
+        calls.append("hostname_prepare")
+        return []
 
     async def container(remote: Any) -> bool:
         return True
@@ -109,6 +115,7 @@ def stub_steps(monkeypatch: pytest.MonkeyPatch, bed: Bed) -> list[str]:
         monkeypatch.setattr(st, name, stub(name))
     monkeypatch.setattr(st, "sshd_hardening", hardening)
     monkeypatch.setattr(st, "write_state", write_state)
+    monkeypatch.setattr(st, "hostname_prepare", prepare)
     monkeypatch.setattr(st, "detect_container", container)
     return calls
 

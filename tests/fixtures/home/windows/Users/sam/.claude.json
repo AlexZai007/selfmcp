@@ -1,0 +1,77 @@
+{
+  "numStartups": 12,
+  "mcpServers": {
+    "docs-remote": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp?api_key={{planted:remote_url_key}}",
+      "headers": {
+        "Authorization": "Bearer {{planted:remote_bearer}}"
+      }
+    },
+    "memory": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-memory"
+      ]
+    },
+    "sequential-thinking": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-sequential-thinking"
+      ]
+    },
+    "local-files": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "{{home}}/Documents"
+      ]
+    },
+    "telegram": {
+      "command": "uvx",
+      "args": [
+        "mcp-telegram"
+      ],
+      "env": {
+        "API_ID": "123456",
+        "API_HASH": "{{planted:telegram_api_hash}}"
+      }
+    },
+    "web-search": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "example-search-mcp",
+        "--api-key",
+        "{{planted:search_args_key}}"
+      ]
+    },
+    "memory-cmd": {
+      "command": "cmd",
+      "args": [
+        "/c",
+        "npx",
+        "-y",
+        "@modelcontextprotocol/server-memory"
+      ]
+    }
+  },
+  "projects": {
+    "{{home}}/code/garden": {
+      "allowedTools": [],
+      "mcpServers": {
+        "garden-db": {
+          "command": "uvx",
+          "args": [
+            "mcp-server-sqlite",
+            "--db-path",
+            "{{home}}/code/garden/garden.db"
+          ]
+        }
+      }
+    }
+  }
+}

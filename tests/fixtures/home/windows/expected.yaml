@@ -1,0 +1,154 @@
+# Ground truth for the windows synthetic home (ARCH §17.2, ADR 0061).
+# Paths are relative to this folder. Values marked {{planted:<id>}} / {{bait:<id>}} in
+# the tree are generated at materialize time (selfmcp_installer.testing.home), never
+# stored in the repository.
+schema: selfmcp.home-fixture/v1
+os: windows
+home: Users/sam
+onedrive: Users/sam/OneDrive
+
+# expect: detect = must be found and moved to the vault (recall set);
+#         report_only = entropy only, reported, never replaced (O20);
+#         excluded = in a hard-excluded file: never read, never uploaded.
+planted:
+  - {id: notes_bank_password, kind: password, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Finance/Accounts.md]}
+  - {id: notes_card, kind: card, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Finance/Accounts.md]}
+  - {id: notes_iban, kind: iban, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Finance/Accounts.md]}
+  - {id: notes_bold_password, kind: password, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Finance/Accounts.md]}
+  - {id: notes_ru_mail_password, kind: password, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Finance/Accounts.md]}
+  - {id: notes_wifi_password, kind: password, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Finance/Accounts.md]}
+  - {id: notes_login_pair_password, kind: password, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Finance/Accounts.md]}
+  - {id: notes_table_password, kind: password, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Finance/Accounts.md]}
+  - {id: notes_plain_card, kind: card_plain, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Finance/Accounts.md]}
+  - {id: notes_ru_passport, kind: ru_passport, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Personal/Documents.md]}
+  - {id: notes_snils, kind: snils, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Personal/Documents.md]}
+  - {id: notes_inn, kind: inn, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Personal/Documents.md]}
+  - {id: notes_us_ssn, kind: us_ssn, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Personal/Documents.md]}
+  - {id: notes_ru_password, kind: password, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Personal/Documents.md]}
+  - {id: notes_anthropic_key, kind: anthropic_key, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Dev/Keys.md]}
+  - {id: notes_aws_key_id, kind: aws_key_id, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Dev/Keys.md]}
+  - {id: notes_aws_secret, kind: aws_secret, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Dev/Keys.md]}
+  - {id: notes_slack_bot, kind: slack_bot, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Dev/Keys.md]}
+  - {id: notes_tg_bot_token, kind: chat_bot_token, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Dev/Keys.md]}
+  - {id: notes_code_openai_key, kind: openai_key, expect: detect,
+     files: [Users/sam/OneDrive/Documents/Notes/Dev/Keys.md]}
+  - {id: journal_totp, kind: totp_seed, expect: detect,
+     files: [Users/sam/iCloudDrive/iCloud~md~obsidian/Journal/2026-01-05.md]}
+  - {id: journal_entropy, kind: high_entropy, expect: report_only,
+     files: [Users/sam/iCloudDrive/iCloud~md~obsidian/Journal/2026-01-06.md]}
+  - {id: settings_github_token, kind: github_token, expect: detect,
+     files: [Users/sam/.claude/settings.json]}
+  - {id: remote_url_key, kind: generic_key, expect: detect,
+     files: [Users/sam/.claude.json, Users/sam/.cursor/mcp.json]}
+  - {id: remote_bearer, kind: bearer, expect: detect,
+     files: [Users/sam/.claude.json]}
+  - {id: telegram_api_hash, kind: hex32, expect: detect,
+     files: [Users/sam/.claude.json]}
+  - {id: search_args_key, kind: generic_key, expect: detect,
+     files: [Users/sam/.claude.json]}
+  - {id: codex_header_key, kind: generic_key, expect: detect,
+     files: [Users/sam/.codex/config.toml]}
+  - {id: transcript_ssh_password, kind: password, expect: excluded,
+     files: [Users/sam/.claude/projects/C--Users-sam-code-garden/2f9c1e0a-transcript.jsonl]}
+  - {id: codex_session_password, kind: password, expect: excluded,
+     files: [Users/sam/.codex/sessions/2026/01/05/rollout-2026-01-05T10-00-00.jsonl]}
+  - {id: selfmcp_log_password, kind: password, expect: excluded,
+     files: [Users/sam/.selfmcp/install.log]}
+
+# Values that look random but are not secrets: no confirmed detection may cover them.
+bait:
+  - {id: snippets_data_uri, kind: data_uri, file: Users/sam/OneDrive/Documents/Notes/Dev/Snippets.md}
+  - {id: snippets_code_hex, kind: fenced_code, file: Users/sam/OneDrive/Documents/Notes/Dev/Snippets.md}
+  - {id: canvas_node_a, kind: canvas, file: Users/sam/OneDrive/Documents/Notes/Board.canvas}
+  - {id: canvas_node_b, kind: canvas, file: Users/sam/OneDrive/Documents/Notes/Board.canvas}
+  - {id: canvas_edge, kind: canvas, file: Users/sam/OneDrive/Documents/Notes/Board.canvas}
+  - {id: excalidraw_id, kind: excalidraw, file: Users/sam/OneDrive/Documents/Notes/Sketch.excalidraw.md}
+
+# Generated images (SPECIMEN data only). expect: document = score >= 0.8 (vault
+# 'document'); review = 0.4-0.8 local review; none = not a document.
+images:
+  - {file: Users/sam/OneDrive/Documents/Notes/Attachments/passport-scan.png, generator: passport_specimen, expect: document, expect_without_ocr: document}
+  - {file: Users/sam/OneDrive/Documents/Notes/Attachments/IMG_0042.jpg, generator: id_card_specimen, expect: document, expect_without_ocr: review}
+  - {file: Users/sam/OneDrive/Documents/Notes/Attachments/IMG_1234.jpg, generator: id_card_photo, expect: document, expect_without_ocr: none}
+  - {file: Users/sam/OneDrive/Documents/Notes/Attachments/IMG_1235.HEIC, generator: heic_stub, expect: review, expect_without_ocr: review}
+  - {file: Users/sam/OneDrive/Documents/Notes/Attachments/sunset.jpg, generator: photo, expect: none, expect_without_ocr: none}
+
+vaults:
+  - {name: Notes, path: 'Users/sam/OneDrive/Documents/Notes', sync: onedrive, notes: 8}
+  - {name: Journal, path: 'Users/sam/iCloudDrive/iCloud~md~obsidian/Journal', sync: icloud, notes: 2}
+
+# Hard excludes: never read, never uploaded (the transcript holds a password).
+excluded:
+  - {source: claude_transcripts, file: Users/sam/.claude/projects/C--Users-sam-code-garden/2f9c1e0a-transcript.jsonl}
+  - {source: codex_sessions, file: Users/sam/.codex/sessions/2026/01/05/rollout-2026-01-05T10-00-00.jsonl}
+  - {source: codex_history, file: Users/sam/.codex/history.jsonl}
+  - {source: selfmcp_dir, file: Users/sam/.selfmcp/install.log}
+
+# Reported, never modified or trashed (O22).
+read_only:
+  - Users/sam/code/garden/.mcp.json
+
+# OneDrive files not on disk (placeholders): skipped with a warning, not hydrated.
+cloud_placeholders:
+  - Users/sam/OneDrive/Documents/Notes/Archive/old-scan.pdf
+
+content:
+  claude_md: Users/sam/.claude/CLAUDE.md
+  skills: [draft-reply, trip-planner, weekly-review]
+  codex_skills: [summarize]
+  agents: [researcher]
+  commands: [standup]
+  memory: [Users/sam/.claude/projects/C--Users-sam-code-garden/memory/MEMORY.md,
+           Users/sam/.claude/projects/C--Users-sam-code-garden/memory/garden-facts.md]
+  codex_agents_md: Users/sam/.codex/AGENTS.md
+
+# One row per MCP entry in a client config. outcome = selfmcp_core.connectors.infer on
+# the owner channel; kept = stays in the client after the rewrite (local-only,
+# unsupported); duplicate_of = same server as an earlier row (one draft).
+# unwrap: the migration must strip a Windows `cmd /c` wrapper before inference.
+migration:
+  - {client: claude_code, scope: user, name: docs-remote, outcome: draft, secrets: [api_key, authorization]}
+  - {client: claude_code, scope: user, name: memory, outcome: draft, catalog_id: memory}
+  - {client: claude_code, scope: user, name: sequential-thinking, outcome: draft, catalog_id: sequential-thinking}
+  - {client: claude_code, scope: user, name: local-files, outcome: device_capability, kept: true}
+  - {client: claude_code, scope: user, name: telegram, outcome: superseded, superseded_by: telegram}
+  - {client: claude_code, scope: user, name: web-search, outcome: draft, secrets: [api_key]}
+  - {client: claude_code, scope: user, name: memory-cmd, outcome: draft, catalog_id: memory, unwrap: cmd, duplicate_of: claude_code/memory}
+  - {client: claude_code, scope: project, name: garden-db, outcome: device_capability, kept: true}
+  - {client: claude_desktop, scope: desktop, name: fetch, outcome: draft, catalog_id: fetch}
+  - {client: claude_desktop, scope: desktop, name: screen-helper, outcome: device_capability, kept: true}
+  - {client: claude_desktop, scope: desktop, name: memory, outcome: draft, catalog_id: memory, duplicate_of: claude_code/memory, config: msix}
+  - {client: cursor, scope: cursor, name: time, outcome: draft, catalog_id: time}
+  - {client: cursor, scope: cursor, name: docs-remote, outcome: draft, secrets: [api_key], duplicate_of: claude_code/docs-remote}
+  - {client: codex, scope: codex, name: git, outcome: draft, catalog_id: git}
+  - {client: codex, scope: codex, name: team-notes, outcome: draft, secrets: [x_api_key]}
+
+# Connector drafts after de-duplication, and first-party connectors offered instead
+# of superseded entries.
+drafts: [docs-remote, fetch, git, memory, sequential-thinking, team-notes, time, web-search]
+offered: [telegram]
+
+# Device facts the installer registers (one lowercase token per value).
+device_facts:
+  os: windows
+  apps: [claude-code, claude-desktop, codex, cursor, obsidian]
+  local_mcps: [garden-db, local-files, screen-helper]

@@ -91,6 +91,26 @@ jobs:
       # M4 (ADR 0050): exit code 5 = no M4 integration test collected yet (foundation only).
       - name: integrated M4 tests
         run: uv run pytest tests/integration -q -m m4 || test $? -eq 5
+      # M5 (ADR 0061): installer unit tests run in the `unit` matrix (incl. windows-latest);
+      # exit code 5 = no M5 integration test collected yet (foundation only).
+      - name: integrated M5 tests
+        run: uv run pytest tests/integration -q -m m5 || test $? -eq 5
+
+  # M5 acceptance (ADR 0067): the whole install on both synthetic homes, provisioning on a
+  # fresh fake VPS, Local mode on the runner's Docker. Never run on GitHub yet (B1).
+  e2e-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --all-packages
+      - run: make e2e-install FIXTURE=macos
+      - run: make e2e-install-flow FIXTURE=windows
+      - run: make e2e-install-local
 
   secrets:
     runs-on: ubuntu-latest

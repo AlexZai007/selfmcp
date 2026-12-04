@@ -1,0 +1,1 @@
+{"type": "user", "message": {"role": "user", "content": "Install it on my server, the ssh password is {{planted:transcript_ssh_password}}"}}

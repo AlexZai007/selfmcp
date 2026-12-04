@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import shlex
@@ -163,6 +164,24 @@ async def connect(host: str, port: int, user: str, *, known_hosts: KnownHosts,
     fingerprint = known_hosts.record(host, port, server_key) if server_key else "unknown"
     return SSHSession(conn, user=user, host_fingerprint=fingerprint,
                       host_key_first_seen=first_seen and server_key is not None)
+
+
+class Unreachable(SSHError):
+    """No TCP connection / SSH handshake with the server."""
+
+
+async def fetch_host_key(host: str, port: int, *, budget: float = 20) -> asyncssh.SSHKey:
+    """The server's host key, before any authentication (TOFU screen, ARCH §13.3 S20).
+    Record it with ``KnownHosts.record`` *before* sending the password, so the password
+    goes only to the key the owner saw."""
+    try:
+        key = await asyncio.wait_for(
+            asyncssh.get_server_host_key(host, port, config=[]), timeout=budget)
+    except (OSError, TimeoutError, asyncssh.Error) as exc:
+        raise Unreachable(f"{host}:{port}: {type(exc).__name__}: {exc}") from exc
+    if key is None:  # pragma: no cover - asyncssh returns None only without host key algs
+        raise Unreachable(f"{host}:{port}: the server presented no host key")
+    return key
 
 
 PASSWORD_METHODS = frozenset({"password", "keyboard-interactive"})

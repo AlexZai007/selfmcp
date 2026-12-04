@@ -12,6 +12,8 @@ from selfmcp_installer.provision.config import ProvisionConfig
 CADDY_ACME_ROOT = "/etc/selfmcp-caddy/acme-root.pem"
 # Keys generated once on the server and preserved on every later run.
 PRESERVED_KEYS = ("POSTGRES_PASSWORD",)
+VAULT_KEYS = ("SELFMCP_VAULTD_DB_PASSWORD",)  # vaultd's own database role (ADR 0064)
+VAULT_ROLE = "selfmcp_vault"
 CONNECTOR_KEYS = ("SELFMCP_ORCH_TOKEN",)  # generated once when connectors are on
 
 
@@ -19,22 +21,33 @@ class TemplateError(ValueError):
     pass
 
 
-def render_caddyfile(template: str, cfg: ProvisionConfig) -> str:
-    acme: list[str] = []
-    if cfg.acme_ca:
-        acme.append(f"acme_ca {cfg.acme_ca}")
-    if cfg.acme_root:
-        acme.append(f"acme_ca_root {CADDY_ACME_ROOT}")
-    if cfg.acme_email:
-        acme.append(f"email {cfg.acme_email}")
+def render_caddyfile(template: str, cfg: ProvisionConfig, *, site_address: str | None = None,
+                     acme_global: str | None = None, site_tls: str | None = None) -> str:
+    """Fixed mode: ``cfg.site_address`` and the global ACME CA. Chain mode passes the
+    candidate's address and its issuer block (``tls.issuer_global``)."""
+    if acme_global is None:
+        acme: list[str] = []
+        if cfg.acme_ca:
+            acme.append(f"acme_ca {cfg.acme_ca}")
+        if cfg.acme_root:
+            acme.append(f"acme_ca_root {CADDY_ACME_ROOT}")
+        if cfg.acme_email:
+            acme.append(f"email {cfg.acme_email}")
+        acme_global = "\n\t".join(acme) if acme else "# default ACME CA"
     values = {
-        "site_address": cfg.site_address,
-        "acme_global": "\n\t".join(acme) if acme else "# default ACME CA",
+        "site_address": site_address or cfg.site_address,
+        "acme_global": acme_global,
     }
     try:
         out = Template(template).substitute(values)
     except (KeyError, ValueError) as exc:
         raise TemplateError(f"Caddyfile.tmpl: {exc}") from exc
+    if site_tls:
+        head = f"{values['site_address']} {{\n"
+        if out.count(head) != 1:
+            raise TemplateError("Caddyfile.tmpl: no single site block to add tls to")
+        block = "".join(f"\t{line}\n" for line in site_tls.splitlines())
+        out = out.replace(head, head + block + "\n", 1)
     return out
 
 
@@ -54,21 +67,36 @@ def new_secret() -> str:
     return secrets.token_hex(24)
 
 
-def render_compose_env(cfg: ProvisionConfig, existing: dict[str, str]) -> str:
-    """Compose ``.env`` (interpolation values). Secrets already on the server are kept."""
+def _kept(existing: dict[str, str], key: str) -> str:
+    current = existing.get(key, "")
+    return current if re.fullmatch(r"[0-9a-f]{32,}", current) else new_secret()
+
+
+def vault_role_url(password: str) -> str:
+    return f"postgresql://{VAULT_ROLE}:{password}@postgres:5432/selfmcp"
+
+
+def render_compose_env(cfg: ProvisionConfig, existing: dict[str, str], *,
+                       public_url: str | None = None, vault_role: bool | None = None) -> str:
+    """Compose ``.env`` (interpolation values). Secrets already on the server are kept.
+
+    ``vault_role``: vaultd connects with its own role (created by the ``vault_db_role``
+    step once the app has migrated the vault tables). Default: keep what ``existing``
+    says, so a re-run does not switch vaultd back to the shared role."""
     values: dict[str, str] = {}
     for key in PRESERVED_KEYS:
-        current = existing.get(key, "")
-        values[key] = current if re.fullmatch(r"[0-9a-f]{32,}", current) else new_secret()
+        values[key] = _kept(existing, key)
     if cfg.connectors:
         for key in CONNECTOR_KEYS:
-            current = existing.get(key, "")
-            values[key] = current if re.fullmatch(r"[0-9a-f]{32,}", current) else new_secret()
+            values[key] = _kept(existing, key)
+    if cfg.vault:
+        for key in VAULT_KEYS:
+            values[key] = _kept(existing, key)
     values.update({
         "COMPOSE_PROFILES": "cloud,connectors" if cfg.connectors else "cloud",
         "SELFMCP_ENV": cfg.env,
         "SELFMCP_MODE": "cloud",
-        "SELFMCP_PUBLIC_URL": cfg.public_url,
+        "SELFMCP_PUBLIC_URL": public_url or cfg.public_url,
         "SELFMCP_APP_IMAGE": cfg.images["app"].ref,
         "SELFMCP_POSTGRES_IMAGE": cfg.images["postgres"].ref,
         "SELFMCP_CADDY_IMAGE": cfg.images["caddy"].ref,
@@ -83,12 +111,22 @@ def render_compose_env(cfg: ProvisionConfig, existing: dict[str, str]) -> str:
         })
         if "runner_node" in cfg.images:
             values["SELFMCP_RUNNER_NODE_IMAGE"] = cfg.images["runner_node"].ref
-    if "compose.yaml" in cfg.overlay:
+    if cfg.vault:
+        values["SELFMCP_VAULTD_IMAGE"] = cfg.images["vaultd"].ref
+        if vault_role is None:
+            vault_role = "SELFMCP_VAULTD_DATABASE_URL" in existing
+        if vault_role:
+            values["SELFMCP_VAULTD_DATABASE_URL"] = vault_role_url(
+                values["SELFMCP_VAULTD_DB_PASSWORD"])
+    if "compose.yaml" in cfg.overlay or cfg.vault:
         # Setting COMPOSE_FILE turns off the implicit override file, so list it too.
         files = ["compose.yaml"]
+        if cfg.vault:
+            files += ["compose.vaultd.yaml", "compose.peers.yaml"]
         if cfg.extra_hosts:
             files.append("compose.override.yaml")
-        files.append("overlay/compose.yaml")
+        if "compose.yaml" in cfg.overlay:
+            files.append("overlay/compose.yaml")
         values["COMPOSE_FILE"] = ":".join(files)
     lines = ["# Written by selfmcp-install (provision). Secrets are generated once and kept."]
     lines += [f"{k}={v}" for k, v in values.items()]

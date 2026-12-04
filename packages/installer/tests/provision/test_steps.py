@@ -73,21 +73,39 @@ async def test_prod_never_skips(cfg_data: dict[str, Any]) -> None:
     assert (await st.reboot(ctx)).status == "ok"
 
 
-async def _never_probe(port: int) -> bool:
+async def _never_probe(port: int, banner: bytes | None) -> bool:
     raise AssertionError("must not probe on a fake VPS")
 
 
 async def test_provider_probe_needs_user_when_ports_closed(cfg_data: dict[str, Any]) -> None:
     r = FakeRemote().on(r"ss -Hltn", "")
 
-    async def closed(port: int) -> bool:
+    async def closed(port: int, banner: bytes | None) -> bool:
         return False
 
     ctx = ctx_for(cfg_data, r, env="prod", container=False)
-    with pytest.raises(NeedsUser, match="ports 80 and 443"):
+    with pytest.raises(NeedsUser, match="open ports 80 and 443"):
         await st.provider_probe(ctx, closed)
     assert r.ran("systemd-run --quiet --unit=selfmcp-port-probe")
     assert r.ran("systemctl stop selfmcp-port-probe")
+
+
+async def test_provider_probe_fails_plainly_when_the_responder_did_not_start(
+        cfg_data: dict[str, Any]) -> None:
+    r = FakeRemote().on(r"ss -Hltn", "").on(r"is-active --quiet selfmcp-port-probe", 3)
+
+    async def open_(port: int, banner: bytes | None) -> bool:
+        raise AssertionError("must not report ports as closed without a responder")
+
+    ctx = ctx_for(cfg_data, r, env="prod", container=False)
+    with pytest.raises(ProvisionError, match="responder did not start"):
+        await st.provider_probe(ctx, open_)
+
+
+def test_responder_falls_back_to_ipv4() -> None:
+    code = st.responder_code("x")
+    compile(code, "responder", "exec")
+    assert "except OSError:" in code and "AF_INET)" in code and "'0.0.0.0'" in code
 
 
 # ---------------------------------------------------------------- admin user
@@ -206,17 +224,21 @@ async def test_sshd_effective_config_and_password_are_asserted(cfg_data: dict[st
 
 # ---------------------------------------------------------------- docker
 async def test_docker_installed_once(cfg_data: dict[str, Any]) -> None:
-    r = FakeRemote().on(r"docker compose version >/dev/null", 1).on(r"command -v dockerd", 1)
+    r = (FakeRemote().on(r"docker compose version >/dev/null", 1).on(r"command -v dockerd", 1)
+         .on(r"docker version --format", "27.3.1\n"))
     result = await st.docker(ctx_for(cfg_data, r))
     assert result.status == "changed" and "docker apt repository" in result.detail
     assert r.ran("download.docker.com") and r.ran("systemctl enable --now docker")
-    r2 = FakeRemote()
+    r2 = FakeRemote().on(r"docker version --format", "28.0.4\n")
     assert (await st.docker(ctx_for(cfg_data, r2))).status == "ok"
+    old = FakeRemote().on(r"docker version --format", "24.0.7\n")
+    with pytest.raises(ProvisionError, match=r"24\.0\.7 is too old"):
+        await st.docker(ctx_for(cfg_data, old))
 
 
 async def test_docker_falls_back_to_ubuntu_packages(cfg_data: dict[str, Any]) -> None:
     r = (FakeRemote().on(r"docker compose version >/dev/null", 1).on(r"command -v dockerd", 1)
-         .on(r"download\.docker\.com", 100))
+         .on(r"download\.docker\.com", 100).on(r"docker version --format", "26.1.3\n"))
     result = await st.docker(ctx_for(cfg_data, r))
     assert "fallback" in result.detail and r.ran("docker.io docker-compose-v2")
 
@@ -343,9 +365,13 @@ async def test_compose_up_and_healthz(cfg_data: dict[str, Any]) -> None:
     ctx = ctx_for(cfg_data, r)
     assert (await st.compose_up(ctx)).status == "ok"
     assert (await st.healthz(ctx)).status == "ok"
+    assert (await st.stack_running(ctx)).status == "ok"
     r.on(r"ps --format json", '{"Service":"worker","State":"restarting"}\n')
     with pytest.raises(ProvisionError, match="worker"):
-        await st.healthz(ctx)
+        await st.stack_running(ctx, budget=0)
+    r.on(r"ps --format json", '{"Service":"vaultd","State":"running","Health":"starting"}\n')
+    with pytest.raises(ProvisionError, match="vaultd"):
+        await st.stack_running(ctx, budget=0)
 
 
 async def test_owner_bootstrap_unavailable_then_once(cfg_data: dict[str, Any]) -> None:

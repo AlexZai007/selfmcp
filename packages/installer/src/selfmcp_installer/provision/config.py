@@ -15,7 +15,13 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 ProvisionEnv = Literal["prod", "fakevps"]
-ImageName = Literal["app", "postgres", "caddy", "runner_python", "runner_node", "egress_proxy"]
+ImageName = Literal["app", "postgres", "caddy", "vaultd", "runner_python", "runner_node",
+                    "egress_proxy"]
+
+# Let's Encrypt directories (ARCH §13.4: staging first, then production).
+LE_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory"
+LE_PRODUCTION = "https://acme-v02.api.letsencrypt.org/directory"
+ACME_URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(?::\d+)?/[\x21-\x7e]*$")
 
 _LABEL = r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)"
 HOSTNAME_RE = re.compile(rf"^{_LABEL}(?:\.{_LABEL})*$")
@@ -38,6 +44,11 @@ DEFAULT_IMAGES: dict[ImageName, str] = {
     "postgres": "pgvector/pgvector:0.8.1-pg16",
     "caddy": "caddy:2.10.2-alpine",
 }
+
+
+# vaultd (ADR 0049 #7): an overlay of the stack, on by default from M5 (ADR 0064).
+VAULTD_IMAGE = "selfmcp-vaultd:dev"
+VAULTD_OVERLAYS = ("compose.vaultd.yaml", "compose.peers.yaml")
 
 
 # Connector images (ADR 0032): deployed only with ``connectors: true``. The orchestrator
@@ -98,10 +109,38 @@ class ProvisionConfig(BaseModel):
 
     # --- what to deploy
     env: ProvisionEnv = "prod"
-    site_address: str
+    # The owner's own domain (optional). With ``hostname_chain`` it is the first candidate
+    # of the hostname/TLS chain; without it, the fixed site name (M1 behaviour).
+    site_address: str | None = None
+    # Hostname/TLS chain (ARCH §13.4, ADR 0064): own domain (A record checked) ->
+    # ``<ip-dashed>.sslip.io`` -> certificate for the IP itself; each one staging first.
+    hostname_chain: bool = True
+    # The owner asked to change the hostname (panel "change hostname"): walk the chain from
+    # its first candidate. Otherwise a re-run keeps the recorded working hostname.
+    hostname_change: bool = False
+    # The address clients and the ACME CA reach (default: ``host`` when it is an IP).
+    public_ip: IPv4Address | IPv6Address | None = None
+    acme_staging_ca: str | None = LE_STAGING
+    acme_staging_root: Path | None = None
+    # Production CA. Chain mode: None = Let's Encrypt. Fixed mode: None = Caddy's default.
     acme_ca: str | None = None
     acme_root: Path | None = None
     acme_email: str | None = None
+    # Root that the served production certificate must chain to (test CAs only; None =
+    # the server's system trust store).
+    tls_verify_root: Path | None = None
+    tls_timeout: float = Field(180.0, gt=0, le=1800)
+    # Test-only (env=fakevps): names the laptop-side resolver answers instead of DNS.
+    dns_overrides: dict[str, IPv4Address | IPv6Address] = Field(default_factory=dict)
+    # Test-only (env=fakevps): server port -> local port of the laptop probe (published
+    # ports of the bed). Without it a fake VPS skips the probe.
+    probe_port_map: dict[int, int] = Field(default_factory=dict)
+    # vaultd overlay + its own database role + the worker's own uid (ADR 0049, 0064).
+    vault: bool = True
+    # Where compose.vaultd.yaml and compose.peers.yaml are (default: the repository's
+    # packages/vaultd next to ``bundle_dir``).
+    vault_bundle_dir: Path | None = None
+    fail2ban: bool = True
     extra_hosts: dict[str, IPv4Address | IPv6Address] = Field(default_factory=dict)
     deploy_dir: str = "/opt/selfmcp"
     bundle_dir: Path
@@ -146,27 +185,27 @@ class ProvisionConfig(BaseModel):
 
     @field_validator("site_address")
     @classmethod
-    def _site(cls, v: str) -> str:
+    def _site(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
         if not is_hostname(v) or "." not in v:
             raise ValueError(f"site_address must be a fully qualified hostname: {v!r}")
         return v.lower()
 
-    @field_validator("acme_ca")
+    @field_validator("acme_ca", "acme_staging_ca")
     @classmethod
     def _acme_ca(cls, v: str | None) -> str | None:
-        if v is not None and (
-                not re.match(r"^https://[A-Za-z0-9.-]+(?::\d+)?/[\x21-\x7e]*$", v)
-                or CADDY_UNSAFE & set(v)):
-            raise ValueError("acme_ca must be an https:// directory URL")
+        if v is not None and (not ACME_URL_RE.match(v) or CADDY_UNSAFE & set(v)):
+            raise ValueError("ACME CA must be an https:// directory URL")
         return v
 
-    @field_validator("acme_root")
+    @field_validator("acme_root", "acme_staging_root", "tls_verify_root")
     @classmethod
     def _acme_root(cls, v: Path | None) -> Path | None:
         if v is None:
             return v
         if not v.is_file() or b"-----BEGIN CERTIFICATE-----" not in v.read_bytes():
-            raise ValueError(f"acme_root must be a PEM certificate file: {v}")
+            raise ValueError(f"not a PEM certificate file: {v}")
         return v
 
     @field_validator("acme_email")
@@ -177,12 +216,29 @@ class ProvisionConfig(BaseModel):
             raise ValueError("acme_email is not an e-mail address")
         return v
 
-    @field_validator("extra_hosts")
+    @field_validator("extra_hosts", "dns_overrides")
     @classmethod
     def _extra_hosts(cls, v: dict[str, Any]) -> dict[str, Any]:
         for name in v:
             if not is_hostname(name):
-                raise ValueError(f"extra_hosts: invalid hostname {name!r}")
+                raise ValueError(f"invalid hostname {name!r}")
+        return {k.lower(): ip for k, ip in v.items()}
+
+    @field_validator("probe_port_map")
+    @classmethod
+    def _probe_map(cls, v: dict[int, int]) -> dict[int, int]:
+        for a, b in v.items():
+            if a not in (80, 443) or not 1 <= b <= 65535:
+                raise ValueError("probe_port_map maps 80/443 to a local port")
+        return v
+
+    @field_validator("vault_bundle_dir")
+    @classmethod
+    def _vault_bundle(cls, v: Path | None) -> Path | None:
+        if v is not None:
+            for name in VAULTD_OVERLAYS:
+                if not (v / name).is_file():
+                    raise ValueError(f"vault_bundle_dir {v} lacks {name}")
         return v
 
     @field_validator("deploy_dir")
@@ -206,6 +262,15 @@ class ProvisionConfig(BaseModel):
         merged = _default_images()
         merged.update(v)
         return merged
+
+    @model_validator(mode="before")
+    @classmethod
+    def _vault_image(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("vault", True):
+            images = dict(data.get("images") or {})
+            images.setdefault("vaultd", {"ref": VAULTD_IMAGE})
+            data = {**data, "images": images}
+        return data
 
     @model_validator(mode="before")
     @classmethod
@@ -248,15 +313,50 @@ class ProvisionConfig(BaseModel):
         if self.env == "prod" and self.app_env.get("SELFMCP_USE_FAKES", "").lower() in (
                 "1", "true", "yes"):
             raise ValueError("SELFMCP_USE_FAKES is not allowed in prod")
-        extra = set(self.images) - set(DEFAULT_IMAGES)
+        extra = set(self.images) - set(DEFAULT_IMAGES) - {"vaultd"}
         if extra and not self.connectors:
             raise ValueError(f"images {sorted(extra)} need connectors: true")
+        if "vaultd" in self.images and not self.vault:
+            raise ValueError("image vaultd needs vault: true")
+        if self.vault and self.vault_overlay_dir is None:
+            raise ValueError("vault: true needs vault_bundle_dir (compose.vaultd.yaml, "
+                             "compose.peers.yaml)")
+        if self.env != "fakevps" and (self.dns_overrides or self.probe_port_map
+                                      or self.tls_verify_root):
+            raise ValueError("dns_overrides, probe_port_map and tls_verify_root are "
+                             "test-only (env=fakevps)")
+        if not self.hostname_chain and self.site_address is None:
+            raise ValueError("without hostname_chain a site_address is required")
+        if self.hostname_chain and self.public_address is None:
+            raise ValueError("the hostname chain needs public_ip when host is a name")
+        if self.acme_staging_root is not None and self.acme_staging_ca is None:
+            raise ValueError("acme_staging_root needs acme_staging_ca")
         if self.user == self.admin_user and self.user != "root":
             raise ValueError("admin_user must differ from the initial login user")
         return self
 
     @property
+    def public_address(self) -> IPv4Address | IPv6Address | None:
+        """The server's public IP: ``public_ip``, else ``host`` when it is an IP."""
+        if self.public_ip is not None:
+            return self.public_ip
+        for kind in (IPv4Address, IPv6Address):
+            try:
+                return kind(self.host)
+            except ValueError:
+                continue
+        return None
+
+    @property
+    def vault_overlay_dir(self) -> Path | None:
+        if self.vault_bundle_dir is not None:
+            return self.vault_bundle_dir
+        guess = self.bundle_dir.parent / "packages" / "vaultd"
+        return guess if all((guess / n).is_file() for n in VAULTD_OVERLAYS) else None
+
+    @property
     def public_url(self) -> str:
+        """Fixed mode only; the chain decides the URL on the server (``hostname``)."""
         return f"https://{self.site_address}"
 
 
@@ -271,7 +371,8 @@ def load_config(path: Path, **overrides: Any) -> ProvisionConfig:
     for name, src in list((raw.get("overlay") or {}).items()):
         if isinstance(src, str):
             raw["overlay"][name] = str((base / src).resolve())
-    for key in ("key_path", "known_hosts_path", "acme_root", "bundle_dir"):
+    for key in ("key_path", "known_hosts_path", "acme_root", "acme_staging_root",
+                "tls_verify_root", "bundle_dir", "vault_bundle_dir"):
         if isinstance(raw.get(key), str) and not raw[key].startswith("~"):
             raw[key] = str((base / raw[key]).resolve())
     for spec in (raw.get("images") or {}).values():

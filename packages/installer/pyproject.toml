@@ -4,12 +4,39 @@ version = "0.1.0.dev0"
 description = "SelfMCP installer: SSH provisioning, wizard, scanners, migration (macOS + Windows)."
 requires-python = ">=3.12,<3.14"
 license = "AGPL-3.0-only"
+# Core deps are pure Python or ship wheels for win-x64, mac-arm64 and mac-x64 on 3.12
+# (ARCH §13.1). M5 deps are declared once by the M5 foundation (ADR 0061).
 dependencies = [
     "selfmcp-core",
+    # device helper script copied next to its config (ADR 0065)
+    "selfmcp-device-helper",
     "asyncssh>=2.21",
     "typer>=0.20",
     "httpx>=0.28",
     "pyyaml>=6.0",
+    # wizard (ARCH §13.2): local HTTP server on 127.0.0.1
+    "starlette>=0.48",
+    "uvicorn>=0.35",
+    "python-multipart>=0.0.20",
+    # filter (ARCH §13.6): text detectors; images: EXIF/aspect heuristics
+    "detect-secrets>=1.5",
+    "pillow>=11.0",
+    # trash (ARCH §13.7): the only way installer code removes a local file
+    "send2trash>=1.8.3",
+    # clients (ARCH §13.8): Codex TOML edits that keep comments; client process check
+    "tomlkit>=0.13",
+    "psutil>=7.0",
+    # recovery kit PDF (phase 13)
+    "fpdf2>=2.8",
+]
+
+[project.optional-dependencies]
+# Fetched lazily only when candidate identity-document images exist (ARCH §13.6, O8).
+# Locked here, never installed by `uv sync --all-packages`, CI or the default install.
+ocr = [
+    "rapidocr>=3.4,<4",
+    "onnxruntime>=1.22,<2",
+    "pillow-heif>=1.1,<2",
 ]
 
 [project.scripts]
@@ -21,3 +48,15 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/selfmcp_installer"]
+
+# The deploy bundle (compose + host files) ships inside the wheel, so `start --local`
+# and cloud provisioning work from an installed package (ADR 0063). Dev-only env folders
+# (deploy/.local, deploy/.demo) and the image Dockerfiles are not shipped.
+[tool.hatch.build.targets.wheel.force-include]
+"../../deploy/compose.yaml" = "selfmcp_installer/_deploy/compose.yaml"
+"../../deploy/Caddyfile.tmpl" = "selfmcp_installer/_deploy/Caddyfile.tmpl"
+"../../deploy/app-start.sh" = "selfmcp_installer/_deploy/app-start.sh"
+"../../deploy/local-bootstrap.sh" = "selfmcp_installer/_deploy/local-bootstrap.sh"
+"../../deploy/docker-user.rules" = "selfmcp_installer/_deploy/docker-user.rules"
+"../../deploy/selfmcp.env.example" = "selfmcp_installer/_deploy/selfmcp.env.example"
+"../../deploy/host" = "selfmcp_installer/_deploy/host"

@@ -13,12 +13,13 @@ import json
 import re
 import shlex
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
 from selfmcp_installer.provision import render
-from selfmcp_installer.provision.config import ProvisionConfig
+from selfmcp_installer.provision import tls as tl
+from selfmcp_installer.provision.config import VAULTD_OVERLAYS, ProvisionConfig
 from selfmcp_installer.provision.report import (
     FAKEVPS_SKIPS,
     NeedsUser,
@@ -35,7 +36,8 @@ APT = ("DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -y -q "
 SSHD_DROPIN = "/etc/ssh/sshd_config.d/00-selfmcp.conf"
 REVERT_UNIT = "selfmcp-sshd-revert"
 UPLOAD_DIR = "/var/tmp/selfmcp-upload"  # noqa: S108 - path on the server
-BASE_PACKAGES = ("ca-certificates", "curl", "gnupg", "ufw")
+BASE_PACKAGES = ("ca-certificates", "curl", "gnupg", "ufw", "unattended-upgrades")
+MIN_DOCKER = (26, 0)  # ARCH R33, ADR 0020 #11: bridge sockets in volume subpaths
 EXPECTED_SSHD = {
     "passwordauthentication": "no",
     "kbdinteractiveauthentication": "no",
@@ -59,8 +61,10 @@ class Remote(Protocol):
 Reconnect = Callable[[], Awaitable[None]]
 # Returns True when the running sshd offers no password-style auth method.
 PasswordProbe = Callable[[], Awaitable[bool]]
-# Laptop-side TCP probe: (port) -> reachable
-PortProbe = Callable[[int], Awaitable[bool]]
+# Laptop-side probe: (port, banner) -> reachable. With a banner the peer must send exactly
+# those bytes (our throwaway responder); without one it must speak HTTP (80) or TLS (443),
+# so a NAT or port proxy that accepts and drops the connection does not count.
+PortProbe = Callable[[int, bytes | None], Awaitable[bool]]
 
 
 def unix_text(data: bytes) -> bytes:
@@ -91,6 +95,19 @@ class StepContext:
     cfg: ProvisionConfig
     remote: Remote
     in_container: bool = False
+    # Hostname/TLS chain (chain mode): the candidate and issuer the deploy files render.
+    site: tl.Candidate | None = None
+    issuer: tl.Issuer | None = None
+    candidates: list[tl.Candidate] | None = None
+    hostname: tl.HostnameRecord | None = None
+    # Server time (epoch seconds) before the files were deployed: Caddy log lines from
+    # then on belong to this run.
+    since: int = 0
+    # deploy_files wrote a new Caddyfile that the running Caddy has not loaded yet.
+    caddyfile_changed: bool = False
+    # A working install that this run moves to another hostname: its Caddyfile and .env
+    # as they were before deploy_files, put back if the move fails (hostname_tls).
+    saved_site: dict[str, bytes | None] = field(default_factory=dict)
 
     @property
     def fakevps(self) -> bool:
@@ -109,6 +126,10 @@ class StepContext:
 
     def path(self, rel: str) -> str:
         return f"{self.cfg.deploy_dir}/{rel}"
+
+    @property
+    def public_url(self) -> str:
+        return self.site.url if self.site is not None else self.cfg.public_url
 
     async def compose(self, args: str, *, check: bool = True,
                       time_limit: float | None = 900) -> CommandResult:
@@ -218,14 +239,28 @@ DOCKER_REPO = (
 )
 
 
+def parse_version(text: str) -> tuple[int, int]:
+    m = re.match(r"\s*v?(\d+)\.(\d+)", text)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+async def _docker_version(r: Remote) -> str:
+    out = (await r.run("docker version --format '{{.Server.Version}}'", check=False)).stdout
+    version = out.strip()
+    if parse_version(version) < MIN_DOCKER:
+        raise ProvisionError(f"Docker Engine {version or '?'} is too old; SelfMCP needs "
+                             f"{MIN_DOCKER[0]}.{MIN_DOCKER[1]} or newer")
+    return version
+
+
 async def docker(ctx: StepContext) -> StepResult:
     r = ctx.remote
     if (await r.run("docker compose version >/dev/null 2>&1 && "
                     "systemctl is-active --quiet docker", check=False)).ok:
-        return StepResult("docker", "ok", "already installed")
+        return StepResult("docker", "ok", f"engine {await _docker_version(r)}")
     if (await r.run("command -v dockerd", check=False)).ok:
         await r.run("systemctl enable --now docker containerd")
-        return StepResult("docker", "changed", "started")
+        return StepResult("docker", "changed", f"started engine {await _docker_version(r)}")
     source = "docker apt repository"
     try:
         await r.run(f"{DOCKER_REPO} && {APT} update && {APT} install docker-ce docker-ce-cli "
@@ -236,7 +271,44 @@ async def docker(ctx: StepContext) -> StepResult:
                     f"{APT} install docker.io docker-compose-v2", time_limit=1800)
     await r.run("systemctl enable --now docker containerd")
     await r.run("docker compose version")
-    return StepResult("docker", "changed", f"installed from {source}")
+    return StepResult("docker", "changed",
+                      f"installed engine {await _docker_version(r)} from {source}")
+
+
+# --------------------------------------------------------------------------- updates
+UNATTENDED_PERIODIC = b"""// Written by selfmcp-install: daily lists + unattended security upgrades.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+"""
+UNATTENDED_POLICY = b"""// Written by selfmcp-install (ARCH 13.4): security only, never reboots.
+#clear Unattended-Upgrade::Allowed-Origins;
+#clear Unattended-Upgrade::Origins-Pattern;
+Unattended-Upgrade::Allowed-Origins {
+	"${distro_id}:${distro_codename}-security";
+	"${distro_id}ESMApps:${distro_codename}-apps-security";
+	"${distro_id}ESM:${distro_codename}-infra-security";
+};
+Unattended-Upgrade::Automatic-Reboot "false";
+"""
+UNATTENDED_FILES = (("/etc/apt/apt.conf.d/20auto-upgrades", UNATTENDED_PERIODIC),
+                    ("/etc/apt/apt.conf.d/52selfmcp-unattended-upgrades", UNATTENDED_POLICY))
+
+
+async def unattended_upgrades(ctx: StepContext) -> StepResult:
+    """Security-only unattended upgrades, automatic reboot off (the package itself comes
+    with ``base_packages``)."""
+    r = ctx.remote
+    changed = False
+    for path, data in UNATTENDED_FILES:
+        changed = await r.write_file(path, data) or changed
+    if not (await r.run("systemctl is-enabled --quiet unattended-upgrades", check=False)).ok:
+        await r.run("systemctl enable --now unattended-upgrades >/dev/null 2>&1", check=False)
+        changed = True
+    dump = (await r.run("apt-config dump Unattended-Upgrade", check=False)).stdout
+    if "-security" not in dump or re.search(r'Allowed-Origins:: "[^"]*-updates"', dump) \
+            or 'Automatic-Reboot "false"' not in dump:
+        raise ProvisionError("unattended-upgrades is not security-only with reboots off")
+    return _ok("unattended_upgrades", changed, "security only, automatic reboot off")
 
 
 # --------------------------------------------------------------------------- host tuning
@@ -405,6 +477,49 @@ async def firewall(ctx: StepContext, reconnect: Reconnect) -> StepResult:
                f"ufw ssh {ports}/tcp, 80, 443; DOCKER-USER runner rules{detail}")
 
 
+def fail2ban_jail(ports: list[int], ignore: list[str]) -> bytes:
+    lines = ["# Written by selfmcp-install (ARCH 13.4). Ports come from `sshd -T`.",
+             "[DEFAULT]", "banaction = iptables-multiport", "backend = systemd",
+             "ignoreip = " + " ".join(["127.0.0.1/8", "::1", *ignore]), "",
+             "[sshd]", "enabled = true", "mode = normal",
+             "port = " + ",".join(str(p) for p in ports),
+             "maxretry = 5", "findtime = 10m", "bantime = 1h", ""]
+    return "\n".join(lines).encode()
+
+
+async def fail2ban(ctx: StepContext) -> StepResult:
+    """fail2ban for sshd on every port it listens on. On a fake VPS the test host's address
+    is never banned (the e2e makes refused password attempts on purpose); logged."""
+    if not ctx.cfg.fail2ban:
+        return StepResult("fail2ban", "ok", "off (fail2ban: false)")
+    r = ctx.remote
+    changed = False
+    if await _missing(r, ("fail2ban",)):
+        await r.run(f"{APT} update && {APT} install --no-install-recommends fail2ban "
+                    "python3-systemd", time_limit=1800)
+        changed = True
+    ignore: list[str] = []
+    detail = ""
+    if ctx.fakevps:
+        peer = (await r.run("echo ${SSH_CONNECTION%% *}", check=False, sudo=False)
+                ).stdout.strip()
+        if re.fullmatch(r"[0-9a-fA-F.:]+", peer):
+            ignore.append(peer)
+            detail = f"; fakevps: never bans the test host {peer}"
+    jail = fail2ban_jail(await sshd_ports(r), ignore)
+    if await r.write_file("/etc/fail2ban/jail.d/00-selfmcp.local", jail):
+        await r.run("systemctl enable fail2ban >/dev/null 2>&1; systemctl restart fail2ban")
+        changed = True
+    elif not (await r.run("systemctl is-active --quiet fail2ban", check=False)).ok:
+        await r.run("systemctl restart fail2ban")
+        changed = True
+    for _ in range(30):
+        if (await r.run("fail2ban-client status sshd >/dev/null 2>&1", check=False)).ok:
+            return _ok("fail2ban", changed, "sshd jail active" + detail)
+        await asyncio.sleep(1)
+    raise ProvisionError("fail2ban did not start its sshd jail")
+
+
 async def _runner_firewall(ctx: StepContext) -> bool:
     """Connector runners (ADR 0029 #5, ADR 0032): the watcher that applies the
     orchestrator's rule files (chains SELFMCP-ALLOW in DOCKER-USER, SELFMCP-INPUT in INPUT)
@@ -433,68 +548,140 @@ async def _runner_firewall(ctx: StepContext) -> bool:
 
 
 # --------------------------------------------------------------------------- reachability
+PROVIDER_FIREWALL_DOCS = {
+    "Hetzner": "https://docs.hetzner.com/cloud/firewalls/",
+    "DigitalOcean": "https://docs.digitalocean.com/products/networking/firewalls/",
+    "Vultr": "https://docs.vultr.com/products/network/firewall",
+    "Akamai/Linode": "https://techdocs.akamai.com/cloud-computing/docs/cloud-firewall",
+    "AWS Lightsail": "https://docs.aws.amazon.com/lightsail/latest/userguide/"
+                     "understanding-firewall-and-port-mappings-in-amazon-lightsail.html",
+    "Oracle Cloud": "https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/"
+                    "securitylists.htm",
+}
+
+
+def ports_needs_user(bad: list[int]) -> str:
+    links = "; ".join(f"{k}: {v}" for k, v in PROVIDER_FIREWALL_DOCS.items())
+    ports = " and ".join(str(p) for p in bad)
+    return (f"open port{'s' if len(bad) > 1 else ''} {ports} (TCP, inbound) in your server "
+            f"provider's firewall, then resume. How-to: {links}")
+
+
+def responder_code(banner: str) -> str:
+    """Throwaway responder: answers every connection on 80 and 443 with ``banner`` for at
+    most 90 s, then exits."""
+    return ("import socket,threading,time\n"
+            f"B={banner!r}.encode()\n"
+            "def s(p):\n"
+            " try:\n"
+            "  k=socket.socket(socket.AF_INET6)\n"
+            "  k.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,0);a='::'\n"
+            " except OSError:\n"  # IPv6 disabled on the host (ipv6.disable=1)
+            "  k=socket.socket(socket.AF_INET);a='0.0.0.0'\n"
+            " k.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n"
+            " k.bind((a,p));k.listen()\n"
+            " while True:\n"
+            "  c=k.accept()[0]\n"
+            "  try: c.sendall(B)\n"
+            "  finally: c.close()\n"
+            "[threading.Thread(target=s,args=(p,),daemon=True).start() for p in (80,443)]\n"
+            "time.sleep(90)\n")
+
+
 async def provider_probe(ctx: StepContext, probe: PortProbe) -> StepResult:
-    """Ports 80/443 reachable from the laptop? (O11) Uses a throwaway responder when free."""
-    if s := ctx.skip("provider_probe", "no provider firewall in front of a container"):
+    """Ports 80/443 reachable from the laptop? (O11) While nothing listens there, a
+    throwaway responder answers with a random banner that the laptop must read back; when
+    Caddy already listens, the laptop must get HTTP on 80 and a TLS handshake on 443."""
+    if not ctx.cfg.probe_port_map and (s := ctx.skip(
+            "provider_probe", "no provider firewall in front of a container")):
         return s
     r = ctx.remote
     listening = (await r.run("ss -Hltn '( sport = :80 or sport = :443 )'", check=False)).stdout
-    responder = False
+    banner: bytes | None = None
     if not listening.strip():
-        code = ("import socket,threading,time\n"
-                "def s(p):\n"
-                " k=socket.socket();k.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n"
-                " k.bind(('',p));k.listen()\n"
-                " while True: k.accept()[0].close()\n"
-                "[threading.Thread(target=s,args=(p,),daemon=True).start() for p in (80,443)]\n"
-                "time.sleep(90)\n")
+        import secrets as _secrets
+
+        text = f"selfmcp-probe {_secrets.token_hex(8)}\n"
+        banner = text.encode()
         await r.run("systemctl stop selfmcp-port-probe 2>/dev/null; "
+                    "systemctl reset-failed selfmcp-port-probe 2>/dev/null; "
                     "systemd-run --quiet --unit=selfmcp-port-probe python3 -c "
-                    + shlex.quote(code), check=False)
-        responder = True
+                    + shlex.quote(responder_code(text)), check=False)
         await asyncio.sleep(1.5)
+        if not (await r.run("systemctl is-active --quiet selfmcp-port-probe",
+                            check=False)).ok:
+            raise ProvisionError("the port-probe responder did not start on the server "
+                                 "(systemd-run python3); ports 80/443 were not tested")
     try:
-        bad = [p for p in (80, 443) if not await probe(p)]
+        bad = [p for p in (80, 443) if not await probe(p, banner)]
     finally:
-        if responder:
+        if banner is not None:
             await r.run("systemctl stop selfmcp-port-probe", check=False)
     if bad:
-        raise NeedsUser("open ports 80 and 443 in your provider's firewall, then resume")
-    return StepResult("provider_probe", "ok", "80 and 443 reachable from this computer")
+        raise NeedsUser(ports_needs_user(bad))
+    how = "responder banner" if banner is not None else "HTTP and TLS answers"
+    return StepResult("provider_probe", "ok", f"80 and 443 reachable from this computer ({how})")
 
 
 # --------------------------------------------------------------------------- deploy files
-async def deploy_files(ctx: StepContext) -> StepResult:
+def _caddyfile(ctx: StepContext) -> bytes:
+    tmpl = ctx.bundle("Caddyfile.tmpl").decode()
+    if ctx.site is None or ctx.issuer is None:
+        return render.render_caddyfile(tmpl, ctx.cfg).encode()
+    return render.render_caddyfile(
+        tmpl, ctx.cfg, site_address=ctx.site.caddy_address,
+        acme_global=tl.chain_global(ctx.site, ctx.cfg.acme_email),
+        site_tls=tl.site_tls(ctx.issuer)).encode()
+
+
+async def write_deploy_files(ctx: StepContext, *, vault_role: bool | None = None
+                             ) -> tuple[list[str], bool]:
+    """Write every deploy file; returns (written names, removed something)."""
     r, cfg = ctx.remote, ctx.cfg
-    changed = False
     await r.run(f"install -d -m 0755 {shlex.quote(cfg.deploy_dir)} "
                 f"{shlex.quote(ctx.path('caddy'))} {shlex.quote(ctx.path('images'))}")
     existing = render.parse_env((await r.read_file(ctx.path(".env")) or b"").decode())
+    env = render.render_compose_env(cfg, existing, public_url=ctx.public_url,
+                                    vault_role=vault_role)
     files: list[tuple[str, bytes, str]] = [
         ("compose.yaml", ctx.bundle("compose.yaml"), "0644"),
         ("app-start.sh", ctx.bundle("app-start.sh"), "0644"),
         ("local-bootstrap.sh", ctx.bundle("local-bootstrap.sh"), "0644"),
-        ("caddy/Caddyfile", render.render_caddyfile(
-            ctx.bundle("Caddyfile.tmpl").decode(), cfg).encode(), "0644"),
-        (".env", render.render_compose_env(cfg, existing).encode(), "0600"),
+        ("caddy/Caddyfile", _caddyfile(ctx), "0644"),
+        (".env", env.encode(), "0600"),
         ("app.env", render.render_app_env(cfg).encode(), "0600"),
     ]
-    if cfg.acme_root:
-        files.append(("caddy/acme-root.pem", unix_text(cfg.acme_root.read_bytes()), "0644"))
+    roots = ((tl.PRODUCTION_ROOT, cfg.acme_root), (tl.STAGING_ROOT, cfg.acme_staging_root),
+             (tl.VERIFY_ROOT, cfg.tls_verify_root))
+    for name, src in roots:
+        if src is not None:
+            files.append((f"caddy/{name}", unix_text(src.read_bytes()), "0644"))
+    if cfg.vault:
+        vdir = cfg.vault_overlay_dir
+        assert vdir is not None  # ProvisionConfig refuses vault without the overlays
+        for name in VAULTD_OVERLAYS:
+            files.append((name, unix_text((vdir / name).read_bytes()), "0644"))
     for name, src in sorted(cfg.overlay.items()):
         files.append((f"overlay/{name}", overlay_bytes(src.read_bytes()), "0644"))
     override = render.render_compose_override(cfg)
+    removed = False
     if override:
         files.append(("compose.override.yaml", override.encode(), "0644"))
     elif (await r.run(f"test -e {ctx.path('compose.override.yaml')}", check=False)).ok:
         await r.run(f"rm -f {ctx.path('compose.override.yaml')}")
-        changed = True
+        removed = True
     written = []
     for rel, data, mode in files:
         if await r.write_file(ctx.path(rel), data, mode=mode):
             written.append(rel)
-    changed = changed or bool(written)
-    return _ok("deploy_files", changed, ("wrote " + ", ".join(written)) if written else "")
+    return written, removed
+
+
+async def deploy_files(ctx: StepContext) -> StepResult:
+    written, removed = await write_deploy_files(ctx)
+    ctx.caddyfile_changed = "caddy/Caddyfile" in written
+    return _ok("deploy_files", bool(written) or removed,
+               ("wrote " + ", ".join(written)) if written else "")
 
 
 # --------------------------------------------------------------------------- images
@@ -551,7 +738,14 @@ async def validate(ctx: StepContext) -> StepResult:
 async def compose_up(ctx: StepContext) -> StepResult:
     res = await ctx.compose("up -d --remove-orphans 2>&1", time_limit=1800)
     changed = render.compose_up_changed(res.stdout)
-    return _ok("compose_up", changed)
+    detail = ""
+    if ctx.caddyfile_changed:
+        # The Caddyfile is a bind-mounted file: `up` does not recreate Caddy for it, so a
+        # running Caddy would keep the old site and issuer.
+        await ctx.compose("restart caddy 2>&1", time_limit=300)
+        ctx.caddyfile_changed = False
+        changed, detail = True, "Caddy restarted for the new Caddyfile"
+    return _ok("compose_up", changed, detail)
 
 
 async def healthz(ctx: StepContext) -> StepResult:
@@ -566,17 +760,257 @@ async def healthz(ctx: StepContext) -> StepResult:
             logs = await ctx.compose("logs --tail 40 app 2>&1", check=False)
             raise ProvisionError("app /healthz did not answer in time\n" + logs.stdout[-2000:])
         await asyncio.sleep(2)
+    return StepResult("healthz", "ok", "app healthy")
+
+
+async def _service_states(ctx: StepContext) -> dict[str, tuple[str, str]]:
     ps = await ctx.compose("ps --format json", check=False)
-    states = {}
+    states: dict[str, tuple[str, str]] = {}
     for line in ps.stdout.splitlines():
         line = line.strip()
         if line.startswith("{"):
             item = json.loads(line)
-            states[item.get("Service", "?")] = item.get("State", "?")
-    down = [s for s, st in states.items() if st != "running"]
-    if down:
-        raise ProvisionError(f"services not running: {down}")
-    return StepResult("healthz", "ok", "app healthy; running: " + ", ".join(sorted(states)))
+            states[item.get("Service", "?")] = (item.get("State", "?"),
+                                                item.get("Health", "") or "")
+    return states
+
+
+async def stack_running(ctx: StepContext, *, budget: float = 120.0) -> StepResult:
+    """Every service running, and healthy where it has a health check (vaultd included)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + budget
+    while True:
+        states = await _service_states(ctx)
+        bad = {s: f"{st}/{h}" if h else st for s, (st, h) in states.items()
+               if st != "running" or h not in ("", "healthy")}
+        if states and not bad:
+            return StepResult("stack", "ok", "running: " + ", ".join(sorted(states)))
+        if loop.time() > deadline:
+            raise ProvisionError(f"services not running or not healthy: {bad or 'none'}")
+        await asyncio.sleep(2)
+
+
+# --------------------------------------------------------------------------- hostname/TLS
+async def server_time(r: Remote) -> int:
+    out = (await r.run("date +%s", check=False, sudo=False)).stdout.strip()
+    return int(out) if out.isdigit() else 0
+
+
+def kept_candidate(cfg: ProvisionConfig, record: tl.HostnameRecord,
+                   cands: list[tl.Candidate]) -> tl.Candidate | None:
+    """The recorded hostname, when it holds a production certificate and is still a valid
+    candidate. A re-run keeps it: moving a working install to an earlier candidate (and
+    changing its public URL) is an explicit owner action (panel), never automatic."""
+    for c in cands:
+        if (c.kind == record.kind and c.name == record.name
+                and record.issued.get(c.name) == tl.production_ca(cfg)):
+            return c
+    return None
+
+
+async def hostname_prepare(ctx: StepContext, resolve: tl.Resolver) -> list[str]:
+    """Pick what the deploy files render before Caddy starts: the recorded hostname when it
+    still works (a re-run never moves a working install), else the first candidate of the
+    chain that is not paused by a rate limit; production directly when the candidate
+    already holds a production certificate, else staging. Returns plain notes."""
+    if not ctx.cfg.hostname_chain:
+        return []
+    cands, notes = await tl.candidates(ctx.cfg, resolve)
+    record = tl.HostnameRecord.parse(await ctx.remote.read_file(ctx.path(tl.HOSTNAME_FILE)))
+    now = tl.now_utc()
+    usable = [c for c in cands if c.kind == "ip" or not record.paused(c.name, now)]
+    for c in cands:
+        if c not in usable:
+            notes.append(f"{c.name} hit a rate limit recently; not retried before "
+                         f"{record.rate_limited[c.name][:10]} + 7 days")
+    kept = None if ctx.cfg.hostname_change else kept_candidate(ctx.cfg, record, cands)
+    if kept is not None:
+        at = cands.index(kept)
+        if at:
+            notes.append(f"keeping {kept.url}; switch to {cands[0].name} from the panel "
+                         "(change hostname) when you want it")
+        usable = [kept] + [c for c in usable if cands.index(c) > at]
+    elif record.name and record.issued.get(record.name) == tl.production_ca(ctx.cfg):
+        if not ctx.cfg.hostname_change:
+            notes.append(f"{record.url or record.name} is no longer usable; moving to "
+                         "another hostname")
+        ctx.saved_site = {rel: await ctx.remote.read_file(ctx.path(rel))
+                          for rel in ("caddy/Caddyfile", ".env")}
+    ctx.candidates, ctx.hostname = usable, record
+    ctx.since = await server_time(ctx.remote)
+    _select(ctx, usable[0])
+    return notes
+
+
+def _select(ctx: StepContext, cand: tl.Candidate) -> None:
+    stages = tl.issuers(ctx.cfg, cand)
+    record = ctx.hostname or tl.HostnameRecord()
+    done = record.issued.get(cand.name) == tl.production_ca(ctx.cfg)
+    ctx.site, ctx.issuer = cand, (stages[-1] if done else stages[0])
+
+
+async def _caddy_has_cert(ctx: StepContext, cand: tl.Candidate, ca: str) -> bool:
+    name = tl.storage_name(cand.name)
+    out = (await ctx.compose(
+        f"exec -T caddy find /data/caddy/certificates -name {shlex.quote(name + '.crt')}",
+        check=False)).stdout
+    key = tl.issuer_key(ca)
+    return any(f"/certificates/{key}" in line for line in out.splitlines())
+
+
+async def _apply(ctx: StepContext, cand: tl.Candidate, issuer: tl.Issuer) -> None:
+    """Render for (candidate, issuer); recreate what changed (URL -> app, Caddyfile ->
+    Caddy restart)."""
+    ctx.site, ctx.issuer = cand, issuer
+    ctx.since = await server_time(ctx.remote)
+    written, _ = await write_deploy_files(ctx)
+    if ".env" in written:  # the public URL changed: app and worker must get it
+        await ctx.compose("up -d 2>&1", time_limit=1800)
+        await healthz(ctx)
+    if "caddy/Caddyfile" in written:
+        # A restart, not `caddy reload`: a reload keeps the certificate cache, so Caddy
+        # would go on serving the staging certificate and never ask the new issuer.
+        await ctx.compose("restart caddy 2>&1", time_limit=300)
+
+
+async def _wait_issued(ctx: StepContext, cand: tl.Candidate, issuer: tl.Issuer) -> None:
+    """Until Caddy stored a certificate from ``issuer`` for ``cand``; raises ``Fallback``
+    (next candidate) or ``ProvisionError`` on the CA's refusal or after ``tls_timeout``."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + ctx.cfg.tls_timeout
+    last: str | None = None
+    while True:
+        if await _caddy_has_cert(ctx, cand, issuer.ca):
+            return
+        logs = (await ctx.compose(f"logs --no-log-prefix --since {ctx.since} caddy 2>&1",
+                                  check=False)).stdout
+        obtained, error = tl.caddy_events(logs, cand.name)
+        if obtained and await _caddy_has_cert(ctx, cand, issuer.ca):
+            return
+        if error:
+            kind = tl.classify(error)
+            if kind != "other":
+                raise tl.Fallback(kind, f"{cand.name} ({issuer.stage}): {error[-300:]}")
+            last = error
+        if loop.time() > deadline:
+            raise ProvisionError(f"no {issuer.stage} certificate for {cand.name} after "
+                                 f"{ctx.cfg.tls_timeout:.0f}s: {(last or 'no answer')[-600:]}")
+        await asyncio.sleep(2)
+
+
+async def _verify_served(ctx: StepContext, cand: tl.Candidate, budget: float = 60) -> None:
+    """The server serves a certificate for ``cand`` that the production trust accepts."""
+    cacert = ""
+    if ctx.cfg.tls_verify_root is not None:
+        cacert = f"--cacert {shlex.quote(ctx.path('caddy/' + tl.VERIFY_ROOT))} "
+    cmd = (f"curl -fsS -o /dev/null --max-time 10 {cacert}--connect-to ::127.0.0.1: "
+           f"{shlex.quote(cand.url + '/healthz')}")
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + budget
+    while True:
+        res = await ctx.remote.run(cmd, check=False)
+        if res.ok:
+            return
+        if loop.time() > deadline:
+            raise ProvisionError(f"{cand.url} does not serve a trusted certificate: "
+                                 f"{(res.stderr or res.stdout).strip()[-400:]}")
+        await asyncio.sleep(2)
+
+
+async def hostname_tls(ctx: StepContext) -> StepResult:
+    """Walk the chain from the prepared candidate: staging, then production, then the next
+    candidate on a rate limit or a DNS/identifier refusal. Records the result."""
+    if not ctx.cfg.hostname_chain:
+        return StepResult("hostname_tls", "ok", f"fixed site {ctx.cfg.site_address}")
+    assert ctx.candidates and ctx.hostname is not None and ctx.site is not None
+    record, prod = ctx.hostname, tl.production_ca(ctx.cfg)
+    before = (record.kind, record.name)
+    try:
+        return await _walk(ctx, record, prod, before)
+    except Exception:  # ProvisionError, CommandFailed, timeouts: the old site comes back
+        if ctx.saved_site:  # a failed move never leaves a working install broken
+            await _restore(ctx, ctx.saved_site)
+        raise
+
+
+async def _restore(ctx: StepContext, saved: dict[str, bytes | None]) -> None:
+    changed = []
+    for rel, data in saved.items():
+        if data is not None and await ctx.remote.write_file(
+                ctx.path(rel), data, mode="0600" if rel == ".env" else "0644"):
+            changed.append(rel)
+    if ".env" in changed:
+        await ctx.compose("up -d 2>&1", time_limit=1800, check=False)
+    if "caddy/Caddyfile" in changed:
+        await ctx.compose("restart caddy 2>&1", time_limit=300, check=False)
+
+
+async def _walk(ctx: StepContext, record: tl.HostnameRecord, prod: str,
+                before: tuple[str | None, str | None]) -> StepResult:
+    assert ctx.candidates and ctx.site is not None
+    start = ctx.candidates.index(ctx.site)
+    changed = False
+    notes: list[str] = []
+    for cand in ctx.candidates[start:]:
+        try:
+            if record.issued.get(cand.name) != prod:
+                for issuer in tl.issuers(ctx.cfg, cand):
+                    await _apply(ctx, cand, issuer)
+                    await _wait_issued(ctx, cand, issuer)
+                record.issued[cand.name] = prod
+                changed = True
+            else:
+                await _apply(ctx, cand, tl.issuers(ctx.cfg, cand)[-1])
+            await _verify_served(ctx, cand)
+        except tl.Fallback as exc:
+            if exc.kind == "rate_limited":
+                record.rate_limited[cand.name] = tl.now_utc().isoformat(timespec="seconds")
+            notes.append(f"{cand.kind} {cand.name}: {exc.kind}")
+            record.notes.append(str(exc)[:300])
+            changed = True
+            continue
+        record.kind, record.name, record.url = cand.kind, cand.name, cand.url
+        record.rate_limited.pop(cand.name, None)
+        changed = await ctx.remote.write_file(ctx.path(tl.HOSTNAME_FILE), record.dump(),
+                                              mode="0644") or changed
+        changed = changed or before != (record.kind, record.name)
+        tail = f" (skipped: {', '.join(notes)})" if notes else ""
+        return _ok("hostname_tls", changed, f"{cand.url} [{cand.kind}]{tail}")
+    await ctx.remote.write_file(ctx.path(tl.HOSTNAME_FILE), record.dump(), mode="0644")
+    raise ProvisionError("no certificate for any hostname candidate: " + "; ".join(notes))
+
+
+# --------------------------------------------------------------------------- vaultd role
+async def vault_db_role(ctx: StepContext) -> StepResult:
+    """vaultd's own Postgres role owns the ``vault_*`` tables (ADR 0049 Not-done, 0064).
+
+    Runs after the app's migration created the tables: ``selfmcp-vaultd db-role`` with the
+    stack's admin role, then vaultd is switched to its own role (``.env``) and recreated.
+    The admin URL reaches the command through the environment, never its arguments."""
+    if not ctx.cfg.vault:
+        return StepResult("vault_db_role", "ok", "off (vault: false)")
+    role = render.VAULT_ROLE
+    owner = (await ctx.compose(
+        "exec -T postgres psql -U selfmcp -d selfmcp -tAc "
+        "\"SELECT tableowner FROM pg_tables WHERE tablename = 'vault_meta'\"",
+        check=False)).stdout.strip()
+    env = render.parse_env((await ctx.remote.read_file(ctx.path(".env")) or b"").decode())
+    if owner == role and "SELFMCP_VAULTD_DATABASE_URL" in env:
+        return StepResult("vault_db_role", "ok", f"vault tables owned by {role}")
+    if not owner:
+        raise ProvisionError("the vault tables do not exist; the app migration did not run")
+    # The role's password goes into .env first, so db-role and vaultd read the same one.
+    await write_deploy_files(ctx, vault_role=True)
+    d = shlex.quote(ctx.cfg.deploy_dir)
+    await ctx.remote.run(
+        f"cd {d} && set -a && . ./.env && set +a && "
+        "SELFMCP_VAULTD_ADMIN_DATABASE_URL=\"postgresql://selfmcp:${POSTGRES_PASSWORD}"
+        "@postgres:5432/selfmcp\" docker compose run --rm --no-deps -T "
+        "-e SELFMCP_VAULTD_ADMIN_DATABASE_URL vaultd db-role",
+        time_limit=300)
+    await ctx.compose("up -d vaultd 2>&1", time_limit=600)
+    return StepResult("vault_db_role", "changed",
+                      f"vault tables owned by {role}; vaultd reconnected with it")
 
 
 async def owner_bootstrap(ctx: StepContext) -> StepResult:
@@ -594,14 +1028,28 @@ async def owner_bootstrap(ctx: StepContext) -> StepResult:
     return StepResult("owner_bootstrap", "changed", "one-time owner token in the data volume")
 
 
-async def write_state(ctx: StepContext, steps: list[StepResult], version: str) -> StepResult:
+async def write_state(ctx: StepContext, steps: list[StepResult], version: str,
+                      server_copy: dict[str, object] | None = None) -> StepResult:
+    """``<deploy_dir>/install-state.json``. Under the installer it is exactly the state's
+    server copy (``InstallState.server_copy()``, ADR 0061), which the daemon later pushes
+    again unchanged in shape; the provisioning facts then go to ``provision.json``. Alone
+    (``python -m selfmcp_installer.provision``) it is the M1 summary."""
+    facts: dict[str, object] = {
+        "version": version, "env": ctx.cfg.env, "url": ctx.public_url,
+        "site": ctx.site.name if ctx.site else ctx.cfg.site_address,
+        "steps": {s.name: s.status for s in steps}}
+    if ctx.hostname is not None and ctx.hostname.kind:
+        facts["hostname"] = ctx.hostname.kind
     path = ctx.path("install-state.json")
-    if not any(s.status == "changed" for s in steps) and await ctx.remote.sha256(path):
-        return StepResult("state", "ok")
-    state = {
-        "version": version, "env": ctx.cfg.env, "site": ctx.cfg.site_address,
-        "steps": {s.name: s.status for s in steps},
-    }
-    await ctx.remote.write_file(path, (json.dumps(state, indent=2) + "\n").encode(),
-                                mode="0600")
-    return StepResult("state", "changed", path)
+    if server_copy is None:
+        if not any(s.status == "changed" for s in steps) and await ctx.remote.sha256(path):
+            return StepResult("state", "ok")
+        changed = await ctx.remote.write_file(path, _json(facts), mode="0600")
+        return _ok("state", changed, path)
+    c1 = await ctx.remote.write_file(path, _json(server_copy), mode="0600")
+    c2 = await ctx.remote.write_file(ctx.path("provision.json"), _json(facts), mode="0600")
+    return _ok("state", c1 or c2, path)
+
+
+def _json(data: object) -> bytes:
+    return (json.dumps(data, indent=2, default=str) + "\n").encode()

@@ -26,8 +26,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = ROOT / "tests" / "fake_vps"
-STATE = HERE / ".state"
-PROJECT = "selfmcp-fakevps"
+# A second bed beside a running one: other project, state dir and FAKEVPS_*_PORT values.
+STATE = Path(os.environ.get("FAKEVPS_STATE") or HERE / ".state")
+PROJECT = os.environ.get("FAKEVPS_PROJECT", "selfmcp-fakevps")
 NETWORK = f"{PROJECT}_acme"
 SITE = "selfmcp.test"
 SSH_PORT = int(os.environ.get("FAKEVPS_SSH_PORT", "2222"))
@@ -237,6 +238,10 @@ def config(**overrides: Any) -> Any:
         "key_path": STATE / "ssh" / "id_ed25519",
         "known_hosts_path": STATE / "ssh" / "known_hosts",
         "env": "fakevps",
+        # M1 bed: fixed site name behind docker DNS, no vaultd overlay. The M5 defaults
+        # (hostname chain, vaultd) run in `make e2e-install-provision` (ADR 0064).
+        "hostname_chain": False,
+        "vault": False,
         "site_address": SITE,
         "acme_ca": "https://pebble:14000/dir",
         "acme_root": pebble_minica(),

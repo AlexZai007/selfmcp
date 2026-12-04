@@ -1,27 +1,30 @@
 # selfmcp_installer.provision
 
-Purpose: minimal M1 provisioner (ARCHITECTURE §13.4): fresh Ubuntu 24.04 over SSH ->
-hardened host with Docker -> SelfMCP stack behind Caddy. Idempotent: a re-run reports no
-changes. The full installer (wizard, scan, migration) is M5.
+Purpose: ARCH §13.4 provisioning (ADR 0064): fresh Ubuntu 24.04 over SSH -> hardened host
+-> SelfMCP stack with vaultd behind Caddy, on a hostname with a trusted certificate.
+Idempotent: a re-run verifies and reports no changes.
 
 Interface:
-- `ProvisionConfig` (validated before connecting; `load_config(yaml)` refuses passwords in
-  files) -> `await provision(cfg) -> ProvisionReport` (steps with ok/changed/skipped/
-  unavailable, `changed`, `skipped`, `to_json()`); `NeedsUser`, `ProvisionError`.
-- Steps, in order: preflight, admin_user, wait_apt, base_packages, docker, swapfile, ntp,
-  reboot, sshd_hardening (00-selfmcp.conf, `sshd -t`, 2-min auto-revert, fresh key login,
-  timer disarm verified, `sshd -T`, live sshd offers publickey only, root locked),
-  firewall (ufw for every `sshd -T` port + 80/443, key login re-proven, DOCKER-USER;
-  `connectors: true` also installs `selfmcp-runner-fw` and the `connectors` profile),
-  provider_probe,
-  deploy_files, images, validate (`compose config`, `caddy validate`), compose_up, healthz,
-  owner_bootstrap, state (`/opt/selfmcp/install-state.json`).
-- `env=fakevps` may skip only `FAKEVPS_SKIPS` and only on a container (logged); its
-  test-only `overlay` files land in `<deploy_dir>/overlay/` (+ `COMPOSE_FILE`).
-- Files copied to the host always get LF line endings (`steps.unix_text`, ADR 0043), so a
-  Windows checkout with CRLF deploys the same bytes as a Linux one.
-- `write_local_env()` for Local mode. CLI: `python -m selfmcp_installer.provision
-  run --config provision.yaml --password-stdin [--json]` or `local-env --state-dir ...`.
+- `phase_set.phases(ctx)` (the daemon's provider): `preflight` (this computer: OS, uv,
+  disk, `~/.selfmcp`, TCP to SSH -> `NEEDS_USER` in a sandbox), `ssh` (host key shown
+  before the password is sent, password once -> admin user + key, key login proven),
+  `provision` (key only; sets `target.canonical_url`). Also the daemon's SSH
+  `ServerStateStore` and owner setup token (cloud only). Settings beyond the state:
+  `ctx.ssh_key_path`, `ctx.bundle_dir`, `ctx.app_image`, `ctx.extra["provision"]`.
+- `ProvisionConfig` -> `await provision(cfg, server_copy=, resolve=, port_probe=)`.
+  Steps: preflight, admin_user, wait_apt, base_packages, unattended_upgrades (security
+  only, no auto reboot), docker (Engine >= 26), swapfile, ntp, reboot, sshd_hardening
+  (live sshd offers publickey only, root locked), firewall, fail2ban, provider_probe
+  (laptop reads a random banner; links per provider), deploy_files, images, validate,
+  compose_up, healthz, hostname_tls, vault_db_role, stack (all running + healthy),
+  owner_bootstrap, state (`install-state.json` = the installer's server copy).
+- `tls`: chain own domain (A record checked) -> `<ip>.sslip.io` -> IP certificate
+  (`shortlived`), each staging then production; rate limit / DNS refusal -> next;
+  `hostname.json` on the server; a re-run keeps a working name unless `hostname_change`.
+  `hostname_chain: false` = M1 fixed site.
+- vaultd on by default: `compose.{vaultd,peers}.yaml`, its own DB role, worker uid 10002.
+- `env=fakevps` may skip only `FAKEVPS_SKIPS`; test-only knobs: `dns_overrides`,
+  `probe_port_map`, `tls_verify_root`, `overlay`. Files reach the host with LF endings.
 
-Test: `uv run pytest packages/installer/tests/provision -q` (scripted remote, no Docker);
-`make fakevps-e2e` (real SSH, Docker, pebble).
+Test: `uv run pytest packages/installer/tests/provision -q` (any OS, no Docker);
+`make e2e-install-provision` (fresh fake VPS, two pebbles); `make fakevps-e2e` (M1 bed).

@@ -1,0 +1,9 @@
+model = "example-model"
+
+[mcp_servers.git]
+command = "uvx.exe"
+args = ["mcp-server-git"]
+
+[mcp_servers.team-notes]
+url = "https://notes.example.org/mcp"
+http_headers = { "X-Api-Key" = "{{planted:codex_header_key}}" }

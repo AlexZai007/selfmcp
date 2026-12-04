@@ -1,18 +1,372 @@
-"""``selfmcp-install`` entry point (skeleton; WS7/M5 fill in the commands)."""
+"""``selfmcp-install`` (ARCH §13.1). The installing agent runs ``start`` once, then loops
+``status --wait 480`` until ``DONE`` or ``NEEDS_USER: <instruction>`` and relays the
+instruction verbatim. Nothing reads stdin after ``start``; a password comes only through
+``--password-stdin``, never as an argument.
+
+Every command prints exactly one status line first (``DONE``, ``NEEDS_USER: ...``,
+``RUNNING: <phase> (<n>/13)``, ``FAILED: <phase>: <reason>``). Exit codes: 0 for DONE,
+RUNNING and NEEDS_USER; 1 for FAILED; 2 for a command not available yet.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import importlib
+import ipaddress
+import sys
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Any
+
 import typer
+from pydantic import SecretStr
+
+from selfmcp_installer.clients.rollback import RollbackReport
+from selfmcp_installer.clients.rollback import rollback_clients as run_rollback
+from selfmcp_installer.clients.system import (
+    CommandRunner,
+    ProcessProbe,
+    PsutilProbe,
+    SubprocessRunner,
+)
+from selfmcp_installer.contracts.phase import NeedsUser, status_line
+from selfmcp_installer.contracts.state import InstallState, StateError, Target
+from selfmcp_installer.daemon import (
+    REOPEN,
+    RETRY,
+    Host,
+    SelfmcpHome,
+    installer_version,
+    read_status,
+    spawn_daemon,
+    wait_status,
+)
+from selfmcp_installer.device.hub import HubError, OwnerSession
 
 app = typer.Typer(name="selfmcp-install", no_args_is_help=True, add_completion=False)
+
+# Seams for tests (a Windows host on any OS, a fake spawner).
+host_factory: Callable[[], Host] = Host.current
+spawner: Callable[..., int] = spawn_daemon
+
+HomeOpt = Annotated[Path | None, typer.Option("--home", hidden=True,
+                                              help="Installer folder (tests)")]
+
+
+def _home(home: Path | None) -> SelfmcpHome:
+    return SelfmcpHome.of(host_factory(), home)
+
+
+def _say(line: str) -> None:
+    typer.echo(line)
+    if line.startswith("FAILED:"):
+        raise typer.Exit(1)
+
+
+def _read_password(flag: bool) -> SecretStr | None:
+    if not flag:
+        return None
+    line = sys.stdin.readline().rstrip("\r\n")
+    return SecretStr(line) if line else None
+
+
+def _valid_host(value: str) -> bool:
+    from selfmcp_installer.provision.config import is_hostname
+
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return is_hostname(value)
+
+
+def _image_ok(app_image: str | None) -> None:
+    from selfmcp_installer.provision.config import IMAGE_RE
+
+    if app_image and not IMAGE_RE.match(app_image):
+        _say(f"FAILED: preflight: {app_image!r} is not an image reference")
+
+
+def _ensure(home: SelfmcpHome) -> list[str] | None:
+    try:
+        return home.ensure()
+    except NeedsUser as e:
+        typer.echo(f"NEEDS_USER: {e}")
+        return None
+
+
+def _extra_args(ssh_key: Path | None, reset_host_key: bool, bundle_dir: Path | None,
+                app_image: str | None, no_browser: bool) -> list[str]:
+    out: list[str] = []
+    if ssh_key is not None:
+        out += ["--ssh-key", str(ssh_key)]
+    if reset_host_key:
+        out.append("--reset-host-key")
+    if bundle_dir is not None:
+        out += ["--bundle-dir", str(bundle_dir)]
+    if app_image:
+        out += ["--app-image", app_image]
+    if no_browser:
+        out.append("--no-browser")
+    return out
+
+
+@app.command()
+def start(
+    host: Annotated[str | None, typer.Option(help="Server IP address or host name")] = None,
+    user: Annotated[str, typer.Option(help="SSH user that may use sudo")] = "root",
+    port: Annotated[int, typer.Option(help="SSH port")] = 22,
+    password_stdin: Annotated[bool, typer.Option(
+        "--password-stdin", help="Read the SSH password from stdin (one line)")] = False,
+    ssh_key: Annotated[Path | None, typer.Option(help="Use this SSH key instead of a "
+                                                  "password")] = None,
+    reset_host_key: Annotated[bool, typer.Option(
+        help="Accept a changed server key (only after you reinstalled the server)")] = False,
+    local: Annotated[bool, typer.Option("--local", help="Install on this computer with "
+                                         "Docker Desktop instead of a server")] = False,
+    local_port: Annotated[int | None, typer.Option(help="Port on 127.0.0.1 (local "
+                                                    "mode)")] = None,
+    new: Annotated[bool, typer.Option("--new", help="Begin a new install; the old state "
+                                      "file is kept under a dated name")] = False,
+    home: HomeOpt = None,
+    bundle_dir: Annotated[Path | None, typer.Option(hidden=True)] = None,
+    app_image: Annotated[str | None, typer.Option(
+        help="SelfMCP app image (needed until a release pins one)")] = None,
+    no_browser: Annotated[bool, typer.Option(hidden=True)] = False,
+) -> None:
+    """Start the install in the background and open the installer window."""
+    password = _read_password(password_stdin)
+    if local == bool(host):
+        _say("FAILED: preflight: give --host <server address>, or --local for this "
+             "computer")
+    if host and not _valid_host(host):
+        _say(f"FAILED: preflight: {host!r} is not an IP address or host name")
+    if not 1 <= port <= 65535 or (local_port is not None and not 1 <= local_port <= 65535):
+        _say("FAILED: preflight: port out of range")
+    _image_ok(app_image)
+    h = _home(home)
+    warnings = _ensure(h)
+    if warnings is None:
+        return
+    if h.daemon_alive():
+        _say(read_status(h))
+        return
+    target = Target(mode="local", local_port=local_port) if local else Target(
+        mode="cloud", host=host, ssh_user=user, ssh_port=port)
+    try:
+        existing = h.load()
+    except StateError as e:
+        _say(f"FAILED: preflight: {e}; run start --new to begin again (the old file is "
+             "kept)")
+        return
+    if existing is not None and new:
+        h.archive_state()
+        existing = None
+    if existing is not None and _same_target(existing.target, target):
+        if existing.done:
+            _say("DONE")
+            return
+        state = existing
+    elif existing is not None:
+        where = existing.target.host or "this computer"
+        _say(f"FAILED: preflight: an unfinished install for {where} exists; run "
+             "selfmcp-install resume, or start --new to begin again (the old state is "
+             "kept)")
+        return
+    else:
+        state = InstallState(installer_version=installer_version(),
+                             os=h.host.os_name, target=target)
+    h.save(state)
+    for w in warnings:
+        h.log(f"warning: {w}")
+    spawner(h, password=password,
+            extra_args=_extra_args(ssh_key, reset_host_key, bundle_dir, app_image,
+                                   no_browser))
+    typer.echo(status_line(state))
+    typer.echo("Next: selfmcp-install status --wait 480")
+
+
+def _same_target(a: Target, b: Target) -> bool:
+    if a.mode != b.mode:
+        return False
+    return a.mode == "local" or (a.host == b.host and a.ssh_user == b.ssh_user)
+
+
+@app.command()
+def status(
+    wait: Annotated[float, typer.Option(help="Wait up to this many seconds for DONE, "
+                                        "NEEDS_USER or FAILED")] = 0,
+    home: HomeOpt = None,
+) -> None:
+    """Print one status line."""
+    h = _home(home)
+    line = asyncio.run(wait_status(h, wait)) if wait > 0 else read_status(h)
+    _say(line)
+
+
+@app.command()
+def resume(
+    password_stdin: Annotated[bool, typer.Option(
+        "--password-stdin", help="Read the SSH password from stdin (one line)")] = False,
+    home: HomeOpt = None,
+    bundle_dir: Annotated[Path | None, typer.Option(hidden=True)] = None,
+    app_image: Annotated[str | None, typer.Option(
+        help="SelfMCP app image (needed until a release pins one)")] = None,
+    no_browser: Annotated[bool, typer.Option(hidden=True)] = False,
+) -> None:
+    """Continue after NEEDS_USER, a stop or a restart; reopens the installer window."""
+    password = _read_password(password_stdin)
+    _image_ok(app_image)
+    h = _home(home)
+    if _ensure(h) is None:
+        return
+    try:
+        state = h.load()
+    except StateError as e:
+        _say(f"FAILED: preflight: {e}")
+        return
+    if state is None:
+        _say("FAILED: preflight: no install in progress; run: selfmcp-install start")
+        return
+    if state.done:
+        _say("DONE")
+        return
+    if h.daemon_alive():
+        h.request(REOPEN)
+        h.request(RETRY)
+        _say(read_status(h))
+        return
+    spawner(h, password=password,
+            extra_args=_extra_args(None, False, bundle_dir, app_image, no_browser))
+    typer.echo(status_line(state))
+
+
+@app.command("rollback-clients")
+def rollback_clients(
+    backup: Annotated[str | None, typer.Option(help="Backup folder name under "
+                                               "~/.selfmcp/backups (default: the one the "
+                                               "install recorded)")] = None,
+    home: HomeOpt = None,
+) -> None:
+    """Put the AI apps' config files back as they were before the install."""
+    h = _home(home)
+    try:
+        state = h.load()
+    except StateError as e:
+        _say(f"FAILED: clients: {e}; nothing was changed")
+        return
+    if (h.daemon_alive() and state is not None
+            and state.phases["clients"].status in ("running", "needs_user")):
+        _say("FAILED: clients: the installer is changing the AI apps right now; wait until "
+             "it stops, then run rollback-clients")
+        return
+    fn = _optional("selfmcp_installer.clients.rollback", "cli_rollback")
+    if fn is not None:  # WS-Migrate's own entry point, when it provides one
+        restored: Sequence[str] = fn(h.root, backup=backup)
+        typer.echo(f"DONE: restored {len(restored)} config file(s)")
+        return
+    if state is None:
+        _say("FAILED: clients: no install on this computer; nothing was changed")
+        return
+    if backup is not None:
+        folder = h.root / "backups" / backup
+        if Path(backup).name != backup or backup in (".", "..") or not folder.is_dir():
+            _say(f"FAILED: clients: no backup folder {backup!r} in {h.root / 'backups'}; "
+                 "nothing was changed")
+            return
+        state = state.touch(clients=tuple(
+            r.model_copy(update={"backup_dir": str(folder)}) for r in state.clients))
+    if not any(r.backup_dir for r in state.clients):
+        typer.echo("DONE: the installer changed no AI app on this computer")
+        return
+    new, report = asyncio.run(offline_rollback(state))
+    h.save(new)
+    n = sum(len(v) for v in report.restored.values())
+    head = f"restored {n} entr{'y' if n == 1 else 'ies'}, removed self from " \
+           f"{len(report.self_removed)} app(s)"
+    if report.ok:
+        typer.echo(f"DONE: {head}")
+        return
+    typer.echo(f"NEEDS_USER: {report.problems[0]}")
+    for line in (head, *report.problems[1:]):
+        typer.echo(line)
+    if any("from the vault" in p for p in report.problems):
+        typer.echo(VAULT_HINT)
+
+
+VAULT_HINT = ("This command does not sign in to your server, so it cannot read secrets that "
+              "moved to your vault: open the vault in your SelfMCP panel, copy the value "
+              "and add that entry back by hand (the other entries are back already).")
+
+
+def rollback_system() -> tuple[CommandRunner, ProcessProbe]:
+    """The command runner and process probe the rollback uses (a seam for tests)."""
+    return SubprocessRunner(), PsutilProbe()
+
+
+class NoServerHub:
+    """``HubApi`` without a server: every call fails with a plain reason, so
+    ``rollback_clients`` reports the entries that need a vault value."""
+
+    REASON = "rollback-clients runs without your server"
+
+    async def register_device(self, owner: OwnerSession, **_: Any) -> Any:
+        raise HubError(self.REASON)
+
+    async def issue_token(self, owner: OwnerSession, **_: Any) -> Any:
+        raise HubError(self.REASON)
+
+    async def put_secret(self, owner: OwnerSession, **_: Any) -> str:
+        raise HubError(self.REASON)
+
+    async def read_secret(self, owner: OwnerSession, ref: str) -> SecretStr:
+        raise HubError(self.REASON)
+
+    async def create_draft(self, owner: OwnerSession, **_: Any) -> str:
+        raise HubError(self.REASON)
+
+    async def connections(self, owner: OwnerSession) -> Sequence[Any]:
+        raise HubError(self.REASON)
+
+
+async def offline_rollback(state: InstallState) -> tuple[InstallState, RollbackReport]:
+    """``clients.rollback.rollback_clients`` without a server session: every entry that
+    needs no vault value comes back and ``self`` is removed; an entry whose secret moved
+    to the vault is reported ("restore this entry by hand"), never written with a
+    placeholder."""
+    runner, probe = rollback_system()
+    no_session = OwnerSession(session_id="none", authenticated_at=datetime.now(UTC),
+                              factor="totp")
+    return await run_rollback(state, hub=NoServerHub(),  # type: ignore[arg-type]
+                              owner=no_session, runner=runner, probe=probe)
+
+
+@app.command()
+def restore(
+    host: Annotated[str | None, typer.Option(help="New server address")] = None,
+    source: Annotated[str | None, typer.Option("--from", help="Backup target")] = None,
+) -> None:
+    """Restore a server from a backup (arrives with backups, M6)."""
+    typer.echo("FAILED: restore: not available yet; it arrives with backups. Nothing was "
+               "changed")
+    raise typer.Exit(2)
 
 
 @app.command()
 def version() -> None:
     """Print the version."""
-    from selfmcp_core import __version__
+    typer.echo(installer_version())
 
-    typer.echo(__version__)
+
+def _optional(module: str, name: str) -> Callable[..., Any] | None:
+    try:
+        mod = importlib.import_module(module)
+    except ModuleNotFoundError as e:
+        if e.name and module.startswith(e.name):
+            return None
+        raise
+    return getattr(mod, name, None)
 
 
 def main() -> None:

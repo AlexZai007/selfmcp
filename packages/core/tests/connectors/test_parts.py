@@ -125,3 +125,23 @@ def test_repo_manifests_parse_and_match_schema(path):
     validator = jsonschema.Draft202012Validator(json_schema())
     assert list(validator.iter_errors(yaml.safe_load(text))) == []
     assert parse_manifest(m.to_json()) == m
+
+
+def test_url_at_sentence_end_is_not_a_credential() -> None:
+    # ADR 0067 #3: the installer prints "open http://127.0.0.1:<port>." in messages
+    from selfmcp_core.connectors.secretscan import secret_value_reason
+
+    assert secret_value_reason("http://127.0.0.1:8765.") is None
+    assert secret_value_reason("http://localhost:8765/mcp).") is None
+    assert secret_value_reason("http://u:" + "p" * 3 + "@h:1.") == "password in URL"
+    assert secret_value_reason("http://h:99999999.") == "credential in URL"
+
+
+def test_api_hash_names_are_secret() -> None:
+    # ADR 0066 "found outside": a Telegram API hash must reach the vault
+    from selfmcp_core.connectors.secretscan import is_secret, secret_name
+
+    assert secret_name("API_HASH") and secret_name("TELEGRAM_API_HASH")
+    assert secret_name("apiHash")
+    assert not secret_name("COMMIT_HASH")
+    assert is_secret("API_HASH", "0" * 32)

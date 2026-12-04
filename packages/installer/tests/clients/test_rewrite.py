@@ -1,0 +1,429 @@
+"""Client rewrite on the synthetic homes: add self -> login -> verify -> remove (§13.8)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import stat
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from wsmigrate_fakes import FakeClaudeCli, FakeHub, FakeProbe, RecordingRunner, repo_catalog
+
+from selfmcp_core.connectors.secretscan import is_secret
+from selfmcp_installer.clients import configs as C
+from selfmcp_installer.clients.phase import ClientsPhase
+from selfmcp_installer.clients.rewrite import ClientsContext, complete, rewrite_all
+from selfmcp_installer.clients.rollback import rollback_clients
+from selfmcp_installer.contracts import Answers, step
+from selfmcp_installer.contracts.phase import PhaseFailed
+from selfmcp_installer.migrate.ledger import Ledger
+from selfmcp_installer.migrate.plan import plan_migration
+from selfmcp_installer.migrate.upload import MigrationContext, push_plan
+from selfmcp_installer.testing import FakeWizard, materialize, new_state
+from selfmcp_installer.trash.gates import evaluate
+
+pytestmark = pytest.mark.m5
+URL = "https://hub.example.net/mcp"
+HELPER_SRC = str(Path(__file__).resolve().parents[3] / "device-helper" / "src")
+
+
+async def _noop(_s):
+    return None
+
+
+class World:
+    """A materialized home + fake server + fake clients, wired like phase 10."""
+
+    def __init__(self, os_name, tmp_path, *, cli=True, mode="cloud"):
+        self.fx = materialize(os_name, tmp_path / "fx", images=False)
+        self.env = self.fx.env
+        self.original = {e.key: dict(e.body) for e in C.all_entries(os_name, self.env)}
+        self.plan = plan_migration(C.entry_findings(os_name, self.env), repo_catalog())
+        self.hub = FakeHub()
+        self.owner = self.hub.login()
+        self.state = new_state(os_name, mode=mode)
+        self.selfmcp = self.fx.home / ".selfmcp"
+        self.events: list[str] = []
+        self.runner = RecordingRunner()
+        if cli:
+            self.runner.programs["claude"] = "/usr/local/bin/claude"
+            self.runner.hooks.append(FakeClaudeCli(self.fx.home / ".claude.json",
+                                                   log=self.events))
+        self.probe = FakeProbe()
+        self.ledger = Ledger(self.selfmcp / "migration.json", str(self.state.install_id))
+        self.verify_mode = "ok"  # ok | none | other-device
+        self.mode = mode
+
+    async def prepare(self):
+        mctx = MigrationContext(self.hub, self.owner, self.ledger, self.runner)
+        await push_plan(self.plan, mctx, self.state, FakeWizard())
+        dev = await self.hub.register_device(self.owner, name="work-laptop",
+                                             os=self.state.os, facts={})
+        self.device_id = dev.id
+        return self
+
+    def ctx(self, mode="cloud"):
+        url = URL if mode == "cloud" else "http://127.0.0.1:8765/mcp"
+        return ClientsContext(self.hub, self.owner, self.device_id, "work-laptop", url,
+                              self.state.os, self.env, self.plan, self.ledger, self.selfmcp,
+                              self.runner, self.probe, mode=mode, poll_attempts=2,
+                              sleep=_noop)
+
+    def _verify(self, form):
+        client = form.id.split(".")[1]
+        self.events.append(f"verify {client}")
+        for path, names in self.plan.removals(client).items():  # nothing removed yet
+            present = {e.name for e in C.read_entries(self._cf(client, path))}
+            assert set(names) <= present, (client, names)
+        if self.verify_mode == "ok":
+            if client == "claude_desktop":
+                self.hub.call(client, uuid4(), kind="account_surface")
+            else:
+                self.hub.call(client, self.device_id, via_token=self.mode == "local")
+        elif self.verify_mode == "other-device":
+            self.hub.call(client, uuid4())
+        return Answers(form.id, {"done": True})
+
+    def _cf(self, client, path):
+        return next(cf for cf in C.config_files(self.state.os, self.env)
+                    if cf.client == client and cf.path == path)
+
+    def wizard(self, **extra):
+        answers = {}
+        for c in ("claude_code", "claude_desktop", "cursor", "codex"):
+            answers[f"clients.{c}.login"] = {"done": True}
+            answers[f"clients.{c}.verify"] = self._verify
+            answers[f"clients.{c}.retry"] = {"next": "skip"}
+            answers[f"clients.{c}.close"] = self._close
+        answers.update(extra)
+        return FakeWizard(answers=answers)
+
+    def _close(self, form):
+        self.probe.running_clients.discard(form.id.split(".")[1])
+        return Answers(form.id, {"done": True})
+
+    def names(self, client):
+        out = {}
+        for cf in C.config_files(self.state.os, self.env):
+            if cf.client == client:
+                out[cf.path] = {e.name for e in C.read_entries(cf) if e.project is None}
+        return out
+
+
+@pytest.fixture(params=["macos", "windows"])
+async def world(request, tmp_path):
+    return await World(request.param, tmp_path).prepare()
+
+
+def _sha(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+async def test_full_rewrite_only_self_and_local_entries_remain(world):
+    project_mcp = world.fx.path(world.fx.expected["read_only"][0])
+    before = _sha(project_mcp)
+    state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    assert complete(state, world.plan)
+    recs = {c.client: c for c in state.clients}
+    assert set(recs) == {"claude_code", "claude_desktop", "cursor", "codex"}
+    for client, rec in recs.items():
+        assert rec.self_added and rec.login_done and rec.verified
+        want = {n for ns in world.plan.removals(client).values() for n in ns}
+        assert set(rec.removed) == want
+        kept = {m["name"] for m in world.fx.expected["migration"]
+                if m["client"] == client and m.get("kept") and m["scope"] != "project"}
+        for path, names in world.names(client).items():
+            assert not names & want, (client, path)
+            expect = kept if client == "claude_desktop" else kept | {"self"}
+            assert names <= expect | {"self"}
+        assert set(rec.kept) >= kept
+    cc = json.loads((world.fx.home / ".claude.json").read_text())
+    assert set(cc["mcpServers"]) == {"self", "local-files"}
+    assert cc["mcpServers"]["self"] == {"url": URL}
+    assert cc["numStartups"] == 12
+    (proj,) = cc["projects"].values()
+    assert "garden-db" in proj["mcpServers"]  # project entries stay
+    assert _sha(project_mcp) == before  # project .mcp.json untouched (O22)
+    codex = tomllib.loads((world.fx.home / ".codex" / "config.toml").read_text())
+    assert codex["model"] == "example-model"
+    assert codex["mcp_servers"] == {"self": {"url": URL, "tool_timeout_sec": 300}}
+    cur = json.loads((world.fx.home / ".cursor" / "mcp.json").read_text())
+    assert cur["mcpServers"] == {"self": {"url": URL}}
+
+
+async def test_order_add_login_verify_then_remove(world):
+    await rewrite_all(world.state, world.wizard(), world.ctx())
+    ev = world.events
+    assert ev.index("mcp add self") < ev.index("verify claude_code")
+    removes = [i for i, e in enumerate(ev) if e.startswith("mcp remove")]
+    assert removes and min(removes) > ev.index("verify claude_code")
+    adds = [c for c in world.runner.calls if c[1:3] == ("mcp", "add")]
+    assert adds[0][3:] == ("--transport", "http", "--scope", "user", "self", URL)
+
+
+@pytest.mark.parametrize("mode", ["none", "other-device"])
+async def test_unverified_client_keeps_every_entry(world, mode):
+    world.verify_mode = mode
+    state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    assert not complete(state, world.plan)
+    for rec in state.clients:
+        assert rec.self_added and rec.login_done and not rec.verified and rec.removed == ()
+    for client in ("cursor", "codex"):
+        for path, names in world.plan.removals(client).items():
+            assert set(names) <= world.names(client)[path]
+    assert not any(c[1:3] == ("mcp", "remove") for c in world.runner.calls)
+
+
+async def test_resume_after_skip_finishes_without_repeating(world):
+    world.verify_mode = "none"
+    state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    adds = len([c for c in world.runner.calls if c[1:3] == ("mcp", "add")])
+    world.verify_mode = "ok"
+    ui = world.wizard()
+    state = await rewrite_all(state, ui, world.ctx())
+    assert complete(state, world.plan)
+    assert len([c for c in world.runner.calls if c[1:3] == ("mcp", "add")]) == adds
+    assert not any(f.id.endswith(".login") for f in ui.asked)
+
+
+async def test_without_claude_cli_the_client_must_be_closed(tmp_path):
+    w = await World("macos", tmp_path, cli=False).prepare()
+    w.probe.running_clients.add("claude_code")
+    ui = w.wizard()
+    state = await rewrite_all(w.state, ui, w.ctx())
+    assert any(f.id == "clients.claude_code.close" for f in ui.asked)
+    rec = next(c for c in state.clients if c.client == "claude_code")
+    assert rec.verified and "docs-remote" in rec.removed
+    cc = json.loads((w.fx.home / ".claude.json").read_text())
+    assert set(cc["mcpServers"]) == {"self", "local-files"}
+
+
+async def test_client_that_stays_open_fails_the_phase(tmp_path):
+    w = await World("macos", tmp_path, cli=False).prepare()
+    w.probe.running_clients.add("claude_code")
+    ui = w.wizard(**{"clients.claude_code.close": {"done": True}})  # says closed, is not
+    phase = ClientsPhase(lambda s: w.ctx(), home=w.fx.home)
+    res = await step(phase, w.state, ui)
+    assert res.phases["clients"].status == "failed"
+    assert "still running" in res.phases["clients"].message
+
+
+async def test_backups_are_redacted_and_owner_only(world):
+    state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    folder = world.fx.home / ".selfmcp" / "backups"
+    files = sorted(folder.rglob("*.json"))
+    n_files = len(C.config_files(world.state.os, world.env))
+    assert len(files) == n_files
+    text = "".join(f.read_text() for f in files)
+    for v in world.fx.values.values():
+        assert v not in text
+    assert "«moved to vault:" in text
+    if world.state.os == "macos" and os.name != "nt":
+        (ts,) = folder.iterdir()
+        assert stat.S_IMODE(ts.stat().st_mode) == 0o700
+    assert all(c.backup_dir and c.config_path for c in state.clients)
+
+
+async def test_rollback_restores_the_exact_entries(world):
+    state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    state = state.with_phase("clients", status="done")
+    new, rep = await rollback_clients(state, hub=world.hub, owner=world.owner,
+                                      runner=world.runner, probe=world.probe)
+    assert rep.problems == ["claude.ai: remove the custom connector self in Settings > "
+                            "Connectors"]
+    after = {e.key: dict(e.body) for e in C.all_entries(world.state.os, world.env)}
+    assert {k for k in after if k.endswith("/self")} == set()
+    assert after == world.original
+    assert all(not c.verified and not c.removed for c in new.clients)
+
+
+async def test_rollback_without_the_vault_value_refuses_that_entry(world):
+    state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    world.hub.vault.clear()
+    _, rep = await rollback_clients(state, hub=world.hub, owner=world.owner,
+                                    runner=world.runner, probe=world.probe)
+    assert any("docs-remote" in p and "again" in p for p in rep.problems)
+    cc = json.loads((world.fx.home / ".claude.json").read_text())
+    assert "docs-remote" not in cc["mcpServers"]
+    assert "«" not in json.dumps(cc)  # a placeholder is never written back
+
+
+async def test_local_mode_uses_device_bound_static_tokens(tmp_path):
+    w = await World("macos", tmp_path, mode="local").prepare()
+    ui = w.wizard()
+    state = await rewrite_all(w.state, ui, w.ctx(mode="local"))
+    assert not any(f.id.endswith(".login") for f in ui.asked)
+    toks = [t for t in w.hub.tokens if t.purpose == "local_client"]
+    assert len(toks) == 3 and all(t.device_id == w.device_id for t in toks)
+    recs = {c.client: c for c in state.clients}
+    assert "claude_desktop" not in recs  # claude.ai cannot reach 127.0.0.1: not rewritten
+    desktop = {n for ns in w.names("claude_desktop").values() for n in ns}
+    want = {n for ns in w.plan.removals("claude_desktop").values() for n in ns}
+    assert want and want <= desktop  # every Desktop entry stays
+    assert complete(state, w.plan)  # ... and it does not block the phase
+    assert evaluate(SimpleNamespace(intact=True, items=(), kind="config_entries"),
+                    state).clients_ok  # nor the cleanup gate
+    cur = json.loads((w.fx.home / ".cursor" / "mcp.json").read_text())
+    tok = next(t for t in toks if t.token.get_secret_value()
+               in cur["mcpServers"]["self"]["headers"]["Authorization"])
+    assert tok.device_id == w.device_id
+    codex = tomllib.loads((w.fx.home / ".codex" / "config.toml").read_text())
+    assert codex["mcp_servers"]["self"]["http_headers"]["Authorization"].startswith("Bearer ")
+    for t in toks:  # tokens never reach the state
+        assert t.token.get_secret_value() not in state.model_dump_json()
+
+
+async def test_codex_comments_and_layout_survive(tmp_path):
+    w = await World("macos", tmp_path).prepare()
+    p = w.fx.home / ".codex" / "config.toml"
+    p.write_text("# my settings\n" + p.read_text() + "\n[profiles.fast]\nmodel = \"m\"\n")
+    await rewrite_all(w.state, w.wizard(), w.ctx())
+    text = p.read_text()
+    assert text.startswith("# my settings\n")
+    assert "[profiles.fast]" in text and "team-notes" not in text
+
+
+async def test_phase_offers_and_installs_the_helper(tmp_path, monkeypatch):
+    w = await World("macos", tmp_path).prepare()
+    monkeypatch.syspath_prepend(HELPER_SRC)
+    phase = ClientsPhase(lambda s: w.ctx(), home=w.fx.home, uv_path=Path("/opt/uv/bin/uv"))
+    ui = w.wizard(**{"clients.helper": {"helper": "yes"}})
+    res = await step(phase, w.state, ui)
+    assert res.phases["clients"].status == "done", res.phases["clients"].message
+    cc = next(c for c in res.clients if c.client == "claude_code")
+    assert cc.helper_hook
+    (helper,) = [t for t in w.hub.tokens if t.purpose == "helper"]
+    assert helper.device_id == w.device_id and helper.scopes == frozenset({"device:facts"})
+    assert w.ledger.helper_connection == str(helper.connection_id)
+    assert phase.check(res)
+
+
+async def test_phase_without_helper_choice(tmp_path):
+    w = await World("macos", tmp_path).prepare()
+    phase = ClientsPhase(lambda s: w.ctx(), home=w.fx.home, uv_path=None)
+    res = await step(phase, w.state, w.wizard())
+    assert res.phases["clients"].status == "done"
+    assert not any(t.purpose == "helper" for t in w.hub.tokens)
+
+
+# ------------------------------------------------------------------ review fixes (ADR 0066)
+
+def _same_name_superseded(w):
+    """A second ``telegram`` entry, in Cursor, with another API_HASH."""
+    p = w.fx.home / ".cursor" / "mcp.json"
+    data = json.loads(p.read_text())
+    other = secrets.token_hex(16)
+    while not is_secret("API_HASH", other):  # value detection is entropy-based
+        other = secrets.token_hex(16)
+    data["mcpServers"]["telegram"] = {"command": "uvx", "args": ["mcp-telegram"],
+                                      "env": {"API_ID": "123456", "API_HASH": other}}
+    p.write_text(json.dumps(data, indent=2))
+    w.original = {e.key: dict(e.body) for e in C.all_entries(w.state.os, w.env)}
+    w.plan = plan_migration(C.entry_findings(w.state.os, w.env), repo_catalog())
+    return other
+
+
+async def test_same_name_superseded_entries_keep_their_own_values(tmp_path):
+    w = World("macos", tmp_path)
+    other = _same_name_superseded(w)
+    await w.prepare()
+    sup = [it for it in w.plan.items if it.name == "telegram"]
+    assert {it.action for it in sup} == {"superseded"} and len(sup) == 2
+    titles = [s.title for it in sup for s in it.secrets]
+    assert len(set(titles)) == len(titles)
+    assert all("telegram" not in t for t in titles)  # generic titles
+    assert other in w.hub.vault.values()
+    assert w.fx.values["telegram_api_hash"] in w.hub.vault.values()
+    state = await rewrite_all(w.state, w.wizard(), w.ctx())
+    assert complete(state, w.plan)
+    _, rep = await rollback_clients(state, hub=w.hub, owner=w.owner, runner=w.runner,
+                                    probe=w.probe)
+    assert all("again" not in p for p in rep.problems)
+    after = {e.key: dict(e.body) for e in C.all_entries(w.state.os, w.env)}
+    assert after == w.original
+    cur = json.loads((w.fx.home / ".cursor" / "mcp.json").read_text())
+    assert cur["mcpServers"]["telegram"]["env"]["API_HASH"] == other
+
+
+async def test_rollback_with_the_vault_down_can_be_run_again(world):
+    state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    world.hub.fail.add("read_secret")
+    state, rep = await rollback_clients(state, hub=world.hub, owner=world.owner,
+                                        runner=world.runner, probe=world.probe)
+    assert any("run rollback-clients again" in p for p in rep.problems)
+    cur = json.loads((world.fx.home / ".cursor" / "mcp.json").read_text())
+    assert "self" in cur["mcpServers"]  # not removed while entries are missing
+    rec = next(c for c in state.clients if c.client == "cursor")
+    assert rec.removed and rec.self_added and rec.verified
+    world.hub.fail.clear()
+    state, rep = await rollback_clients(state, hub=world.hub, owner=world.owner,
+                                        runner=world.runner, probe=world.probe)
+    assert all("again" not in p and "by hand" not in p for p in rep.problems)
+    after = {e.key: dict(e.body) for e in C.all_entries(world.state.os, world.env)}
+    assert after == world.original
+    assert all(not c.removed for c in state.clients)
+
+
+async def test_a_value_changed_after_the_upload_blocks_removal(tmp_path):
+    w = await World("macos", tmp_path).prepare()
+    p = w.fx.home / ".cursor" / "mcp.json"
+    data = json.loads(p.read_text())
+    data["mcpServers"]["docs-remote"]["url"] = ("https://mcp.example.com/mcp?api_key="
+                                                + secrets.token_hex(16))
+    p.write_text(json.dumps(data))
+    w.plan = plan_migration(C.entry_findings(w.state.os, w.env), repo_catalog())
+    phase = ClientsPhase(lambda s: w.ctx(), home=w.fx.home)
+    res = await step(phase, w.state, w.wizard())
+    assert res.phases["clients"].status == "failed"
+    assert "rerun the upload phase" in res.phases["clients"].message
+    assert "docs-remote" in json.loads(p.read_text())["mcpServers"]
+    # the upload run stores the new value as a new vault item, then removal goes ahead
+    before = len(w.hub.vault)
+    await push_plan(w.plan, MigrationContext(w.hub, w.owner, w.ledger, w.runner), w.state,
+                    FakeWizard())
+    assert len(w.hub.vault) == before + 1
+
+
+async def test_a_foreign_self_entry_is_never_overwritten(tmp_path):
+    w = await World("macos", tmp_path).prepare()
+    p = w.fx.home / ".cursor" / "mcp.json"
+    data = json.loads(p.read_text())
+    data["mcpServers"]["self"] = {"url": "https://elsewhere.example.org/mcp"}
+    p.write_text(json.dumps(data))
+    with pytest.raises(PhaseFailed, match="own entry named self"):
+        await rewrite_all(w.state, w.wizard(), w.ctx())
+    assert json.loads(p.read_text())["mcpServers"]["self"]["url"].startswith(
+        "https://elsewhere")
+
+
+async def test_verify_ignores_old_calls_and_old_other_connections(tmp_path):
+    w = await World("macos", tmp_path).prepare()
+    old = w.hub.call("cursor", w.device_id)  # another "other" client, before self
+    w.hub.call("codex", w.device_id)  # a status call made before the screen
+    calls = {"n": 0}
+
+    def verify(form):
+        client = form.id.split(".")[1]
+        if client == "cursor":  # only the old "other" connection calls status again
+            w.hub.call("cursor", w.device_id, conn=old)
+        elif client == "claude_desktop":
+            w.hub.call(client, uuid4(), kind="account_surface")
+        elif client != "codex":
+            w.hub.call(client, w.device_id)
+        calls["n"] += 1
+        return Answers(form.id, {"done": True})
+
+    ui = w.wizard(**{f"clients.{c}.verify": verify for c in
+                     ("claude_code", "claude_desktop", "cursor", "codex")})
+    state = await rewrite_all(w.state, ui, w.ctx())
+    recs = {c.client: c for c in state.clients}
+    assert recs["claude_code"].verified
+    assert not recs["cursor"].verified and not recs["codex"].verified
+    assert "docs-remote" in json.loads((w.fx.home / ".cursor" / "mcp.json").read_text())[
+        "mcpServers"]

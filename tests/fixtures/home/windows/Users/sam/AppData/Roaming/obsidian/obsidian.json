@@ -1,0 +1,13 @@
+{
+  "vaults": {
+    "a1b2c3d4e5f60718": {
+      "path": "{{onedrive}}/Documents/Notes",
+      "ts": 1767600000000,
+      "open": true
+    },
+    "0817f6e5d4c3b2a1": {
+      "path": "{{home}}/iCloudDrive/iCloud~md~obsidian/Journal",
+      "ts": 1767500000000
+    }
+  }
+}

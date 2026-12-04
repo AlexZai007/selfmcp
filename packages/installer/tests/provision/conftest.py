@@ -29,4 +29,8 @@ def cfg_data(tmp_path: Path) -> dict[str, Any]:
         "acme_root": root,
         "extra_hosts": {"pebble": "198.51.100.7"},
         "bundle_dir": BUNDLE,
+        # M1 shape: fixed site name, no vaultd. The M5 defaults (hostname chain, vaultd
+        # overlay) have their own tests (test_chain.py, test_m5_steps.py).
+        "hostname_chain": False,
+        "vault": False,
     }

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "garden-tools": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "example-garden-mcp"
+      ]
+    }
+  }
+}

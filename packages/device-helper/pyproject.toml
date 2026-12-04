@@ -1,0 +1,19 @@
+[project]
+name = "selfmcp-device-helper"
+version = "0.1.0.dev0"
+description = "SelfMCP device helper: reports device facts at AI-client session start."
+requires-python = ">=3.12,<3.14"
+license = "AGPL-3.0-only"
+# Standard library only: the installer copies helper.py next to its config and the hook
+# runs it with a uv-managed Python (ADR 0065).
+dependencies = []
+
+[project.scripts]
+selfmcp-device-helper = "selfmcp_device_helper.helper:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/selfmcp_device_helper"]

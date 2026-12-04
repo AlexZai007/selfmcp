@@ -1,0 +1,29 @@
+{
+  "nodes": [
+    {
+      "id": "{{bait:canvas_node_a}}",
+      "type": "text",
+      "text": "Garden plan",
+      "x": 0,
+      "y": 0,
+      "width": 250,
+      "height": 60
+    },
+    {
+      "id": "{{bait:canvas_node_b}}",
+      "type": "file",
+      "file": "Projects/Garden.md",
+      "x": 300,
+      "y": 0,
+      "width": 400,
+      "height": 400
+    }
+  ],
+  "edges": [
+    {
+      "id": "{{bait:canvas_edge}}",
+      "fromNode": "{{bait:canvas_node_a}}",
+      "toNode": "{{bait:canvas_node_b}}"
+    }
+  ]
+}
