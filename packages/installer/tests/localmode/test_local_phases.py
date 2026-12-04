@@ -206,10 +206,11 @@ def test_wheel_ships_the_deploy_bundle() -> None:
     inc = cfg["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
     for src, dest in inc.items():
         assert (root / src).exists(), src
-        assert dest.startswith("selfmcp_installer/_deploy/")
+        assert dest.startswith(("selfmcp_installer/_deploy/", "selfmcp_installer/_catalog/"))
         assert ".local" not in src and ".demo" not in src and not src.endswith(".env")
-    shipped = {Path(d).name for d in inc.values()}
-    assert {"compose.yaml", "app-start.sh", "local-bootstrap.sh", "Caddyfile.tmpl"} <= shipped
+    shipped = {Path(d).name for d in inc.values() if "/_deploy/" in d}
+    assert {"compose.yaml", "app-start.sh", "db-migrate.sh", "local-bootstrap.sh",
+            "Caddyfile.tmpl", "compose.vaultd.yaml", "compose.peers.yaml"} <= shipped
 
 
 async def test_no_app_image_is_needs_user_not_a_dev_tag(tmp_path: Path) -> None:

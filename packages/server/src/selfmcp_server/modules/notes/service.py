@@ -472,6 +472,51 @@ class NotesService:
         return {"path": rel, "mode": mode, "changed": sha is not None, "note_commit": sha,
                 "bytes": size}
 
+    async def import_file(self, path: str, data: bytes, *, author: str,
+                          message: str) -> tuple[str, bytes]:
+        """Owner import (the installer's upload, ADR 0071): store ``data`` exactly (text or
+        an image) at ``path``, replacing an earlier copy, as one commit. Not a tool: the
+        caller has checked the owner session. Returns the stored path and the bytes as
+        they are now on disk (re-read, so the caller hashes what was really stored)."""
+        await self._ready()
+        rel0 = self._norm(path)
+        if len(data) > self.settings.import_max_bytes:
+            raise NotesError("too_large", f"'{rel0}' is {len(data)} bytes; the limit is "
+                             f"{self.settings.import_max_bytes}")
+        async with self.lock:
+            rel = self._canon(rel0)
+            full = self._fs(rel)
+            if full.is_dir():
+                raise NotesError("invalid_path", f"'{rel}' is a folder")
+            before = full.read_bytes() if full.is_file() else None
+            if before != data:
+                def undo() -> None:
+                    if before is None:
+                        full.unlink(missing_ok=True)  # created by this call only
+                    else:
+                        self._atomic_write(full, before)
+
+                self._atomic_write(full, data)
+                try:
+                    sha = await self.git.commit_paths([rel], author=author, message=message)
+                except GitError as exc:
+                    await self.git.unstage([rel])
+                    undo()
+                    raise NotesError("git_error", "could not commit the import; nothing "
+                                     "was saved") from exc
+                if sha is not None:
+                    await self._index_changes([rel])
+            return rel, full.read_bytes()
+
+    async def read_stored(self, path: str) -> bytes | None:
+        """The bytes stored at ``path`` (owner import check), or None."""
+        await self._ready()
+        try:
+            full = self._fs(self._canon(self._norm(path)))
+        except NotesError:
+            return None
+        return full.read_bytes() if full.is_file() else None
+
     async def list(self, principal: Principal, folder: str | None = None, *,
                    recursive: bool = False, max_entries: int = 500) -> dict[str, Any]:
         self._check_principal(principal, "notes:read")

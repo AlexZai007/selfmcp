@@ -57,6 +57,17 @@ def content_files(result: ScanResult) -> list[tuple[str, Path]]:
     return sorted(out.items())
 
 
+def upload_only_rels(result: ScanResult) -> set[str]:
+    """``rel`` of every file the scan flagged ``upload_only`` (reached through a link out
+    of its content root): uploaded, recorded as such, never offered for the Trash."""
+    out: set[str] = set()
+    for f in result.of(*UPLOAD_KINDS):
+        if f.payload.get("upload_only"):
+            out.update(f.payload["files"] if f.kind == "claude_skill"
+                       else [str(f.payload["rel"])])
+    return out
+
+
 def content_images(result: ScanResult) -> list[tuple[str, Path]]:
     return sorted({str(f.payload["rel"]): f.source_path for f in result.images()}.items())
 
@@ -70,7 +81,9 @@ class UploadReport:
     def manifest_lines(self) -> list[str]:
         return [json.dumps({"local_path": str(u.local_path), "server_path": u.server_path,
                             "local_sha256": u.local_sha256, "sent_sha256": u.sent_sha256,
-                            "server_sha256": u.server_sha256}, sort_keys=True)
+                            "server_sha256": u.server_sha256,
+                            **({"upload_only": True} if u.upload_only else {})},
+                           sort_keys=True)
                 for u in self.files]
 
 
@@ -125,6 +138,7 @@ async def upload_files(result: ScanResult, bundle: RedactionBundle, api: Content
     reviewed file changed; the caller re-runs the review."""
     files: list[UploadedFile] = []
     refused: list[tuple[str, str]] = []
+    linked = upload_only_rels(result)
     for rel, path in content_files(result):
         if not bundle.allowed(rel):
             refused.append((rel, "not checked for passwords (skipped by the filter)"))
@@ -136,7 +150,8 @@ async def upload_files(result: ScanResult, bundle: RedactionBundle, api: Content
             got = await api.put_file(owner, server_path=rel, data=out)
         except HubError as e:
             raise UploadRefused(f"uploading {rel} failed: {e}") from None
-        files.append(UploadedFile(path, rel, sha256(raw), sha256(out), None))
+        files.append(UploadedFile(path, rel, sha256(raw), sha256(out), None,
+                                  rel in linked))
         if got != sha256(out):
             ui.progress(f"the server stored a different copy of {rel}; phase 9 will "
                         "report it")

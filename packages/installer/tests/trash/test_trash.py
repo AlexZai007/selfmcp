@@ -92,7 +92,7 @@ def _gated_state(fx, *, backup="s3", restic=True, manifest=True, verified=True):
 
 def _mover(fx, tmp_path, probe=None):
     return Mover(fx.os, fx.env, fx.home / ".selfmcp", probe or MacTrashProbe(),
-                 FolderTrash(tmp_path / "TRASH"))
+                 FolderTrash(tmp_path / "TRASH"), vaults=_vaults(fx))
 
 
 # ------------------------------------------------------------------ groups

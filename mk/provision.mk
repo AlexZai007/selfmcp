@@ -9,7 +9,8 @@ E2E_INSTALL := $(UV) run python tests/e2e/install/harness_install.py
 e2e-install-provision: ## Fresh fake VPS -> installer phases 1/3/4 -> hardening, TLS chain, vaultd checks
 	docker build -q -f deploy/images/app.Dockerfile -t $(E2E_INSTALL_APP_IMAGE) .
 	$(MAKE) --no-print-directory vaultd-image
-	SELFMCP_E2E_INSTALL=1 SELFMCP_APP_IMAGE=$(E2E_INSTALL_APP_IMAGE) $(UV) run pytest \
+	SELFMCP_E2E_INSTALL=1 SELFMCP_APP_IMAGE=$(E2E_INSTALL_APP_IMAGE) \
+		SELFMCP_VAULTD_IMAGE=$(VAULTD_IMAGE) $(UV) run pytest \
 		tests/e2e/install -q -s -p no:cacheprovider
 
 e2e-install-stop: ## Stop the e2e-install bed (containers only; volumes are kept)

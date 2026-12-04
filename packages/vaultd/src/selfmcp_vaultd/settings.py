@@ -50,6 +50,9 @@ class Settings:
     rp: RelyingParty = field(default_factory=RelyingParty)
     kdf: KdfParams = field(default_factory=KdfParams)
     tick_s: float = 30.0
+    # The database administrator role (migrations, role setup only; ADR 0070): reported
+    # apart, not counted against vault-table exclusivity.
+    admin_roles: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -74,7 +77,9 @@ class Settings:
             peers=peers,
             rp=relying_party(e.get("SELFMCP_PUBLIC_URL", "http://localhost"),
                              e.get("SELFMCP_VAULTD_ORIGINS", "")),
-            kdf=kdf, tick_s=float(e.get("SELFMCP_VAULTD_TICK_S", "30")))
+            kdf=kdf, tick_s=float(e.get("SELFMCP_VAULTD_TICK_S", "30")),
+            admin_roles=tuple(r.strip() for r in e.get("SELFMCP_VAULTD_ADMIN_ROLES",
+                                                         "").split(",") if r.strip()))
 
 
 def load_server_key(path: str) -> bytes:

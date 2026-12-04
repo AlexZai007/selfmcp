@@ -22,7 +22,9 @@ x-app: &app-base
     SELFMCP_ENV: ${SELFMCP_ENV:-prod}
     SELFMCP_MODE: ${SELFMCP_MODE:-cloud}
     SELFMCP_PUBLIC_URL: ${SELFMCP_PUBLIC_URL:?set SELFMCP_PUBLIC_URL}
-    SELFMCP_DATABASE_URL: postgresql://selfmcp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/selfmcp
+    # The app's own role (ADR 0070): data privileges only, no superuser, no vault tables.
+    # The owner role `selfmcp` (POSTGRES_PASSWORD) is used by `migrate` alone.
+    SELFMCP_DATABASE_URL: postgresql://selfmcp_app:${SELFMCP_APP_DB_PASSWORD:?set SELFMCP_APP_DB_PASSWORD}@postgres:5432/selfmcp
     SELFMCP_DATA_DIR: /data
     SELFMCP_HOST: 0.0.0.0
     SELFMCP_PORT: "8000"
@@ -58,12 +60,34 @@ services:
     mem_limit: 320m
     networks: [core]
 
-  app:
-    <<: *app-base
-    # Migrations are expand-only (ARCH §1.1), so running them on every start is safe.
-    entrypoint: ["tini", "--", "/bin/sh", "/opt/selfmcp/app-start.sh"]
+  migrate:
+    # One-shot, on every `up` (ADR 0070): migrations as the database owner (expand-only,
+    # ARCH §1.1, so repeating them is safe), then the app role's grants. Only this service
+    # holds the owner's password; it has no data volume and no network but `core`.
+    image: ${SELFMCP_APP_IMAGE:-selfmcp-app:dev}
+    restart: "no"
+    logging: *logging
+    entrypoint: ["tini", "--", "/bin/sh", "/opt/selfmcp/db-migrate.sh"]
+    environment:
+      SELFMCP_ENV: ${SELFMCP_ENV:-prod}
+      SELFMCP_DATABASE_URL: postgresql://selfmcp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/selfmcp
+      SELFMCP_APP_DB_PASSWORD: ${SELFMCP_APP_DB_PASSWORD:?set SELFMCP_APP_DB_PASSWORD}
+    volumes:
+      - ./db-migrate.sh:/opt/selfmcp/db-migrate.sh:ro
     depends_on:
       postgres: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    networks: [core]
+
+  app:
+    <<: *app-base
+    entrypoint: ["tini", "--", "/bin/sh", "/opt/selfmcp/app-start.sh"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
     ports:
       # Loopback only: Local mode's endpoint, the provisioner's health probe in Cloud mode.
       - "127.0.0.1:${SELFMCP_LOCAL_PORT:-8000}:8000"
@@ -156,8 +180,8 @@ services:
     mem_limit: 192m
     networks: [core]
 
-  # vaultd is an overlay, not a default service yet (ADR 0049 #7, installer wiring in M5):
-  #   -f compose.yaml -f ../packages/vaultd/compose.vaultd.yaml -f ../packages/vaultd/compose.peers.yaml
+  # vaultd is an overlay (ADR 0049 #7); the installer deploys it by default (ADR 0064,
+  # 0070): -f compose.yaml -f compose.vaultd.yaml -f compose.peers.yaml
   # own image, socket shared with app/worker/orchestrator, mem_limit 320m = memswap_limit
 
 networks:

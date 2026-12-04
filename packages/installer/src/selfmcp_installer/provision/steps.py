@@ -646,6 +646,7 @@ async def write_deploy_files(ctx: StepContext, *, vault_role: bool | None = None
     files: list[tuple[str, bytes, str]] = [
         ("compose.yaml", ctx.bundle("compose.yaml"), "0644"),
         ("app-start.sh", ctx.bundle("app-start.sh"), "0644"),
+        ("db-migrate.sh", ctx.bundle("db-migrate.sh"), "0644"),
         ("local-bootstrap.sh", ctx.bundle("local-bootstrap.sh"), "0644"),
         ("caddy/Caddyfile", _caddyfile(ctx), "0644"),
         (".env", env.encode(), "0600"),

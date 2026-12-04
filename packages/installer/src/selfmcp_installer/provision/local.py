@@ -1,8 +1,9 @@
 """Local mode (ARCHITECTURE §1.3): the compose ``.env`` for ``make local-up``.
 
 Same stack as Cloud without Caddy; the app listens on ``http://127.0.0.1:<port>``.
-The Postgres password is generated once and kept; ``app.env`` is created empty once and
-then left to the developer (extra ``SELFMCP_*`` settings, e.g. ``SELFMCP_USE_FAKES``).
+The Postgres owner and app-role passwords are generated once and kept; ``app.env`` is
+created empty once and then left to the developer (extra ``SELFMCP_*`` settings, e.g.
+``SELFMCP_USE_FAKES``).
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ def write_local_env(state_dir: Path, *, port: int = 8000, app_image: str = "self
     env_path = state_dir / "local.env"
     existing = parse_env(env_path.read_text("utf-8")) if env_path.exists() else {}
     password = existing.get("POSTGRES_PASSWORD") or new_secret()
+    # The app's own non-superuser role (ADR 0070); an older local.env gets one added.
+    app_password = existing.get("SELFMCP_APP_DB_PASSWORD") or new_secret()
     # Absolute: compose resolves relative env_file paths against deploy/, not the CWD.
     app_env_path = (state_dir.resolve() / "app.env").as_posix()
     values = {
@@ -36,6 +39,7 @@ def write_local_env(state_dir: Path, *, port: int = 8000, app_image: str = "self
         "SELFMCP_PUBLIC_URL": f"http://127.0.0.1:{port}",
         "SELFMCP_LOCAL_PORT": str(port),
         "POSTGRES_PASSWORD": password,
+        "SELFMCP_APP_DB_PASSWORD": app_password,
         "SELFMCP_APP_IMAGE": app_image,
         "SELFMCP_APP_ENV_FILE": app_env_path,
     }

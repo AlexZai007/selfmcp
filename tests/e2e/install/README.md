@@ -7,12 +7,16 @@ Interface:
 - `compose.yaml` — own project `selfmcp-e2einstall`: the bed, production pebble
   (`pebble:14000`), staging pebble (`pebble:14001`), `pebble-challtestsrv` answering
   every name with the bed's IP.
-- `harness_install.py` — `up` / `stop`; installer settings for env `fakevps`
+- `harness_install.py` — `up` / `stop` (a second bed: `E2E_INSTALL_PROJECT`, `_NET`,
+  `_*_PORT`); installer settings for env `fakevps`
   (`FlowContext.extra["provision"]`). Volumes are never removed: `up` recreates the bed
   container and empties its inner Docker folders in place.
 - `test_install_provision.py` (`SELFMCP_E2E_INSTALL=1`) — phases 1/3/4 on a fresh fake
-  VPS; `test_vault_tables_readable_by_vaultd_only` is an expected failure until the app
-  gets a non-superuser database role.
+  VPS; the app connects as its own non-superuser role and only vaultd reads the vault
+  tables (ADR 0070).
+- `test_install_real_server.py` (`SELFMCP_E2E_INSTALL=1`) — the same fresh VPS, then
+  phases 5-13 over HTTPS against its real `/setup/api` (setup token from
+  `selfmcp admin setup-token`, TOTP sign-in, real MCP `status` calls) (ADR 0071).
 - `test_install_local.py` (`SELFMCP_E2E_LOCAL=1`) — `start --local` on this machine's
   Docker under project `selfmcp-e2elocal`, then phases 5-13 on the macOS synthetic home
   against the in-memory installer API; containers stopped at the end, volumes kept.

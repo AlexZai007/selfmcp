@@ -137,8 +137,8 @@ class ProvisionConfig(BaseModel):
     probe_port_map: dict[int, int] = Field(default_factory=dict)
     # vaultd overlay + its own database role + the worker's own uid (ADR 0049, 0064).
     vault: bool = True
-    # Where compose.vaultd.yaml and compose.peers.yaml are (default: the repository's
-    # packages/vaultd next to ``bundle_dir``).
+    # Where compose.vaultd.yaml and compose.peers.yaml are (default: ``bundle_dir`` itself
+    # in an installed wheel, else the repository's packages/vaultd next to it).
     vault_bundle_dir: Path | None = None
     fail2ban: bool = True
     extra_hosts: dict[str, IPv4Address | IPv6Address] = Field(default_factory=dict)
@@ -351,8 +351,12 @@ class ProvisionConfig(BaseModel):
     def vault_overlay_dir(self) -> Path | None:
         if self.vault_bundle_dir is not None:
             return self.vault_bundle_dir
-        guess = self.bundle_dir.parent / "packages" / "vaultd"
-        return guess if all((guess / n).is_file() for n in VAULTD_OVERLAYS) else None
+        # the wheel ships the overlays inside the bundle (ADR 0070); a source checkout
+        # keeps them in packages/vaultd next to deploy/
+        for guess in (self.bundle_dir, self.bundle_dir.parent / "packages" / "vaultd"):
+            if all((guess / n).is_file() for n in VAULTD_OVERLAYS):
+                return guess
+        return None
 
     @property
     def public_url(self) -> str:

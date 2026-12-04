@@ -1,0 +1,79 @@
+name: publish
+
+# PyPI Trusted Publishing for what `uvx selfmcp-install` needs (ARCH §13.1, ADR 0070):
+# selfmcp-core, selfmcp-device-helper, selfmcp-installer. Written, never run: it needs the
+# PyPI project names, a trusted publisher on PyPI for this repository and the `pypi`
+# environment with required reviewers (PLAN B8). No token is stored anywhere: PyPI trusts
+# the OIDC identity of this workflow; the action adds PEP 740 attestations.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_LOCKED: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          python-version: "3.12"
+      - name: Package versions equal the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'EOF'
+          import os, sys, tomllib
+          want = os.environ["TAG"].removeprefix("v")
+          bad = []
+          for pkg in ("core", "device-helper", "installer"):
+              with open(f"packages/{pkg}/pyproject.toml", "rb") as fh:
+                  got = tomllib.load(fh)["project"]["version"]
+              if got != want:
+                  bad.append(f"{pkg}: {got}")
+          if bad:
+              sys.exit(f"tag {want} does not match: {', '.join(bad)}")
+          EOF
+      - run: uv sync --frozen --all-packages
+      - name: Installer tests
+        run: uv run pytest packages/installer packages/device-helper -q
+      - name: Reproducible wheels with package data, installed and probed
+        run: uv run python tools/dist_check.py --out build/dist-check
+      - uses: actions/upload-artifact@v5
+        with:
+          name: wheels
+          path: build/dist-check/wheels-a/*.whl
+          if-no-files-found: error
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/p/selfmcp-installer
+    permissions:
+      id-token: write   # Trusted Publishing (OIDC); nothing else
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: wheels
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          attestations: true

@@ -106,6 +106,10 @@ def test_compose_env_keeps_secret_and_is_deterministic(cfg_data: dict[str, Any])
     assert again == first
     regenerated = render.render_compose_env(cfg, {"POSTGRES_PASSWORD": "weak"})
     assert render.parse_env(regenerated)["POSTGRES_PASSWORD"] != "weak"
+    # the app role's own password (ADR 0070): generated, kept, never the owner's
+    app_pw = render.parse_env(first)["SELFMCP_APP_DB_PASSWORD"]
+    assert len(app_pw) == 48 and app_pw != pw
+    assert render.parse_env(regenerated)["SELFMCP_APP_DB_PASSWORD"] != app_pw  # new bed
     env = render.parse_env(first)
     assert env["COMPOSE_PROFILES"] == "cloud"
     assert env["SELFMCP_PUBLIC_URL"] == "https://selfmcp.test"
@@ -145,6 +149,12 @@ def test_compose_override_and_app_env(cfg_data: dict[str, Any]) -> None:
     (" Container selfmcp-app-1  Running\n Container selfmcp-caddy-1  Running\n", False),
     (" Container selfmcp-app-1  Recreated\n Container selfmcp-app-1  Started\n", True),
     (" Network selfmcp_core  Creating\n", True),
+    # the one-shot migrate service runs again on every up: not a change (ADR 0070)
+    (" Container selfmcp-migrate-1  Starting\n Container selfmcp-migrate-1  Started\n"
+     " Container selfmcp-migrate-1  Waiting\n Container selfmcp-migrate-1  Exited\n"
+     " Container selfmcp-app-1  Running\n", False),
+    (" Container selfmcp-migrate-1  Recreated\n", True),
+    (" Container selfmcp-migrater-1  Started\n", True),
 ])
 def test_compose_up_changed(output: str, changed: bool) -> None:
     assert render.compose_up_changed(output) is changed
@@ -163,7 +173,11 @@ def test_local_env_keeps_password(tmp_path: Path) -> None:
         assert (state / "app.env").stat().st_mode & 0o777 == 0o600
     (state / "app.env").write_text("SELFMCP_LOG_LEVEL=DEBUG\n")
     path2 = write_local_env(state, port=8123)
-    assert render.parse_env(path2.read_text())["POSTGRES_PASSWORD"] == env["POSTGRES_PASSWORD"]
+    env2 = render.parse_env(path2.read_text())
+    assert env2["POSTGRES_PASSWORD"] == env["POSTGRES_PASSWORD"]
+    # the app role's password (ADR 0070): generated once, kept, distinct from the owner's
+    assert env2["SELFMCP_APP_DB_PASSWORD"] == env["SELFMCP_APP_DB_PASSWORD"]
+    assert env["SELFMCP_APP_DB_PASSWORD"] != env["POSTGRES_PASSWORD"]
     assert (state / "app.env").read_text() == "SELFMCP_LOG_LEVEL=DEBUG\n"  # never overwritten
     with pytest.raises(ValueError):
         write_local_env(state, port=0)

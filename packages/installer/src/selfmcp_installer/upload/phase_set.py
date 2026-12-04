@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from selfmcp_installer.contracts.phase import NeedsUser, Phase, PhaseFailed
@@ -28,7 +28,7 @@ from selfmcp_installer.filter.plan import FilterPlan
 from selfmcp_installer.migrate.upload import MigrationContext, migrate_and_register
 from selfmcp_installer.redaction.build import FileChanged, RedactionBundle, build
 from selfmcp_installer.trash.gates import MANIFEST_OK, RESTIC_VERIFIED
-from selfmcp_installer.trash.groups import UploadedFile, load_upload_manifest
+from selfmcp_installer.trash.groups import load_upload_manifest
 from selfmcp_installer.upload.content import (
     MANIFEST_NAME,
     UploadRefused,
@@ -125,8 +125,7 @@ class VerifyPhase:
         except HubError as e:
             raise NeedsUser(f"the server did not answer the check ({e}); press Retry") \
                 from None
-        checked = [UploadedFile(u.local_path, u.server_path, u.local_sha256, u.sent_sha256,
-                                server.get(u.server_path)) for u in sent]
+        checked = [replace(u, server_sha256=server.get(u.server_path)) for u in sent]
         write_manifest(rt.selfmcp_dir, checked)
         bad = [u.server_path for u in checked if u.server_sha256 != u.sent_sha256]
         manifest_ok = bool(state.upload) and not bad

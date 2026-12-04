@@ -427,3 +427,24 @@ async def test_verify_ignores_old_calls_and_old_other_connections(tmp_path):
     assert not recs["cursor"].verified and not recs["codex"].verified
     assert "docs-remote" in json.loads((w.fx.home / ".cursor" / "mcp.json").read_text())[
         "mcpServers"]
+
+
+async def test_records_hold_every_config_file_of_a_client(world):
+    """Claude Desktop on Windows has a classic and an MSIX config: both are recorded,
+    survive rollback, and stay off the server copy."""
+    state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    want: dict[str, list[str]] = {}
+    for cf in C.config_files(world.state.os, world.env):
+        want.setdefault(cf.client, []).append(str(cf.path))
+    for rec in state.clients:
+        assert list(rec.config_paths) == want[rec.client], rec.client
+        assert rec.config_path == rec.config_paths[0]
+    if world.state.os == "windows":
+        (desk,) = [c for c in state.clients if c.client == "claude_desktop"]
+        assert len(desk.config_paths) == 2
+    assert not any("config_path" in k for c in state.server_copy()["clients"] for k in c)
+    new, _rep = await rollback_clients(state.with_phase("clients", status="done"),
+                                       hub=world.hub, owner=world.owner,
+                                       runner=world.runner, probe=world.probe)
+    assert {c.client: c.config_paths for c in new.clients} == \
+        {c.client: c.config_paths for c in state.clients}

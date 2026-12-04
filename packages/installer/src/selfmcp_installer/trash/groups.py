@@ -8,26 +8,25 @@ local file has not changed since; anything else stays.
 
 Never offered, whatever the manifest says: hard excludes (transcripts, Codex sessions,
 ``~/.selfmcp``), project ``.mcp.json`` files (O22), client configs (their entries are
-handled by the client rewrite), and anything outside the known content folders.
+handled by the client rewrite), anything outside the known content folders, and any file
+whose real path (links resolved) leaves the real path of its content root: a symlinked
+skill folder is uploaded (marked ``upload_only``) but its files are never offered.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 from selfmcp_installer.contracts.types import OsName
-from selfmcp_installer.paths.tables import bases, excluded_by, sync_root_of
+from selfmcp_installer.paths.content import NEVER_NAMES, contained
+from selfmcp_installer.paths.tables import excluded_by, sync_root_of
 
 GroupKind = Literal["files", "config_entries"]
-_SLUG = re.compile(r"[^a-z0-9_.-]+")
-NEVER_NAMES = frozenset({".mcp.json", ".claude.json", "claude_desktop_config.json",
-                         "config.toml", "mcp.json", "settings.json", "obsidian.json"})
 
 
 @dataclass(frozen=True)
@@ -37,12 +36,14 @@ class UploadedFile:
     local_sha256: str  # local bytes when read for upload
     sent_sha256: str  # bytes sent (after redaction)
     server_sha256: str | None  # server manifest (phase 9); None = not confirmed
+    upload_only: bool = False  # the scan found it behind a link out of its root
 
     @classmethod
     def from_json(cls, d: Mapping[str, object]) -> UploadedFile:
         return cls(Path(str(d["local_path"])), str(d["server_path"]),
                    str(d["local_sha256"]), str(d["sent_sha256"]),
-                   None if d.get("server_sha256") is None else str(d["server_sha256"]))
+                   None if d.get("server_sha256") is None else str(d["server_sha256"]),
+                   bool(d.get("upload_only", False)))
 
 
 def load_upload_manifest(path: Path) -> list[UploadedFile]:
@@ -67,6 +68,7 @@ class GroupItem:
     sha256: str  # local SHA-256 at upload time; checked again right before the move
     intact: bool  # server copy == sent and local unchanged
     reason: str | None = None
+    root: Path | None = None  # content root the item was grouped under (mover rechecks)
 
 
 @dataclass(frozen=True)
@@ -86,41 +88,20 @@ class GroupPlan:
         return bool(self.items) and all(i.intact for i in self.items)
 
 
-def _slug(text: str) -> str:
-    return _SLUG.sub("-", text.lower()).strip("-.")[:40] or "vault"
-
-
 def group_of(path: Path, os_name: OsName, env: Mapping[str, str],
              vaults: Mapping[str, Path]) -> tuple[str, str] | None:
-    """``(group id, title)`` for a content file, ``None`` if it is never offered."""
+    """``(group id, title)`` for a content file, ``None`` if it is never offered: a config
+    name, a hard exclude, or a path whose real file (after every link) is not under the
+    real path of its content root (``paths.content.contained``)."""
+    g = _root_of(path, os_name, env, vaults)
+    return None if g is None else (g[0], g[1])
+
+
+def _root_of(path: Path, os_name: OsName, env: Mapping[str, str],
+             vaults: Mapping[str, Path]) -> tuple[str, str, Path] | None:
     if path.name.lower() in NEVER_NAMES or excluded_by(path, os_name, env) is not None:
         return None
-    for name, root in vaults.items():
-        if path.is_relative_to(root):
-            if ".obsidian" in path.relative_to(root).parts:
-                return None
-            return f"obsidian-{_slug(name)}", f"Obsidian vault {name}"
-    b = bases(os_name, env)
-    home = b["HOME" if os_name == "macos" else "USERPROFILE"]
-    claude = home / ".claude"
-    codex = b["CODEX_HOME"]
-    if path == claude / "CLAUDE.md":
-        return "claude-md", "Claude Code CLAUDE.md"
-    for sub, gid, title in (("skills", "claude-skills", "Claude Code skills"),
-                            ("agents", "claude-agents", "Claude Code agents"),
-                            ("commands", "claude-commands", "Claude Code commands")):
-        if path.is_relative_to(claude / sub):
-            return gid, title
-    if path.is_relative_to(claude / "projects"):
-        rel = path.relative_to(claude / "projects").parts
-        if len(rel) >= 3 and rel[1] == "memory":
-            return "claude-memory", "Claude Code memory"
-        return None
-    if path == codex / "AGENTS.md":
-        return "codex-agents-md", "Codex AGENTS.md"
-    if path.is_relative_to(codex / "skills"):
-        return "codex-skills", "Codex skills"
-    return None
+    return contained(path, os_name, env, vaults)
 
 
 def build_groups(uploaded: Iterable[UploadedFile], os_name: OsName,
@@ -129,10 +110,12 @@ def build_groups(uploaded: Iterable[UploadedFile], os_name: OsName,
     titles: dict[str, str] = {}
     sync: dict[str, set[str]] = {}
     for u in uploaded:
-        g = group_of(u.local_path, os_name, env, vaults)
+        if u.upload_only:
+            continue  # content the scan found behind a link: uploaded, never trashed
+        g = _root_of(u.local_path, os_name, env, vaults)
         if g is None or not u.local_path.is_file():
             continue
-        gid, title = g
+        gid, title, root = g
         titles[gid] = title
         reason = None
         if u.server_sha256 is None or u.server_sha256 != u.sent_sha256:
@@ -141,7 +124,7 @@ def build_groups(uploaded: Iterable[UploadedFile], os_name: OsName,
             reason = "changed since the upload"
         items.setdefault(gid, []).append(GroupItem(
             u.local_path, u.local_path.stat().st_size, u.local_sha256, reason is None,
-            reason))
+            reason, root))
         kind = sync_root_of(u.local_path, os_name, env)
         if kind:
             sync.setdefault(gid, set()).add(kind)

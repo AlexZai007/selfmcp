@@ -36,7 +36,9 @@ def phases(ctx: FlowContext) -> list[Phase]:
 
     def groups(state: InstallState) -> list[GroupPlan]:
         uploaded = load_upload_manifest(rt.selfmcp_dir / MANIFEST_NAME)
-        return build_groups(uploaded, state.os, rt.env, rt.vaults(state.os))
+        vaults = rt.vaults(state.os)
+        mover.vaults = vaults  # the mover rechecks each file against the same roots
+        return build_groups(uploaded, state.os, rt.env, vaults)
 
     mover = Mover(ctx.host.os_name, rt.env, rt.selfmcp_dir,
                   _LazyProbe(rt),  # type: ignore[arg-type]

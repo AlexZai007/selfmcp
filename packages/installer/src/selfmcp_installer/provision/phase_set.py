@@ -138,11 +138,11 @@ RELEASE_GAP = ("this installer build cannot set up a cloud server yet: it lacks 
 
 
 def repo_bundle() -> Path | None:
-    """``deploy/`` of a source checkout (the wheel will ship the bundle, ADR 0064)."""
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "deploy" / "compose.yaml").is_file():
-            return parent / "deploy"
-    return None
+    """The wheel's deploy bundle (with the vaultd overlays, ADR 0070), else ``deploy/`` of
+    a source checkout."""
+    from selfmcp_installer.localmode.stack import repo_bundle as shipped_or_checkout
+
+    return shipped_or_checkout()
 
 
 # --------------------------------------------------------------------------- phase 1

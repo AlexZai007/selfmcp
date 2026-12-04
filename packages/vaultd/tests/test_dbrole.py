@@ -57,6 +57,19 @@ def test_vault_tables_belong_to_vaultd_and_the_app_role_is_shut_out(migrated_db_
         # a superuser is never shut out by grants, and the report says so
         me = admin.execute("SELECT current_user").fetchone()[0]
         assert me in report["also_readable_by"] and report["exclusive"] is False
+        # ...unless it is the named database administrator (ADR 0070), listed apart
+        named = dbrole.access_report(as_role(vault, vault_pw), admin_roles=(me,))
+        assert named["exclusive"] is True and named["admin"] == [me]
+        assert me not in named["also_readable_by"]
+        # vaultd connected as that administrator itself (the overlay's fallback) is not
+        # running on its own role: never exclusive (ADR 0068 #3)
+        as_admin = dbrole.access_report(admin_scoped, admin_roles=(me,))
+        assert as_admin["exclusive"] is False and as_admin["own_role"] is False
+        # an app role that can still read the tables breaks exclusivity even then
+        admin.execute(sql.SQL("GRANT SELECT ON {}.vault_meta TO {}").format(
+            ident(schema), ident(app_role)))
+        leaked = dbrole.access_report(as_role(vault, vault_pw), admin_roles=(me,))
+        assert leaked["exclusive"] is False and leaked["also_readable_by"] == [app_role]
         assert app_role in dbrole.access_report(as_role(app_role, app_pw))["role"]
     finally:
         admin.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(ident(schema)))
@@ -74,3 +87,13 @@ def test_db_role_command_needs_both_urls():
         dbrole.main({"SELFMCP_VAULTD_DATABASE_URL": "postgresql://only-a-role@db/x"})
     with pytest.raises(dbrole.DbRoleError):
         dbrole.provision("postgresql://unused", "", os.urandom(4).hex())
+
+
+def test_admin_roles_come_from_the_environment():
+    from selfmcp_vaultd.settings import Settings
+
+    env = {"SELFMCP_ENV": "test", "SELFMCP_VAULTD_DATABASE_URL": "postgresql://v@db/x",
+           "SELFMCP_VAULTD_PEERS": "app=10001"}
+    assert Settings.from_env(env).admin_roles == ()
+    env["SELFMCP_VAULTD_ADMIN_ROLES"] = " selfmcp , ,other"
+    assert Settings.from_env(env).admin_roles == ("selfmcp", "other")

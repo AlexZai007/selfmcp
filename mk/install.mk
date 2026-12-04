@@ -1,18 +1,21 @@
-# PLAN M5 acceptance (ADR 0067). `e2e-install`: the whole install through the daemon on one
-# synthetic home (FIXTURE=macos|windows) in a python:3.12 Linux container, against the
-# in-memory installer API, then provisioning on a fresh fake VPS (mk/provision.mk).
+# PLAN M5 acceptance (ADR 0067, 0071). `e2e-install`: the whole install through the daemon
+# on one synthetic home (FIXTURE=macos|windows) in a python:3.12 Linux container, against
+# the in-memory installer API and against the real /setup/api routes of an in-process app;
+# then a fresh fake VPS: provisioning, and the whole install over HTTPS against the stack
+# it deployed (mk/provision.mk).
 # `e2e-install-local`: Local mode on this machine's Docker under its own project
 # (selfmcp-e2elocal); containers are stopped afterwards, volumes are kept.
 FIXTURE ?= macos
 E2E_LINUX_IMAGE ?= python:3.12-bookworm
 E2E_LOCAL_APP_IMAGE ?= selfmcp-app:e2elocal
+E2E_LOCAL_PROJECT ?= selfmcp-e2elocal
 E2E_UV_VERSION := $(shell $(UV) --version 2>/dev/null | awk '{print $$2}')
 
 .PHONY: e2e-install e2e-install-flow e2e-install-local
 
 e2e-install: e2e-install-flow e2e-install-provision ## M5: whole install on FIXTURE=macos|windows + fresh fake VPS provisioning
 
-e2e-install-flow: ## M5: daemon phases on the FIXTURE synthetic home (Linux container, fake server API)
+e2e-install-flow: ## M5: daemon phases on the FIXTURE synthetic home (Linux container; fake and in-process real server API)
 	@test "$(FIXTURE)" = macos -o "$(FIXTURE)" = windows || { echo "FIXTURE=macos|windows"; exit 2; }
 	mkdir -p build/e2e-install-cache
 	docker run --rm --name selfmcp-e2e-install-flow \
@@ -23,10 +26,11 @@ e2e-install-flow: ## M5: daemon phases on the FIXTURE synthetic home (Linux cont
 			pip install -q --disable-pip-version-check 'uv==$(E2E_UV_VERSION)'; \
 			uv sync --frozen --all-packages -q; \
 			uv run --frozen pytest packages/installer/tests/flow/test_whole_install.py \
+			  packages/installer/tests/flow/test_whole_install_server.py \
 			  packages/installer/tests/filter packages/installer/tests/home \
 			  -q -p no:cacheprovider"
 
 e2e-install-local: ## M5 Local mode: real Docker preflight + compose `local` profile, then the whole flow
 	docker build -q -f deploy/images/app.Dockerfile -t $(E2E_LOCAL_APP_IMAGE) .
-	SELFMCP_E2E_LOCAL=1 SELFMCP_APP_IMAGE=$(E2E_LOCAL_APP_IMAGE) $(UV) run pytest \
+	SELFMCP_E2E_LOCAL=1 SELFMCP_APP_IMAGE=$(E2E_LOCAL_APP_IMAGE) E2E_LOCAL_PROJECT=$(E2E_LOCAL_PROJECT) $(UV) run pytest \
 		tests/e2e/install/test_install_local.py -q -s -p no:cacheprovider

@@ -16,8 +16,13 @@ services:
     environment:
       SELFMCP_ENV: ${SELFMCP_ENV:-prod}
       SELFMCP_PUBLIC_URL: ${SELFMCP_PUBLIC_URL:?set SELFMCP_PUBLIC_URL}
+      # Fallback before the installer's vault role step: the owner; vaultd then logs
+      # exclusive False (not its own role, ADR 0068 #3).
       SELFMCP_VAULTD_DATABASE_URL: ${SELFMCP_VAULTD_DATABASE_URL:-postgresql://selfmcp:${POSTGRES_PASSWORD:-}@postgres:5432/selfmcp}
       SELFMCP_VAULTD_PEERS: ${SELFMCP_VAULTD_PEERS:-app=10001,worker=10002,orchestrator=0}
+      # The stack's database owner: migrations and role setup only, never the app's or
+      # the worker's connection (ADR 0070), so it does not count against exclusivity.
+      SELFMCP_VAULTD_ADMIN_ROLES: selfmcp
     volumes:
       - vault-sock:/run/selfmcp
       - vault-keys:/var/lib/selfmcp-vault   # server.key; mounted nowhere else

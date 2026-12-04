@@ -5,6 +5,9 @@
 
 - the file is still a regular file, not a hard exclude, not a project ``.mcp.json``, not
   inside ``~/.selfmcp``, and its SHA-256 still equals the one the server confirmed;
+- its real path (every link and junction resolved, parents included) is under the real
+  path of its content root, and not in ``~/.claude/projects`` outside a ``memory``
+  folder (``paths.content``): a symlinked skill folder never sends its target away;
 - the OS probe says the Trash will keep it (Windows: drive type, Recycle Bin present,
   not "delete right away", fits the bin's size; see ``recycle.py``).
 
@@ -24,9 +27,10 @@ from pathlib import Path
 from typing import Protocol
 
 from selfmcp_installer.contracts.types import OsName
+from selfmcp_installer.paths.content import NEVER_NAMES, content_root, outside_reason
 from selfmcp_installer.paths.host import long_path, os_open_path
 from selfmcp_installer.paths.tables import excluded_by, sync_root_of
-from selfmcp_installer.trash.groups import NEVER_NAMES, GroupItem, sha256_file
+from selfmcp_installer.trash.groups import GroupItem, sha256_file
 from selfmcp_installer.trash.recycle import TrashProbe
 
 LOG_NAME = "trash-log.jsonl"
@@ -66,6 +70,7 @@ class Mover:
     selfmcp_dir: Path
     probe: TrashProbe
     backend: TrashBackend = field(default_factory=Send2TrashBackend)
+    vaults: Mapping[str, Path] = field(default_factory=dict)  # vault roots (set by phase)
 
     @property
     def log_path(self) -> Path:
@@ -96,6 +101,16 @@ class Mover:
         if p.is_relative_to(self.selfmcp_dir) or \
                 excluded_by(p, self.os_name, self.env) is not None:
             return "excluded from the migration"
+        # the root is derived again from the path (never taken from the item), so a
+        # stale or forged item cannot widen it; ``self.vaults`` is the phase's vault list
+        g = content_root(p, self.os_name, self.env, self.vaults)
+        if g is None or not p.is_relative_to(g[2]) or \
+                (item.root is not None and item.root != g[2]):
+            return "not inside a known content folder"
+        root = g[2]
+        why = outside_reason(p, root, self.os_name, self.env)
+        if why is not None:
+            return why
         if sha256_file(lp) != item.sha256:
             return "changed since the upload"
         chk = self.probe.check(str(lp), lp.stat().st_size)

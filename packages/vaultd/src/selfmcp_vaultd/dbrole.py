@@ -70,23 +70,38 @@ def provision(admin_conninfo: str, role: str, password: str, *,
     return revoked
 
 
-def access_report(conninfo: str, *, schema: str | None = None) -> dict[str, Any]:
+def access_report(conninfo: str, *, schema: str | None = None,
+                  admin_roles: tuple[str, ...] = ()) -> dict[str, Any]:
     """Who, besides the connected role, can read the vault tables. ``exclusive`` is what
-    ARCH §6.4 asks for; the daemon logs this at start instead of assuming it."""
+    ARCH §6.4 asks for; the daemon logs this at start instead of assuming it.
+
+    ``admin_roles`` names the database administrator the stack uses only to migrate and
+    to hand out roles (ADR 0070: never the app's or the worker's connection). A superuser
+    is never shut out by grants, so such a role is listed under ``admin`` and does not
+    break ``exclusive``; any other role that can read the tables does. vaultd itself
+    connected as such an administrator or as any superuser (the overlay's fallback before
+    the installer's vault role step) is never ``exclusive`` either: that is not its own
+    role (ADR 0068 #3)."""
     import psycopg
 
     try:
         with _connect(conninfo, schema) as conn:
-            me = conn.execute("SELECT current_user").fetchone()[0]
+            me, superuser = conn.execute(
+                "SELECT rolname, rolsuper FROM pg_roles WHERE rolname = current_user"
+            ).fetchone()
             ns = conn.execute("SELECT current_schema()").fetchone()[0]
-            others = [r[0] for r in conn.execute(
+            readers = conn.execute(
                 "SELECT rolname FROM pg_roles WHERE rolcanlogin AND rolname <> current_user "
                 "AND EXISTS (SELECT 1 FROM unnest(%s::text[]) t WHERE has_table_privilege("
                 "rolname, quote_ident(%s) || '.' || quote_ident(t), 'SELECT')) "
-                "ORDER BY rolname", (list(TABLES), ns)).fetchall()]
+                "ORDER BY rolname", (list(TABLES), ns)).fetchall()
     except psycopg.Error as e:
         raise DbRoleError(f"database error: {type(e).__name__}") from e
-    return {"role": me, "exclusive": not others, "also_readable_by": others}
+    admin = [r[0] for r in readers if r[0] in admin_roles]
+    others = [r[0] for r in readers if r[0] not in admin_roles]
+    shared = bool(superuser) or me in admin_roles
+    return {"role": me, "exclusive": not others and not shared, "also_readable_by": others,
+            "admin": admin, "own_role": not shared}
 
 
 def main(env: dict[str, str]) -> int:

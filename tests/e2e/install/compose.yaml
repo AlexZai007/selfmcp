@@ -1,7 +1,8 @@
 # make e2e-install (ADR 0064): a fresh "VPS" (tests/fake_vps image) + two ACME CAs (staging,
 # production: two pebbles sharing one network namespace, so both are https://pebble:<port>
 # under pebble's own certificate) + a fake DNS that answers every name with the VPS's IP.
-# Its own project and ports, so it runs next to `make fakevps-e2e` and other stacks.
+# Its own project and ports, so it runs next to `make fakevps-e2e` and other stacks; a
+# second bed takes E2E_INSTALL_PROJECT / E2E_INSTALL_NET / E2E_INSTALL_*_PORT (harness).
 # Volumes are kept between runs (never removed); the harness resets the inner Docker
 # directories of a recreated bed instead.
 name: selfmcp-e2einstall
@@ -26,27 +27,27 @@ services:
       - "127.0.0.1:${E2E_INSTALL_HTTP_PORT:-8098}:80"
       - "127.0.0.1:${E2E_INSTALL_HTTPS_PORT:-8453}:443"
     networks:
-      acme: {ipv4_address: 10.231.0.10}
+      acme: {ipv4_address: "${E2E_INSTALL_NET:-10.231.0}.10"}
 
   dns:
     image: ghcr.io/letsencrypt/pebble-challtestsrv:2.8.0
-    command: ["-defaultIPv4", "10.231.0.10", "-defaultIPv6", "", "-http01", "",
+    command: ["-defaultIPv4", "${E2E_INSTALL_NET:-10.231.0}.10", "-defaultIPv6", "", "-http01", "",
               "-https01", "", "-tlsalpn01", "", "-doh", "", "-management", ":8055"]
     networks:
-      acme: {ipv4_address: 10.231.0.30}
+      acme: {ipv4_address: "${E2E_INSTALL_NET:-10.231.0}.30"}
 
   pebble:  # production CA: https://pebble:14000/dir, roots on :15000
     image: ghcr.io/letsencrypt/pebble:2.8.0
-    command: ["-config", "/config/pebble-prod.json", "-strict", "-dnsserver", "10.231.0.30:8053"]
+    command: ["-config", "/config/pebble-prod.json", "-strict", "-dnsserver", "${E2E_INSTALL_NET:-10.231.0}.30:8053"]
     environment: {PEBBLE_VA_NOSLEEP: "1", PEBBLE_WFE_NONCEREJECT: "0"}
     volumes: ["./pebble-prod.json:/config/pebble-prod.json:ro"]
     networks:
-      acme: {ipv4_address: 10.231.0.20}
+      acme: {ipv4_address: "${E2E_INSTALL_NET:-10.231.0}.20"}
 
   pebble-staging:  # staging CA: https://pebble:14001/dir, roots on :15001
     image: ghcr.io/letsencrypt/pebble:2.8.0
     command: ["-config", "/config/pebble-staging.json", "-strict", "-dnsserver",
-              "10.231.0.30:8053"]
+              "${E2E_INSTALL_NET:-10.231.0}.30:8053"]
     environment: {PEBBLE_VA_NOSLEEP: "1", PEBBLE_WFE_NONCEREJECT: "0"}
     volumes: ["./pebble-staging.json:/config/pebble-staging.json:ro"]
     network_mode: "service:pebble"
@@ -55,7 +56,7 @@ services:
 networks:
   acme:
     ipam:
-      config: [{subnet: 10.231.0.0/24}]
+      config: [{subnet: "${E2E_INSTALL_NET:-10.231.0}.0/24"}]
 
 volumes:
   docker-data: {}

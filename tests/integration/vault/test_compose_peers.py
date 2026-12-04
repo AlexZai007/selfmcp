@@ -42,7 +42,9 @@ def _config(tmp_path: Path, *files: str) -> dict:
          "config", "--format", "json"],
         capture_output=True, text=True, cwd=ROOT,
         env={**{k: v for k, v in os.environ.items() if not k.startswith("SELFMCP_")},
-             "POSTGRES_PASSWORD": secrets.token_hex(8), "SELFMCP_PUBLIC_URL": "https://hub.test",
+             "POSTGRES_PASSWORD": secrets.token_hex(8),
+             "SELFMCP_APP_DB_PASSWORD": secrets.token_hex(8),  # ADR 0070
+             "SELFMCP_PUBLIC_URL": "https://hub.test",
              "SELFMCP_APP_ENV_FILE": str(env_file)})
     assert r.returncode == 0, r.stderr[-1500:]
     return dict(json.loads(r.stdout)["services"])

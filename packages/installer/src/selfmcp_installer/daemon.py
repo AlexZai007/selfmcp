@@ -465,8 +465,9 @@ class FlowContext:
     wizard_sessions: Callable[[], int] | None = None  # browsers that opened the wizard
     # Saves progress made inside a running phase; set by the daemon (see Daemon.checkpoint)
     checkpoint: Callable[[InstallState], None] | None = None
-    # The server's installer API and the owner session from phase 5 (ADR 0067). Unset
-    # until the server routes exist (WS-SetupAPI): phases 8-12 then stop with a plain line.
+    # The server's installer API and the owner session source (ADR 0067). Unset in a real
+    # run: ``upload.runtime.Runtime`` builds the HTTP client for the canonical URL and the
+    # wizard sign-in on first use (ADR 0071); tests and the e2e may set either.
     api: InstallerApi | None = None
     owner_session: OwnerSessionSource | None = None
     extra: dict[str, Any] = field(default_factory=dict)
@@ -557,6 +558,10 @@ class Daemon:
         self.current_phase: PhaseId | None = None
         self._checkpoint: InstallState | None = None
         ctx.checkpoint = self.checkpoint
+        # The installer API's sign-in asks the owner through the running daemon's wizard,
+        # on the phase that needed it (ADR 0071).
+        ctx.extra.setdefault("ui", self.ui)
+        ctx.extra.setdefault("current_phase", lambda: self.current_phase)
 
     # -- saving -----------------------------------------------------------------
 
@@ -621,12 +626,26 @@ class Daemon:
             await self.push(state)
             if state.done:
                 self.home.log("DONE")
+                await self._sign_out()
                 return state
             self.home.log(status_line(state))
             if not await self.wait_retry():
                 self.home.log("stopped waiting for the owner; run resume to continue")
                 return state
             self.home.log("retry")
+
+    async def _sign_out(self) -> None:
+        """The install is done: end the installer's owner session on the server
+        (ADR 0072), so a copied session value stops working at once."""
+        rt = self.ctx.extra.get("runtime")
+        sess = getattr(rt, "_session", None)
+        out = getattr(self.ctx.api, "sign_out", None)
+        if sess is None or not callable(out):
+            return
+        try:
+            await out(sess)
+        except Exception as e:  # never turn a finished install into a failure
+            self.home.log(f"sign-out skipped ({type(e).__name__})")
 
     async def _pass(self, state: InstallState, by_id: Mapping[PhaseId, Phase]) -> InstallState:
         for pid in PHASE_ORDER:

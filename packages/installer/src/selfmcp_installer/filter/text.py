@@ -130,7 +130,16 @@ _DATA_URI = re.compile(r"data:[\w/+.\-]+;base64,[A-Za-z0-9+/=]+")
 _FENCE = re.compile(r"(?ms)^[ \t]*(```|~~~)[^\n]*\n.*?^[ \t]*\1[ \t]*$")
 _TOKEN = re.compile(r"[A-Za-z0-9+/=_\-.~]{20,}")
 
-_PASSWORD_NAME = re.compile(r"(?i)(pass(word|wd|phrase)?|pwd|парол|pin\b|пин\b)")
+_PASSWORD_NAME = re.compile(r"(?i)(pass(word|wd|phrase|code)?|pwd|парол|"
+                            r"(?<![a-zа-я])(?:pin|пин)(?:[_\- ]?(?:code|код))?(?![a-zа-я])|"
+                            r"пин-?код|(?:^|[_\s])wi-?fi$|(?:^|[_\s])вай-?фай$|^wlan$)")
+# PIN-style names: a short value (4+ characters, digits allowed alone) still counts
+_PIN_NAME = re.compile(r"(?i)(?<![a-zа-я])(?:pin|пин)(?![a-zа-я])|pin_?code|пин-?код|"
+                       r"passcode")
+# a bare network label ("Wi-Fi:", "WLAN:") often holds the network name, not the key:
+# such a value is only highlighted (report-only); "Wi-Fi password:" stays a validator hit
+_NET_NAME = re.compile(r"(?i)(?:^|[_\s])(?:wi-?fi|вай-?фай|wlan)$")
+_PW_WORD = re.compile(r"(?i)pass|pwd|парол|(?<![a-zа-я])(?:pin|пин)(?![a-zа-я])")
 _KEY_NAME = re.compile(r"(?i)(token|secret|key|hash|auth|credential|bearer|cookie|private|"
                        r"session|seed|totp|2fa|otp\b|ключ|токен|секрет)")
 _NOT_KEY_NAME = re.compile(r"(?i)(\bid$|_id$|key_?id$|keyword|keys?$_?name|monkey|author|"
@@ -173,12 +182,14 @@ def _classify_name(name: str) -> SecretKind | None:
     return None
 
 
-def _value_ok(kind: SecretKind, v: str) -> bool:
+def _value_ok(kind: SecretKind, v: str, *, pin: bool = False) -> bool:
     v = v.strip()
     if not v or _PLACEHOLDER.match(v) or v.startswith(("http://", "https://", "/", "./",
                                                       "~/", "file:")):
         return False
     if kind == "password":
+        if pin and " " not in v and 4 <= len(v) < 6:  # "PIN: 4821"
+            return len(set(v)) >= 2 and not _CODEY.search(v)
         return 6 <= len(v) <= 128 and not _CODEY.search(v) and v.count(" ") <= 4
     if " " in v or _CODEY.search(v) or len(v) < 12:
         return False
@@ -195,6 +206,24 @@ def _pw_like(v: str) -> bool:
     return bool((re.search(r"\d", v) and re.search(r"[^\W\d_]", v))
                 or re.search(r"[^\w\s]", v)
                 or (re.search(r"[a-zа-я]", v) and re.search(r"[A-ZА-Я]", v[1:])))
+
+
+_DATEISH = re.compile(r"^\d{1,4}[-./:]\d{1,2}(?:[-./:T]\d{1,4})*[A-Za-z]{0,3}$")
+_VERSIONISH = re.compile(r"(?i)^v?\d+(?:\.\d+)+(?:[-+.][\w.]+)?$")
+
+
+def _short_mixed(v: str) -> bool:
+    """A short single token after a plain ``label:`` that mixes at least three of
+    lower case, upper case, digits and symbols ("Qw3rty!9"): too short for the entropy
+    pass (20+), so the review highlights it, report-only (O20), never moved unasked."""
+    if not 6 <= len(v) < 20 or " " in v or _PLACEHOLDER.match(v) or _CODEY.search(v):
+        return False
+    if "://" in v or "@" in v or v.startswith(("/", "./", "~/", "#", "+")) or \
+            _DATEISH.match(v) or _VERSIONISH.match(v):
+        return False
+    classes = sum(bool(re.search(p, v)) for p in (r"[a-zа-я]", r"[A-ZА-Я]", r"\d",
+                                                  r"[^\w\s]"))
+    return classes >= 3 and bool(re.search(r"\d", v)) and bool(re.search(r"[^\W\d_]", v))
 
 
 def _unwrap(value: str) -> tuple[int, str]:
@@ -221,8 +250,10 @@ def _unwrap(value: str) -> tuple[int, str]:
     return lead, v
 
 
-def _named(start: int, name: str, value: str) -> Iterator[_Hit]:
+def _named(start: int, name: str, value: str, *, pin: bool | None = None) -> Iterator[_Hit]:
     kind = _classify_name(name)
+    if pin is None:
+        pin = bool(_PIN_NAME.search(name))
     if kind is None:
         return
     lead, v = _unwrap(value)
@@ -231,8 +262,18 @@ def _named(start: int, name: str, value: str) -> Iterator[_Hit]:
         lead += m.end()
         v = v[m.end():]
         kind = "bearer"
-    if _value_ok(kind, v):
+    if _bare_net(name):  # "Wi-Fi: HomeNet": one token that looks like a key, shown only
+        if " " not in v.strip() and _pw_like(v.strip()) and _value_ok(kind, v):
+            yield _Hit(start + lead, start + lead + len(v), kind, "validator", 2,
+                       report_only=True)
+        return
+    if _value_ok(kind, v, pin=pin):
         yield _Hit(start + lead, start + lead + len(v), kind, "validator", 2)
+
+
+def _bare_net(name: str) -> bool:
+    n = name.strip().replace(" ", "_")
+    return bool(_NET_NAME.search(n)) and not _PW_WORD.search(n)
 
 
 def _hits(rel: str, text: str) -> Iterator[_Hit]:
@@ -323,7 +364,10 @@ def _label_kind(words: list[str]) -> tuple[SecretKind | None, str, bool]:
         kind = _classify_name(tail.replace(" ", "_")) or _classify_name(last)
         if kind == "api_key" and any(w.lower() == "aws" for w in words):
             kind = "aws_key"
-        return kind, (last if kind == "password" else tail.replace(" ", "_")), False
+        # "PIN code": the last word alone ("code") names nothing; use the two words
+        name = last if kind == "password" and _classify_name(last) is not None \
+            else tail.replace(" ", "_")
+        return kind, name, False
     # "Password for gmail", "Пароль от почты": the secret word, a qualifier, 1-3 words
     if 3 <= len(words) <= 5 and words[1].lower() in _QUALIFIER:
         kind = _classify_name(words[0])
@@ -350,18 +394,22 @@ def _prose_hits(text: str) -> Iterator[_Hit]:
             continue
         kind, name, qualified = _label_kind(words)
         if kind is None:
+            if m.group("colon") == ":" and _short_mixed(v):  # "gmail: Qw3rty!9"
+                yield _Hit(vstart, vstart + len(v), "high_entropy", "entropy", 8,
+                           report_only=True)
             continue
+        pin = bool(_PIN_NAME.search(label))
         strict = qualified or m.group("colon") is None  # new forms: one token, looks real
         if kind != "password" or strict:
             parts = v.split()
             if strict and len(parts) != 1:
                 continue
             v = parts[0] if parts else ""
-        if strict and kind == "password" and not _pw_like(v):
+        if strict and kind == "password" and not (_pw_like(v) or (pin and v.isdigit())):
             continue
-        for h in _named(vstart, name, v):
+        for h in _named(vstart, name, v, pin=pin):
             yield _Hit(h.start, h.end, h.kind if h.kind == "bearer" else kind,
-                       "validator", 2)
+                       "validator", 2, report_only=h.report_only)
     for m in _EMAIL_PAIR.finditer(text):
         pw = m.group("pw")
         if _pw_like(pw) and _value_ok("password", pw):

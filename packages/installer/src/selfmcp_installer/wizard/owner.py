@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import secrets as pysecrets
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import SecretStr
 
@@ -95,9 +95,13 @@ class OwnerPhase:
             state = self._save(_owner(state, passkeys=passkeys))
             totp = st.totp or await self._totp(api, ui)
             state = self._save(_owner(state, totp=totp))
-            stats = await self._statistics(api, ui, state.owner.statistics)
+            # a choice the server already holds is kept: the server takes each choice
+            # once (ADR 0072); the restic password then comes back in the recovery kit
+            # phase, after the owner password
+            stats = await self._statistics(api, ui, _first(state.owner.statistics,
+                                                           st.statistics))
             state = self._save(_owner(state, statistics=stats))
-            backup = await self._backup(api, ui, state.owner.backup)
+            backup = await self._backup(api, ui, _first(state.owner.backup, st.backup))
         except OwnerSetupError as e:
             raise NeedsUser(f"your server refused the owner setup: {e}") from None
         ui.progress(f"owner set up: {passkeys} passkey(s), authenticator app, "
@@ -244,6 +248,10 @@ def _owner(state: InstallState, **changes: object) -> InstallState:
 
 def ui_pick(a: Answers, name: str) -> str:
     return a.picked(name)[0]
+
+
+def _first(*values: Any) -> Any:
+    return next((v for v in values if v is not None), None)
 
 
 def _keep(o: OwnerChoices, *names: str) -> dict[str, object]:

@@ -141,3 +141,23 @@ def test_phases_must_be_complete():
     with pytest.raises(StateError):
         load_state(data)
     assert isinstance(load_state(dump_state(new_state())), InstallState)
+
+
+def test_client_rewrite_holds_several_config_paths():
+    a = "C:\\Users\\u\\AppData\\Roaming\\Claude\\claude_desktop_config.json"
+    b = "C:\\Users\\u\\AppData\\Local\\Packages\\Claude_x\\LocalCache\\Roaming\\Claude\\" \
+        "claude_desktop_config.json"
+    old = ClientRewrite(client="claude_desktop", config_path=a)  # an older record
+    assert old.config_paths == (a,)
+    both = ClientRewrite(client="claude_desktop", config_paths=(a, b))
+    assert both.config_path == a and both.config_paths == (a, b)
+    first = ClientRewrite(client="claude_desktop", config_path=b, config_paths=(a, b))
+    assert first.config_paths == (b, a)
+    assert ClientRewrite(client="cursor", config_path="").config_paths == ()
+    local = new_state().touch(clients=(both,))
+    server = local.server_copy()
+    assert "AppData" not in json.dumps(server)
+    merged = merge_server_copy(server, local)
+    assert merged.clients[0].config_paths == (a, b)
+    assert merge_server_copy(server, new_state()).clients[0].config_paths == ()
+    assert load_state(dump_state(local)).clients[0].config_paths == (a, b)

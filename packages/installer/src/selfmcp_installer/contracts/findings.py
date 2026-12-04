@@ -113,6 +113,8 @@ class Finding:
             out.update({k: self.payload[k] for k in ("fix", "reason") if k in self.payload})
         elif self.kind == "obsidian_vault":
             out["name"] = self.payload["name"]
+        if self.payload.get("upload_only"):
+            out["upload_only"] = True
         return out
 
 

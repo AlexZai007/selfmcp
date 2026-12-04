@@ -10,6 +10,8 @@ Interface:
   `vault` (M3), `content` (M4: files, scaffold projects/test runs, OCI allow-list).
   `import selfmcp_core.db.models` populates `Base.metadata`.
 - `migrate.upgrade/check/current/heads(settings)` — used by `selfmcp db ...`.
+- `roles.ensure_app_role(owner_url, password)` — the app's non-superuser role `selfmcp_app`
+  (data privileges, no `vault_*`, ADR 0070); `python -m selfmcp_core.db.roles migrate`.
 - `migrations/` — Alembic env (runs on sync psycopg 3 so raw multi-statement SQL works),
   `versions/0001_m1_schema.py` (all M1 tables), `0002_procrastinate.py` (vendored SQL),
   `0003_m2a_identity_connectors.py` (devices, connector vs instance, events; ADR 0022),

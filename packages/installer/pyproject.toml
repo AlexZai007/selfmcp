@@ -49,14 +49,23 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/selfmcp_installer"]
 
-# The deploy bundle (compose + host files) ships inside the wheel, so `start --local`
-# and cloud provisioning work from an installed package (ADR 0063). Dev-only env folders
-# (deploy/.local, deploy/.demo) and the image Dockerfiles are not shipped.
+# Package data (ADR 0063, 0070): the deploy bundle (compose + host files + the vaultd
+# overlays) ships inside the wheel, so `start --local` and cloud provisioning work from an
+# installed package; so do the curated catalog and the first-party connector manifests the
+# migration infers against (`upload.runtime.default_catalog`). Dev-only env folders
+# (deploy/.local, deploy/.demo), image Dockerfiles and connector code are not shipped.
+# tests/localmode/test_local_phases.py and tests/test_package_data.py keep this list whole.
 [tool.hatch.build.targets.wheel.force-include]
 "../../deploy/compose.yaml" = "selfmcp_installer/_deploy/compose.yaml"
 "../../deploy/Caddyfile.tmpl" = "selfmcp_installer/_deploy/Caddyfile.tmpl"
 "../../deploy/app-start.sh" = "selfmcp_installer/_deploy/app-start.sh"
+"../../deploy/db-migrate.sh" = "selfmcp_installer/_deploy/db-migrate.sh"
 "../../deploy/local-bootstrap.sh" = "selfmcp_installer/_deploy/local-bootstrap.sh"
 "../../deploy/docker-user.rules" = "selfmcp_installer/_deploy/docker-user.rules"
 "../../deploy/selfmcp.env.example" = "selfmcp_installer/_deploy/selfmcp.env.example"
 "../../deploy/host" = "selfmcp_installer/_deploy/host"
+"../../packages/vaultd/compose.vaultd.yaml" = "selfmcp_installer/_deploy/compose.vaultd.yaml"
+"../../packages/vaultd/compose.peers.yaml" = "selfmcp_installer/_deploy/compose.peers.yaml"
+"../../catalog/connectors" = "selfmcp_installer/_catalog/curated"
+"../../connectors/mail/selfmcp.connector.yaml" = "selfmcp_installer/_catalog/first_party/mail/selfmcp.connector.yaml"
+"../../connectors/telegram/selfmcp.connector.yaml" = "selfmcp_installer/_catalog/first_party/telegram/selfmcp.connector.yaml"

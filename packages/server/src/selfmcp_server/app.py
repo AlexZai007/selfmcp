@@ -80,6 +80,7 @@ DEFAULT_MODULES: tuple[str, ...] = (
     "selfmcp_server.panel",            # WS-Panel -> /panel
     # after notes + panel (panel session, notes lock): /notes/*, /git/notes.git
     "selfmcp_server.modules.notes_web",  # WS-Content -> notes viewer, owner git remote
+    "selfmcp_server.setup_api",        # WS-SetupAPI -> /setup/api/* (installer, ADR 0071)
     "selfmcp_server.mcp_front",        # WS1  -> /mcp (last: consumes everything)
 )
 

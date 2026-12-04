@@ -148,7 +148,10 @@ class ClientRewrite(_M):
     """Phase 10 per client; the order is add → login → verify → remove (§13.8)."""
 
     client: ClientId
-    config_path: str  # local; dropped from the server copy
+    config_path: str  # local; the first config file; dropped from the server copy
+    # every config file of this client, first = ``config_path`` (Claude Desktop on
+    # Windows has a classic and an MSIX one); local, dropped from the server copy
+    config_paths: tuple[str, ...] = ()
     backup_dir: str | None = None  # ~/.selfmcp/backups/<ts>/ (redacted)
     self_added: bool = False
     login_done: bool = False
@@ -156,6 +159,25 @@ class ClientRewrite(_M):
     removed: tuple[str, ...] = ()  # migrated entry names removed after verification
     kept: tuple[str, ...] = ()  # local-only and unsupported entries left in place
     helper_hook: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _paths(cls, data: Any) -> Any:
+        """``config_path`` and ``config_paths`` agree: older records carry only the
+        first; a record built from the list gets its first entry as ``config_path``."""
+        if not isinstance(data, Mapping):
+            return data
+        d = dict(data)
+        paths = tuple(str(p) for p in d.get("config_paths") or () if p)
+        first = str(d.get("config_path") or "")
+        if not paths and first:
+            paths = (first,)
+        elif paths and not first:
+            first = paths[0]
+        elif paths and first and paths[0] != first:
+            paths = (first, *[p for p in paths if p != first])
+        d["config_path"], d["config_paths"] = first, paths
+        return d
 
     @model_validator(mode="after")
     def _order(self) -> ClientRewrite:
@@ -263,6 +285,7 @@ class InstallState(_M):
         """What goes to ``/opt/selfmcp/install-state.json``: no local paths."""
         data = self.model_dump(mode="json", by_alias=True)
         data["clients"] = [{k: v for k, v in c.items() if k not in ("config_path",
+                                                                     "config_paths",
                                                                      "backup_dir")}
                            for c in data["clients"]]
         if data.get("scan"):
@@ -340,13 +363,15 @@ def merge_server_copy(server: Mapping[str, Any], local: InstallState | None) -> 
         paths = {c.client: c for c in local.clients}
         data["clients"] = [
             {**c, "config_path": paths[c["client"]].config_path,
+             "config_paths": paths[c["client"]].config_paths,
              "backup_dir": paths[c["client"]].backup_dir}
-            if c.get("client") in paths else {**c, "config_path": ""}
+            if c.get("client") in paths else {**c, "config_path": "", "config_paths": ()}
             for c in data.get("clients", [])]
         if data.get("scan") and local.scan is not None:
             data["scan"] = {**data["scan"], "findings_file": local.scan.findings_file}
     else:
-        data["clients"] = [{**c, "config_path": ""} for c in data.get("clients", [])]
+        data["clients"] = [{**c, "config_path": "", "config_paths": ()}
+                           for c in data.get("clients", [])]
         if data.get("scan"):
             data["scan"] = {**data["scan"], "findings_file": ""}
     return load_state(data)

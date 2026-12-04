@@ -11,7 +11,8 @@ from selfmcp_installer.provision.config import ProvisionConfig
 
 CADDY_ACME_ROOT = "/etc/selfmcp-caddy/acme-root.pem"
 # Keys generated once on the server and preserved on every later run.
-PRESERVED_KEYS = ("POSTGRES_PASSWORD",)
+# SELFMCP_APP_DB_PASSWORD: the app's own non-superuser database role (ADR 0070).
+PRESERVED_KEYS = ("POSTGRES_PASSWORD", "SELFMCP_APP_DB_PASSWORD")
 VAULT_KEYS = ("SELFMCP_VAULTD_DB_PASSWORD",)  # vaultd's own database role (ADR 0064)
 VAULT_ROLE = "selfmcp_vault"
 CONNECTOR_KEYS = ("SELFMCP_ORCH_TOKEN",)  # generated once when connectors are on
@@ -152,6 +153,19 @@ _COMPOSE_CHANGE = re.compile(r"\b(Creat(?:ed|ing)|Recreat(?:ed|e)|Start(?:ed|ing
                              r"|Remov(?:ed|ing)|Load(?:ed|ing))\b")
 
 
+# One-shot services that run again on every ``up`` by design (ADR 0070).
+ONE_SHOT = ("migrate", "local-bootstrap")
+
+
 def compose_up_changed(output: str) -> bool:
-    """Did ``docker compose up -d`` change anything? (``Running`` lines mean no.)"""
-    return bool(_COMPOSE_CHANGE.search(output))
+    """Did ``docker compose up -d`` change anything? (``Running`` lines mean no; a one-shot
+    service starting again is not a change unless its container was (re)created.)"""
+    for line in output.splitlines():
+        m = _COMPOSE_CHANGE.search(line)
+        if not m:
+            continue
+        if m.group(1).startswith("Start") and any(
+                re.search(rf"[-_]{name}[-_]\d+\b", line) for name in ONE_SHOT):
+            continue
+        return True
+    return False

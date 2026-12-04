@@ -66,8 +66,10 @@ def owner_api_for(ctx: FlowContext) -> Callable[[InstallState], OwnerSetupApi]:
         if ctx.setup_token is None:
             raise PhaseFailed("no way to get the owner setup token from the server")
         cached = ctx.extra.get("_owner_api")
+        factory = ctx.extra.get("http_client")  # test seam (the e2e's TLS + address map)
         if cached is None or cached.origin != HttpOwnerSetup(url, ctx.setup_token).origin:
-            cached = HttpOwnerSetup(url, ctx.setup_token)
+            cached = HttpOwnerSetup(url, ctx.setup_token,
+                                    client=factory() if callable(factory) else None)
             ctx.extra["_owner_api"] = cached
         return cached  # type: ignore[no-any-return]
 

@@ -5,13 +5,14 @@ files the provisioner installs. Decisions: `docs/decisions/0011-ws7-fake-vps-dep
 
 | File | What |
 |---|---|
-| `compose.yaml` | postgres, app, worker (+ `cloud`: caddy; + `local`: token bootstrap; + `connectors`: orchestrator, ADR 0032); vaultd = overlays in `packages/vaultd/`, `make vault-stack-e2e` (ADR 0049) |
+| `compose.yaml` | postgres, one-shot migrate, app, worker (+ `cloud`: caddy; + `local`: token bootstrap; + `connectors`: orchestrator, ADR 0032); vaultd = overlays in `packages/vaultd/`, deployed by the installer by default (ADR 0049, 0064, 0070) |
 | `Caddyfile.tmpl` | rendered by the provisioner (`$site_address`, `$acme_global`) |
-| `app-start.sh` | app entry: `selfmcp db upgrade`, then `selfmcp serve` |
+| `db-migrate.sh` | `migrate` service: migrations as the owner `selfmcp`, then grants for the app role `selfmcp_app` (ADR 0070) |
+| `app-start.sh` | app entry: `selfmcp serve` as `selfmcp_app` (no superuser) |
 | `local-bootstrap.sh` | Local mode: create a static token once |
 | `host/` | sshd drop-in, DOCKER-USER script + unit, `selfmcp-runner-fw` (applies runner rule files) |
 | `selfmcp.env.example` | shape of the compose `.env` |
-| `images/app.Dockerfile` | app image (WS0) |
+| `images/app.Dockerfile` | app image (WS0); reproducible content, `make image-repro` (ADR 0070) |
 | `compose.test.yaml` | throwaway test Postgres (WS0) |
 
 Interface: Cloud = `/opt/selfmcp` written by `selfmcp_installer.provision`.

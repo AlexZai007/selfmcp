@@ -8,7 +8,9 @@
 - a project ``.mcp.json`` is read for its server names only and reported read-only (O22);
 - ``PermissionError`` becomes a ``permission_denied`` finding with a fix, never fatal (O7);
 - cloud placeholders (OneDrive Files On-Demand, evicted iCloud files) are reported and
-  never opened, so the scan does not download them.
+  never opened, so the scan does not download them;
+- content reached through a link out of its content root (a skill folder symlinked to a
+  dotfiles checkout) is kept but flagged ``payload.upload_only`` (never trashed).
 
 Every content finding carries ``payload.rel``: a stable POSIX path (``vaults/<name>/..``,
 ``home/..``, ``codex/..``, ``appdata/..``) used by the filter and the redaction map, the
@@ -31,6 +33,7 @@ from selfmcp_installer.contracts.findings import Finding, FindingKind, Sensitivi
 from selfmcp_installer.contracts.state import ScanSummary
 from selfmcp_installer.contracts.types import ClientId, OsName
 from selfmcp_installer.paths import host
+from selfmcp_installer.paths.content import OUTSIDE, content_root, outside_reason
 from selfmcp_installer.paths.tables import (
     HARD_EXCLUDES,
     EnvVar,
@@ -213,6 +216,8 @@ class _Ctx:
                 self.result.warnings.append(
                     f"skipped a link that points outside the folder being scanned: {c.name}")
                 continue
+            if _in_hidden_dir(real[len(real_root):]):
+                continue  # reached through a link into ".obsidian" or another hidden folder
             if self.reader.is_dir(c):
                 if c.name in VAULT_SKIP_DIRS or c.name.startswith("."):
                     continue
@@ -222,6 +227,14 @@ class _Ctx:
                 yield from self._walk(c, real_root, seen)
             elif self.reader.is_file(c):
                 yield c
+
+
+def _in_hidden_dir(rel_key: str) -> bool:
+    """A folder of ``rel_key`` (a real path below the walk root) is hidden. Plain
+    children named so are already skipped by name; this catches a link whose name is
+    harmless but whose target sits in such a folder."""
+    dirs = rel_key.replace("\\", "/").strip("/").split("/")[:-1]
+    return any(d.startswith(".") for d in dirs)
 
 
 def _under(key: str, root_key: str) -> bool:
@@ -335,12 +348,36 @@ def find_vaults(roots: Iterable[Path], reader: HostReader | None = None,
 
 # ------------------------------------------------------------------ Claude Code
 
+def _upload_only(ctx: _Ctx, p: Path) -> bool | None:
+    """True when ``p`` (a skill folder or a content file) is reached through a link whose
+    real target is outside the real path of its content root (``paths.content``): it is
+    uploaded like any other content, flagged ``upload_only``, and never offered for the
+    Trash (moving it would move the link target, e.g. a dotfiles checkout). ``None`` when
+    the link reaches a config file, Obsidian settings or a hard exclude: not uploaded."""
+    g = content_root(p, ctx.os, ctx.env, {})
+    why = None if g is None else outside_reason(p, g[2], ctx.os, ctx.env)
+    if g is not None and why is None:
+        return False
+    if why is not None and why != OUTSIDE:
+        ctx.result.warnings.append(f"skipped {p.name}: {why}")
+        return None
+    ctx.result.warnings.append(f"{p.name} is a link to a folder outside its content "
+                               "folder: uploaded, never moved to the Trash")
+    return True
+
+
 def _content(ctx: _Ctx, r: Resolved) -> None:
     kind = r.spec.kind
     for p in r.matches():
         if ctx.excluded(p):
             continue
-        app = {"app": r.spec.client or "claude_code"}
+        app: dict[str, Any] = {"app": r.spec.client or "claude_code"}
+        if ctx.reader.exists(p):
+            flag = _upload_only(ctx, p)
+            if flag is None:
+                continue
+            if flag:
+                app["upload_only"] = True
         if kind == "claude_skill":
             if not ctx.reader.is_dir(p):
                 continue

@@ -1,0 +1,144 @@
+"""The whole install through the daemon against the real ``/setup/api`` routes of a
+SelfMCP app in this process (ADR 0071): real owner setup with a setup token, real
+sign-in with the owner password and authenticator codes, every installer call through
+``HttpInstallerApi``. Behind the routes the app runs on fakes (memory auth store, fake
+vault, git notes in a temporary folder); ``make e2e-install`` runs the same flow against
+the provisioned fake VPS with Postgres and vaultd."""
+
+from __future__ import annotations
+
+import os
+import secrets
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from real_server import RealServerWorld, now
+
+from selfmcp_core.settings import Settings
+from selfmcp_core.testing.m3_fakes import FakeVault
+from selfmcp_installer.clients import configs as C
+from selfmcp_installer.contracts.state import dump_state
+
+pytestmark = [pytest.mark.m5, pytest.mark.fixtures]
+
+OSES = [o for o in ("macos", "windows") if os.environ.get("FIXTURE", o) == o]
+URL = "http://127.0.0.1:8765/mcp"
+
+
+class Vault24(FakeVault):
+    async def init(self, password: str) -> str:
+        await super().init(password)
+        self.state.recovery = " ".join(f"w{secrets.token_hex(2)}" for _ in range(24))
+        return self.state.recovery
+
+
+@pytest.fixture
+def server(tmp_path: Path) -> Any:
+    from selfmcp_server.app import create_app
+    from selfmcp_server.setup_api import get_service
+
+    settings = Settings(env="test", use_fakes=True, data_dir=tmp_path / "data",
+                        log_json=False, public_url="http://127.0.0.1:8765")
+    app = create_app(settings)
+    with TestClient(app):
+        svc = get_service(app.state.ctx)
+        svc.deps.refresh()
+        svc.deps.vault = Vault24()
+        yield SimpleNamespace(app=app, svc=svc)
+
+
+@pytest.mark.parametrize("os_name", OSES)
+async def test_whole_install_against_the_real_routes(tmp_path: Path, os_name: str,
+                                                     server: Any) -> None:
+    svc = server.svc
+
+    async def setup_token() -> SecretStr:
+        return SecretStr(svc.tokens.issue())
+
+    def http() -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), timeout=60)
+
+    async def call(tok: Any, client: str) -> None:  # the client's `status` call, logged
+        svc.deps.calllog.records.append(SimpleNamespace(
+            client_connection_id=tok.connection_id, ts=now(), tool="status"))
+
+    w = RealServerWorld(os_name, tmp_path, url=URL, setup_token=setup_token,
+                        http_client=http, call=call)
+    out = await w.run()
+    assert out.done, {p: (r.status, r.message) for p, r in out.phases.items()
+                      if r.status != "done"}
+    exp = w.fx.expected
+    st = svc.store.load()
+
+    # owner, vault, authenticator and backup choice live on the server
+    owner = await svc.deps.auth.store.get_owner()
+    assert owner is not None and st["totp_confirmed"] and st["backup"]["kind"] == "s3"
+    assert (await svc.deps.vault.status()).state == "unlocked"
+
+    # one device, registered by this installer, with the expected facts
+    devices = await svc.deps.registry.list("owner")
+    assert [d.name for d in devices] == ["test-computer"]
+    dev = devices[0]
+    assert out.upload is not None and out.upload.device_id == dev.id
+    for k, v in exp["device_facts"].items():
+        got = sorted(dev.values(k))  # type: ignore[arg-type]
+        assert got == (sorted(v) if isinstance(v, list) else [v]), k
+
+    # every connection the installer made is bound to it
+    conns = [c for c in await svc.deps.auth.store.list_connections()]
+    assert conns and all(c.device_id == dev.id for c in conns)
+
+    # drafts on the server, secrets named by connector refs only
+    drafts = await svc.deps.connectors.review.drafts.all()
+    assert len(drafts) == len(exp["drafts"])
+    items = st["items"]
+    for d in drafts:
+        assert d.channel == "owner"
+        assert all(items[r]["kind"] == "connector" for r in d.secret_refs.values())
+
+    # uploads: the server holds exactly what was sent; planted values never in a file
+    manifest = svc.store.load()["uploads"]
+    assert out.upload.files == len(manifest)
+    notes = svc.deps.notes.root
+    text = "\n".join(p.read_text("utf-8", "replace") for p in notes.rglob("*")
+                     if p.is_file() and ".git" not in p.parts)
+    if svc.deps.skills_root is not None and svc.deps.skills_root.is_dir():
+        text += "\n".join(p.read_text("utf-8", "replace")
+                          for p in svc.deps.skills_root.rglob("*") if p.is_file())
+    for p in exp["planted"]:
+        value = w.fx.values[p["id"]]
+        if p["expect"] in ("detect", "excluded"):
+            assert value not in text, p["id"]
+    verify = out.phases["verify"].detail
+    assert verify["manifest_ok"] is True and verify["restic_verified"] is False
+
+    # clients: every client but claude.ai (needs a real account) verified a real call
+    for c in out.clients:
+        if c.client == "claude_desktop":
+            assert not c.verified
+        else:
+            assert c.verified and c.self_added, c.client
+    for p, data in w.mcp_json.items():
+        assert p.read_bytes() == data
+    names = {(e.client, e.name) for e in C.all_entries(out.os, w.fx.env)}
+    for row in exp["migration"]:
+        if row["scope"] != "project" and row.get("kept"):
+            assert (row["client"], row["name"]) in names
+
+    # no verified backup: nothing moved to the Trash
+    assert w.trash.sent == []
+    assert any(d.startswith(b"%PDF") for d in w.kit.values())
+    raw = dump_state(out).decode() + w.ctx.home.log_path.read_text()[len(w.log_before):]
+    for p in exp["planted"]:
+        assert w.fx.values[p["id"]] not in raw, p["id"]
+    server_state = svc.store.path.read_text()  # bookkeeping only: refs, paths, choices
+    for p in exp["planted"]:
+        assert w.fx.values[p["id"]] not in server_state, p["id"]

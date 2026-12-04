@@ -7,8 +7,8 @@ enforced here, not in callers (ARCH §6, ADR 0040, ADR 0046).
 Interface:
 - Contract `selfmcp_core.contracts.vault`; wire format and rules `docs/schemas/vaultd-rpc.md`.
 - `selfmcp-vaultd` runs the daemon, `healthcheck` probes it, `db-role` moves the `vault_*`
-  tables to vaultd's own Postgres role. Env `SELFMCP_VAULTD_`: `DATABASE_URL`, `PEERS`
-  (`app=10001,worker=10002,orchestrator=0`), `SOCKET`, `SERVER_KEY_FILE`, `ORIGINS`.
+  tables to vaultd's own Postgres role (the DB owner in `ADMIN_ROLES` is reported apart, ADR 0070). Env `SELFMCP_VAULTD_`: `DATABASE_URL`, `PEERS`
+  (`app=10001,worker=10002,orchestrator=0`), `SOCKET`, `SERVER_KEY_FILE`, `ORIGINS`, `ADMIN_ROLES`.
 - `client.VaultdClient` implements `VaultClient` plus blob streaming (1 MiB chunks); the
   app wraps it in `VaultSecrets`. `engine.Engine` holds the rules, `store.PgStore` the rows.
 - Methods: `status init unlock lock touch set_policy change_password` · `passkey_pin

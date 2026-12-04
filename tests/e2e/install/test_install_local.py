@@ -35,7 +35,10 @@ TESTS = ROOT / "packages" / "installer" / "tests"
 for p in (TESTS, TESTS / "wizard", TESTS / "flow"):
     sys.path.insert(0, str(p))
 
-PROJECT = "selfmcp-e2elocal"
+PROJECT = os.environ.get("E2E_LOCAL_PROJECT", "selfmcp-e2elocal")
+# The project's Postgres volume is kept between runs, so its passwords must be too:
+# local.env lives here and is copied into each run's synthetic home (ADR 0070).
+ENV_KEEP = ROOT / "build" / "e2e-install-local" / PROJECT / "local.env"
 
 
 def test_local_install_reaches_done_on_real_docker(tmp_path: Path) -> None:
@@ -69,6 +72,12 @@ def test_local_install_reaches_done_on_real_docker(tmp_path: Path) -> None:
     phases = collect_phases(w.ctx, "local")
     st = new_state("macos", mode="local")
     w.ctx.home.save(st)
+    local_env = w.ctx.home.root / "local" / "local.env"
+    if ENV_KEEP.is_file():
+        from selfmcp_installer.ssh.keys import write_private
+
+        local_env.parent.mkdir(parents=True, exist_ok=True)
+        write_private(local_env, ENV_KEEP.read_bytes())
     stack: LocalStack | None = None
     try:
         out = asyncio.run(asyncio.wait_for(
@@ -105,4 +114,9 @@ def test_local_install_reaches_done_on_real_docker(tmp_path: Path) -> None:
                                bundle_dir=bundle or ROOT / "deploy", port=port,
                                app_image=w.ctx.app_image, project=PROJECT)
         host.runner(stack.compose("stop"), timeout=300)  # containers only; volumes stay
+        if local_env.is_file() and not ENV_KEEP.is_file():
+            from selfmcp_installer.ssh.keys import write_private
+
+            ENV_KEEP.parent.mkdir(parents=True, exist_ok=True)
+            write_private(ENV_KEEP, local_env.read_bytes())
 

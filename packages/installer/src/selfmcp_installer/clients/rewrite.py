@@ -345,6 +345,7 @@ async def rewrite_client(client: ClientId, rec: ClientRewrite | None, ctx: Clien
         for n, cf in enumerate(files):
             write_backup(folder, n, cf, vals, ctx.os_name, ctx.runner)
         rec = ClientRewrite(client=client, config_path=str(files[0].path),
+                            config_paths=tuple(str(f.path) for f in files),
                             backup_dir=str(folder), kept=ctx.plan.kept(client))
     if not rec.self_added:
         if "other" in FAMILIES[client] and client not in ctx.known_before:

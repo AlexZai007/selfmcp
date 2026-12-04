@@ -75,7 +75,8 @@ def main(argv: list[str] | None = None) -> None:
         try:
             from selfmcp_vaultd.dbrole import access_report
 
-            access = access_report(s.database_url, schema=s.schema)
+            access = access_report(s.database_url, schema=s.schema,
+                                   admin_roles=s.admin_roles)
             (log.info if access["exclusive"] else log.warning)("storage: %s", access)
         except Exception:  # a report, never a reason not to start
             log.warning("storage: could not check who can read the vault tables")

@@ -87,8 +87,10 @@ class HubApi(Protocol):
         ...
 
     async def put_secret(self, owner: OwnerSession, *, title: str,
-                         value: SecretStr) -> str:
-        """Store a vault item; return its reference (never the value)."""
+                         value: SecretStr, kind: str = "personal") -> str:
+        """Store a vault item; return its reference (never the value). ``kind``:
+        ``personal`` (a value moved out of a note: owner class, behind the vault lock) or
+        ``connector`` (an MCP secret a connector draft names: bindable while locked)."""
         ...
 
     async def read_secret(self, owner: OwnerSession, ref: str) -> SecretStr:

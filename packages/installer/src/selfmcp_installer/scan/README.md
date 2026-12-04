@@ -10,7 +10,8 @@ reported as `excluded` and never opened; a project `.mcp.json` is read for names
 (`project_mcp_config`, read-only, O22); `PermissionError` = `permission_denied` with a
 fix + Rescan (O7); cloud placeholders are reported, never hydrated; links are
 followed only inside the folder being walked (no loops), excludes checked on the real
-target too; nested vaults are walked once. Content findings
+target too; nested vaults are walked once; content behind a link out of its content
+root (a symlinked skill folder) gets `payload.upload_only` (ADR 0069). Content findings
 carry `payload.rel` (`vaults/<name>/..`, `home/..`, `codex/..`, `appdata/..`), the same
 on both OSes, used by the filter and the redaction map.
 

@@ -52,6 +52,7 @@ class FakeHub:
     sessions: set[str] = field(default_factory=set)
     devices: dict[UUID, dict[str, Any]] = field(default_factory=dict)
     vault: dict[str, str] = field(default_factory=dict, repr=False)
+    kinds: dict[str, str] = field(default_factory=dict)  # vault ref -> personal|connector
     drafts: dict[str, dict[str, Any]] = field(default_factory=dict)
     tokens: list[IssuedToken] = field(default_factory=list, repr=False)
     conns: list[ConnectionInfo] = field(default_factory=list)
@@ -105,8 +106,10 @@ class FakeHub:
                                              tok.scopes))
         return tok
 
-    async def put_secret(self, owner: OwnerSession, *, title: str, value: SecretStr) -> str:
+    async def put_secret(self, owner: OwnerSession, *, title: str, value: SecretStr,
+                         kind: str = "personal") -> str:
         self._owner(owner, "put_secret")
+        self.kinds[f"vault:{len(self.vault) + 1}"] = kind
         ref = f"vault:{len(self.vault) + 1}"
         self.vault[ref] = value.get_secret_value()
         return ref

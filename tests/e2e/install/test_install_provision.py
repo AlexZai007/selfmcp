@@ -181,17 +181,43 @@ def test_vaultd_role_and_worker_uid(installed: Any, h: Any) -> None:
     logs = on_bed(h, "cd /opt/selfmcp && docker compose logs --no-log-prefix vaultd")
     storage = [ln for ln in logs.splitlines() if "storage:" in ln]
     print(storage[-1] if storage else "no storage line")
-    # vaultd connects as its own role. The app's role is still the database superuser,
-    # so "exclusive" stays False until the app gets a non-superuser role (ADR 0064).
     assert storage and "'role': 'selfmcp_vault'" in storage[-1]
 
 
-@pytest.mark.xfail(strict=True, reason="the app still connects as the Postgres superuser, "
-                   "which reads the vault tables (ADR 0049 Not-done, ADR 0064 Not done)")
+def _psql(h: Any, query: str) -> str:
+    return on_bed(h, "cd /opt/selfmcp && docker compose exec -T postgres psql -U selfmcp "
+                     f"-d selfmcp -tAc {json.dumps(query)}").strip()
+
+
+def test_app_connects_as_its_own_non_superuser_role(installed: Any, h: Any) -> None:
+    """ADR 0070: app and worker hold only the app role's URL; their live sessions are that
+    role; it is no superuser and cannot read the vault tables. The owner's password is in
+    the one-shot migrate service only."""
+    for svc in ("app", "worker"):
+        url = on_bed(h, "cd /opt/selfmcp && docker compose exec -T " + svc +
+                        " printenv SELFMCP_DATABASE_URL").strip()
+        assert url.startswith("postgresql://selfmcp_app:"), svc
+        env = on_bed(h, f"cd /opt/selfmcp && docker compose exec -T {svc} env")
+        assert "POSTGRES_PASSWORD" not in env, svc
+    assert _psql(h, "SELECT rolsuper::text || rolcreaterole::text || rolcreatedb::text "
+                    "FROM pg_roles WHERE rolname = 'selfmcp_app'") == "falsefalsefalse"
+    sessions = _psql(h, "SELECT DISTINCT usename FROM pg_stat_activity WHERE "
+                        "datname = 'selfmcp' AND backend_type = 'client backend' AND "
+                        "usename <> 'selfmcp'").split()
+    assert "selfmcp_app" in sessions and set(sessions) <= {"selfmcp_app", "selfmcp_vault"}
+    assert _psql(h, "SELECT count(*) FROM pg_tables t WHERE t.tablename LIKE 'vault\\_%' "
+                    "AND has_table_privilege('selfmcp_app', quote_ident(t.schemaname) || "
+                    "'.' || quote_ident(t.tablename), 'SELECT')") == "0"
+    assert _psql(h, "SELECT has_table_privilege('selfmcp_app', 'device', 'INSERT')") == "t"
+
+
 def test_vault_tables_readable_by_vaultd_only(installed: Any, h: Any) -> None:
+    """Closes ADR 0049/0064 "Not done": only vaultd's role reads the vault tables; the
+    database owner (migrations only) is reported apart as the administrator."""
     logs = on_bed(h, "cd /opt/selfmcp && docker compose logs --no-log-prefix vaultd")
     storage = [ln for ln in logs.splitlines() if "storage:" in ln]
-    assert storage and "'exclusive': True" in storage[-1]
+    assert storage and "'exclusive': True" in storage[-1], storage[-1:]
+    assert "'admin': ['selfmcp']" in storage[-1]
 
 
 def test_server_copy_is_the_installer_state(installed: Any, h: Any) -> None:

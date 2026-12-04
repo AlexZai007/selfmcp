@@ -17,5 +17,7 @@ class NotesSettings(BaseSettings):
     index: Literal["auto", "postgres", "memory"] = "auto"
     git_bin: str = "git"
     max_write_bytes: int = 1_000_000
+    # Owner import (installer upload, ADR 0071): notes and their images, one file.
+    import_max_bytes: int = 50_000_000
     max_read_chars: int = 60_000
     search_limit_max: int = 25

@@ -14,6 +14,11 @@ Interface: `resolve(os, env) -> Resolved[]` (`.matches()` globs the existing pat
 Files On-Demand attributes, macOS dataless flag, `.icloud` stubs), `permission_fix`;
 all take the OS name, so Windows rules are tested on any host.
 
+`content.py`: `content_root(path, os, env, vaults)` (group, title, root) and
+`outside_reason`/`contained`: the real file behind every link must stay under the real
+content root (CLAUDE.md/AGENTS.md: the very file), never a config name, hard exclude
+or `.obsidian` by real path (scanner `upload_only`, cleanup groups, mover; ADR 0069).
+
 Owner: WS-Scan (skeleton by the M5 foundation, ADR 0061).
 
 Test: `uv run pytest packages/installer/tests/paths -q`.

@@ -149,12 +149,13 @@ async def rollback_clients(state: InstallState, *, hub: HubApi, owner: OwnerSess
             if exe:
                 runner.run([exe, "mcp", "remove", "--scope", "user", C.SELF])
             else:
-                cf0 = C.ConfigFile(client, Path(rec.config_path), _FMT[client], "state",
-                                   "user")
-                if cf0.path.exists() and C.has_self(cf0):
-                    C.edit(cf0, functools.partial(C.remove_self, cf=cf0))
+                for path in rec.config_paths or (rec.config_path,):
+                    cf0 = C.ConfigFile(client, Path(path), _FMT[client], "state", "user")
+                    if cf0.path.exists() and C.has_self(cf0):
+                        C.edit(cf0, functools.partial(C.remove_self, cf=cf0))
             rep.self_removed.append(client)
         new_recs.append(ClientRewrite(client=client, config_path=rec.config_path,
+                                      config_paths=rec.config_paths,
                                       backup_dir=rec.backup_dir, kept=rec.kept))
     state = state.touch(clients=tuple(new_recs))
     if rep.ok:

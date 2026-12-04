@@ -256,3 +256,53 @@ async def test_without_the_server_api_phase_8_stops_plainly(tmp_path: Path) -> N
     assert st.phases["upload"].status == "failed"
     assert "installer API" in (st.phases["upload"].message or "")
 
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need admin rights on Windows")
+@pytest.mark.parametrize("os_name", OSES)
+async def test_whole_install_with_a_symlinked_skill_folder(tmp_path: Path,
+                                                           os_name: str) -> None:
+    """A skill folder linked to a dotfiles checkout (ADR 0069): its files go up flagged
+    upload-only, nothing outside the home is uploaded otherwise, and with every cleanup
+    gate open and "trash" picked on every screen nothing outside the home is moved."""
+
+    outside = tmp_path / "dotfiles"
+    skill = outside / "linked-skill"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# Linked skill\nlives in a dotfiles checkout\n")
+    (outside / "unrelated.md").write_text("never part of the install\n")
+    before = {p: p.read_bytes() for p in outside.rglob("*") if p.is_file()}
+
+    w = World(os_name, tmp_path, backup_verified=True)
+    link = w.fx.home / ".claude" / "skills" / "linked-skill"
+    link.symlink_to(skill, target_is_directory=True)
+    out = await w.run()
+    assert out.done, {p: (r.status, r.message) for p, r in out.phases.items()
+                      if r.status != "done"}
+
+    _check_link_escape(w, link, outside, before)
+
+
+def _check_link_escape(w: World, link: Path, outside: Path,
+                       before: dict[Path, bytes]) -> None:
+    import json
+
+    # uploaded: the linked skill (upload-only) and nothing else from outside the home
+    home_real = w.fx.home.resolve()
+    rows = [json.loads(x) for x in (w.ctx.home.root / "upload-manifest.jsonl")
+            .read_text().splitlines() if x.strip()]
+    linked = [r for r in rows if r["server_path"].startswith(
+        "home/.claude/skills/linked-skill/")]
+    assert linked and all(r.get("upload_only") for r in linked)
+    for r in rows:
+        real = Path(r["local_path"]).resolve()
+        if not real.is_relative_to(home_real):
+            assert r.get("upload_only"), r["server_path"]
+    assert not any("unrelated" in k for k in w.hub.files)
+
+    # trashed: only files inside the home; the dotfiles checkout is byte-identical
+    assert w.trash.sent, "the gates hold: other content is moved"
+    for sent in w.trash.sent:
+        assert not Path(sent).is_relative_to(link), sent
+        assert Path(sent).parent.resolve().is_relative_to(home_real), sent
+    assert {p: p.read_bytes() for p in outside.rglob("*") if p.is_file()} == before

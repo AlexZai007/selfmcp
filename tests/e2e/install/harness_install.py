@@ -25,11 +25,14 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
-STATE = ROOT / "build" / "e2e-install"
-PROJECT = "selfmcp-e2einstall"
+# A second bed next to the default one: its own project, state folder, /24 and ports.
+PROJECT = os.environ.get("E2E_INSTALL_PROJECT", "selfmcp-e2einstall")
+STATE = ROOT / "build" / ("e2e-install" if PROJECT == "selfmcp-e2einstall"
+                          else f"e2e-install-{PROJECT}")
 NETWORK = f"{PROJECT}_acme"
-BED_IP = "10.231.0.10"
-PEBBLE_IP = "10.231.0.20"
+NET = os.environ.get("E2E_INSTALL_NET", "10.231.0")
+BED_IP = f"{NET}.10"
+PEBBLE_IP = f"{NET}.20"
 SSLIP = BED_IP.replace(".", "-") + ".sslip.io"
 DOMAIN = "hub.selfmcp.test"  # the "own domain" scenario (fake DNS answers it)
 SSH_PORT = int(os.environ.get("E2E_INSTALL_SSH_PORT", "2232"))
@@ -43,7 +46,7 @@ PROD_CA, STAGING_CA = "https://pebble:14000/dir", "https://pebble:14001/dir"
 
 def _compose(*args: str, check: bool = True, capture: bool = False
              ) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ, FAKEVPS_ROOT_PASSWORD=root_password(),
+    env = dict(os.environ, FAKEVPS_ROOT_PASSWORD=root_password(), E2E_INSTALL_NET=NET,
                E2E_INSTALL_SSH_PORT=str(SSH_PORT), E2E_INSTALL_HTTP_PORT=str(HTTP_PORT),
                E2E_INSTALL_HTTPS_PORT=str(HTTPS_PORT))
     return subprocess.run(["docker", "compose", "-p", PROJECT, "-f", str(HERE / "compose.yaml"),

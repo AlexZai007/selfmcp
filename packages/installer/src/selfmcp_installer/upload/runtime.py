@@ -36,9 +36,9 @@ from selfmcp_installer.upload.api import InstallerApi
 if TYPE_CHECKING:
     from selfmcp_installer.daemon import FlowContext
 
-NO_API = ("this SelfMCP server does not offer the installer API yet, so notes, settings "
-          "and AI apps cannot be moved; the server part is still being built (see the "
-          "project's plan, M5)")
+NO_API = ("the installer API of your SelfMCP server is not reachable (no server address "
+          "recorded yet), so notes, settings and AI apps cannot be moved; run: "
+          "selfmcp-install resume")
 
 
 def _source_root() -> Path | None:
@@ -49,9 +49,26 @@ def _source_root() -> Path | None:
     return None
 
 
+def packaged_catalog(package_dir: Path | None = None) -> tuple[Path, Path] | None:
+    """``selfmcp_installer/_catalog`` of an installed wheel (package data, ADR 0070):
+    ``curated/`` (catalog/connectors) and ``first_party/<id>/selfmcp.connector.yaml``."""
+    from importlib.resources import files
+
+    try:
+        root = Path(str(package_dir or files("selfmcp_installer"))) / "_catalog"
+    except TypeError:  # pragma: no cover - zip import; wheels are installed unpacked
+        return None
+    if (root / "curated").is_dir() and (root / "first_party").is_dir():
+        return root / "curated", root / "first_party"
+    return None
+
+
 def default_catalog() -> InferCatalog:
-    """Curated catalog + first-party manifests from a source checkout. An installed wheel
-    has neither yet (PLAN M5 open item): inference then has only its built-in rules."""
+    """Curated catalog + first-party manifests: the wheel's package data, else a source
+    checkout; neither (a broken install) leaves inference its built-in rules only."""
+    packaged = packaged_catalog()
+    if packaged is not None:
+        return load_catalog(*packaged)
     root = _source_root()
     if root is None:
         return EMPTY_CATALOG
@@ -125,7 +142,34 @@ class Runtime:
 
     # ---------------------------------------------------------------- server
 
+    def _http_api(self) -> InstallerApi | None:
+        """The real client for this install's server (ADR 0071), with the wizard sign-in
+        as its owner session source. None without a known server address, or when a test
+        turned the real client off (``extra["installer_api"] = False``)."""
+        from selfmcp_installer.upload.http import HttpInstallerApi
+        from selfmcp_installer.upload.signin import WizardSignIn
+
+        if self.ctx.extra.get("installer_api") is False:
+            return None
+        try:
+            state = self.ctx.home.load()
+        except Exception:
+            state = None
+        url = state.target.canonical_url if state is not None else None
+        if not url:
+            return None
+        api = HttpInstallerApi(url, client=self.ctx.extra.get("http_client"))
+        current = self.ctx.extra.get("current_phase")
+        signin = WizardSignIn(api, lambda: self.ctx.extra.get("ui"),
+                              current if callable(current) else (lambda: None))
+        api.reauth = signin
+        if self.ctx.owner_session is None:
+            self.ctx.owner_session = signin
+        return api
+
     async def server(self) -> tuple[InstallerApi, OwnerSession]:
+        if self.ctx.api is None:
+            self.ctx.api = self._http_api()
         if self.ctx.api is None or self.ctx.owner_session is None:
             raise PhaseFailed(NO_API)
         if self._session is None:

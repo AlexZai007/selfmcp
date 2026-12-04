@@ -229,9 +229,18 @@ async def test_host_firewall_ack_gates_start_and_covers_installs(tmp_path):
         while not stop.is_set():
             for f in fwdir.glob("*.rules"):
                 seen.add(f.stem)
-                serial = next(ln.split()[1] for ln in f.read_text().splitlines()
+                try:
+                    text = f.read_text()
+                except FileNotFoundError:  # removed between glob and read
+                    continue
+                serial = next(ln.split()[1] for ln in text.splitlines()
                               if ln.startswith("serial "))
-                (fwdir / f"{f.stem}.applied").write_text(serial + "\n")
+                applied = fwdir / f"{f.stem}.applied"
+                applied.write_text(serial + "\n")
+                # the real unit applies a file atomically; a marker written after the
+                # orchestrator removed the rules is not one it left behind (flake fix)
+                if not f.exists():
+                    applied.unlink(missing_ok=True)
             time.sleep(0.02)
 
     t = threading.Thread(target=host_unit, daemon=True)

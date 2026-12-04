@@ -44,5 +44,12 @@ $site_address {
 		stream_close_delay 5m
 	}
 
+	# Installer API: no body above its largest call (a 50 MB document, base64) reaches
+	# the app (ADR 0072).
+	@setup_api path /setup/api/*
+	request_body @setup_api {
+		max_size 80MB
+	}
+
 	reverse_proxy app:8000
 }

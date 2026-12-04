@@ -185,6 +185,8 @@ LOOKALIKES = [
     "SSN format is 000-00-0000 in examples",
     "My password - changed yesterday",
     "Wi-Fi password - changed",
+    "Wi-Fi: Starbucks Guest",
+    "WLAN: OfficeNet",
     "Status: done / pending",
     "Password for the router: see the sticker on the box",
     "Meeting - discussed the password reset",
@@ -245,3 +247,85 @@ def test_detections_never_overlap():
         ds = detect("c.md", text)
         for a, b in itertools.pairwise(ds):
             assert a.end <= b.offset
+
+
+# --------------------------------------------------------------- labels, short tokens
+
+def _confirmed(text):
+    return [(text[d.offset:d.end], d.kind) for d in detect("vaults/N/a.md", text)
+            if not d.report_only]
+
+
+def _pin(seed):
+    r = _r(seed)
+    while True:
+        v = "".join(r.choice(string.digits) for _ in range(4))
+        if len(set(v)) >= 2:
+            return v
+
+
+@pytest.mark.parametrize("label", ["Wi-Fi password", "wifi pass", "WLAN password",
+                                   "Пароль от вайфая"])
+def test_wifi_password_labels(label):
+    pw = P.GENERATORS["password"](_r(50))
+    assert _confirmed(f"{label}: {pw}") == [(pw, "password")]
+
+
+@pytest.mark.parametrize("label", ["WiFi", "Wi-Fi", "Home wifi", "WLAN", "Вайфай"])
+def test_bare_wifi_labels_are_highlighted_only(label):
+    """A bare network label usually holds the network name: shown, never moved unasked."""
+    pw = P.GENERATORS["password"](_r(50))
+    text = f"{label}: {pw}"
+    ds = detect("vaults/N/a.md", text)
+    assert [(text[d.offset:d.end], d.report_only) for d in ds] == [(pw, True)]
+
+
+@pytest.mark.parametrize("text", [
+    "Wi-Fi: Starbucks Guest", "WiFi: HomeNetwork5G", "Wi-Fi: HomeNet", "WLAN: OfficeNet",
+    "Вайфай: ДомашняяСеть", "wifi: guest", '"wifi": "HomeNet"',
+    "| Room | Wi-Fi |\n|---|---|\n| lobby | HotelGuest5 |\n",
+])
+def test_network_names_are_never_moved(text):
+    assert _confirmed(text) == [], text
+
+
+@pytest.mark.parametrize("label", ["PIN", "SIM PIN", "PIN code", "Card PIN", "Passcode",
+                                   "Пин-код", "ПИН"])
+def test_pin_and_passcode_labels_take_short_digits(label):
+    pin = _pin(51)
+    assert _confirmed(f"{label}: {pin}") == [(pin, "password")]
+
+
+def test_pin_in_config_and_long_passcode():
+    pin = _pin(52)
+    assert _confirmed(f'"pin_code": "{pin}"') == [(pin, "password")]
+    pw = P.GENERATORS["password"](_r(53))
+    assert _confirmed(f"iPhone passcode: {pw}") == [(pw, "password")]
+
+
+@pytest.mark.parametrize("text", [
+    "WiFi network: HomeNet", "wifi_ssid: CafeGuest5", "wifi_enabled: true",
+    "Pinterest: garden-ideas", "spin: 123456", "PIN: 0000", "PIN: 12",
+    "Status - pinned",
+])
+def test_label_lookalikes(text):
+    assert _confirmed(text) == [], text
+
+
+def test_short_mixed_token_after_a_plain_label_is_highlighted_only():
+    r = _r(54)
+    tok = (r.choice(string.ascii_uppercase) + "".join(r.choice(string.ascii_lowercase)
+           for _ in range(4)) + r.choice(string.digits) + "!" + r.choice(string.digits))
+    text = f"gmail: {tok}\n"
+    ds = detect("vaults/N/a.md", text)
+    assert [(text[d.offset:d.end], d.kind, d.report_only) for d in ds] == \
+        [(tok, "high_entropy", True)]
+
+
+@pytest.mark.parametrize("text", [
+    "Status: InProgress", "Flight: SU1234", "Version: v1.2.3-rc1", "Date: 2024-01-05",
+    "Meeting: 10:30am", "Room: B12", "Owner: someone@example.test", "Phone: +1-555-0100",
+    "Tag: #Q3goal", "Next: call Bob 2x",
+])
+def test_short_lookalikes_are_not_highlighted(text):
+    assert detect("vaults/N/a.md", text) == [], text

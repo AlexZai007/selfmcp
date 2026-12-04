@@ -68,7 +68,8 @@ async def push_plan(plan: MigrationPlan, ctx: MigrationContext, state: InstallSt
             ui.progress(f"migration: {s.title} changed; stored as a new vault item")
         try:
             led.stored(s.title, value,
-                       await ctx.hub.put_secret(ctx.owner, title=s.title, value=s.value))
+                       await ctx.hub.put_secret(ctx.owner, title=s.title, value=s.value,
+                                                kind="connector"))
         except HubError as e:
             raise PhaseFailed(f"saving a migrated secret to the vault failed: {e}") from None
         led.save(state.os, ctx.runner)

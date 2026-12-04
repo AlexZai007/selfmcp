@@ -6,8 +6,8 @@ returns and identity-document images; the owner reviews; nothing leaves the comp
 Text (`text.detect`): validators (PEM, token prefixes, bot tokens, `otpauth://`, JWT,
 Luhn cards, IBAN, SNILS/INN checksums, US SSN, RU passport by keyword), URL credentials,
 `Bearer`, named values (`password:`, `Пароль от X:`, `label - x`, `**Password:**`,
-`login / pw`, table columns, `"API_KEY": ...`, `--api-key=x`, `"--api-key", "x"`),
-curated `detect-secrets` format plugins. Entropy-only hits are report-only (O20);
+`login / pw`, table columns, Wi-Fi password/PIN/passcode labels (bare `Wi-Fi:` report-only), `"API_KEY": ...`, `--api-key=x`, `"--api-key", "x"`),
+curated `detect-secrets` format plugins. Entropy-only hits are report-only (O20), also a short mixed token after `label:`;
 `.canvas`, Excalidraw, fenced code skip entropy; data URIs skip everything.
 Images (`images`): name/folder words, ID-1/passport-page aspect, camera EXIF, flat
 background, unreadable -> review; OCR (`ocr.ensure_ocr`, extra `rapidocr`, `onnxruntime`,

@@ -146,4 +146,15 @@ def build_admin_cli(source: ServiceSource) -> typer.Typer:
             typer.echo(uri)
         typer.echo(f"token file {'written' if wrote else 'kept (still valid)'}: {token_file}")
 
+    @app.command("setup-token")
+    def setup_token() -> None:
+        """Print a new one-time owner-setup token for the installer (ADR 0071). It
+        replaces the previous one and expires after two hours; it cannot sign in."""
+        from selfmcp_server.setup_api.tokens import SetupTokens
+
+        async def go(svc: AuthService) -> str:
+            return SetupTokens(svc.settings.secrets_dir, clock=svc.clock).issue()
+
+        typer.echo(_run(source, go))
+
     return app
