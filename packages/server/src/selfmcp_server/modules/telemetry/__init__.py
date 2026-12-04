@@ -25,8 +25,8 @@ from selfmcp_server.modules.telemetry.reporter import MemoryReportStore, Reporte
 if TYPE_CHECKING:
     from selfmcp_server.app import AppContext
 
-__all__ = ["ALLOW_LIST", "Reporter", "TelemetrySettings", "build_reporter", "register",
-           "wizard_choice"]
+__all__ = ["ALLOW_LIST", "Reporter", "TelemetrySettings", "build_reporter", "check_endpoint",
+           "register", "wizard_choice"]
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +39,24 @@ class TelemetrySettings(BaseSettings):
     interval_s: float = 3600.0
     timeout_s: float = 10.0
     host_os: str | None = None  # Local mode: the installer passes the host OS family
+
+
+def check_endpoint(endpoint: str | None, env: str) -> str | None:
+    """The relay URL as configured; refused (at startup) when it is not ``https`` with a
+    host in prod, or carries credentials, a query or a fragment (ADR 0084)."""
+    if not endpoint:
+        return None
+    from urllib.parse import urlsplit
+
+    u = urlsplit(endpoint)
+    if u.scheme not in ("https", "http") or not u.hostname:
+        raise RuntimeError("SELFMCP_TELEMETRY_ENDPOINT must be an http(s) URL with a host")
+    if env == "prod" and u.scheme != "https":
+        raise RuntimeError("SELFMCP_TELEMETRY_ENDPOINT must use https in prod")
+    if u.username or u.password or u.query or u.fragment:
+        raise RuntimeError("SELFMCP_TELEMETRY_ENDPOINT must not carry credentials, a query "
+                           "or a fragment")
+    return endpoint
 
 
 def wizard_choice(data_dir: Path) -> bool | None:
@@ -62,6 +80,7 @@ async def _post(url: str, body: bytes, wait_s: float) -> int:
 def build_reporter(ctx: AppContext, mine: TelemetrySettings | None = None) -> Reporter:
     mine = mine or TelemetrySettings()
     settings = ctx.settings
+    endpoint = check_endpoint(mine.endpoint, settings.env)
     pg = not settings.use_fakes
 
     async def gather() -> StatsInputs:
@@ -80,7 +99,7 @@ def build_reporter(ctx: AppContext, mine: TelemetrySettings | None = None) -> Re
         store = MemoryReportStore()
     return Reporter(collect=gather, store=store, send=send,  # type: ignore[arg-type]
                     choice=lambda: wizard_choice(settings.data_dir),
-                    env_enabled=settings.telemetry, endpoint=mine.endpoint,
+                    env_enabled=settings.telemetry, endpoint=endpoint,
                     allow_list=ALLOW_LIST, clock=ctx.clock)
 
 

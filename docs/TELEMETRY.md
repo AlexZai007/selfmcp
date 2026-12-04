@@ -15,7 +15,8 @@ All three must hold, or nothing is gathered, stored or sent:
    on.
 2. **`SELFMCP_TELEMETRY` is not `0`.** Setting `SELFMCP_TELEMETRY=0` in the server's
    environment turns statistics off for good, whatever the wizard said.
-3. **An endpoint is configured** (`SELFMCP_TELEMETRY_ENDPOINT`). No relay is hosted yet
+3. **An endpoint is configured** (`SELFMCP_TELEMETRY_ENDPOINT`, https in prod: the server
+   refuses to start with a plain-http, credential- or query-carrying one). No relay is hosted yet
    (ADR 0002 Q4, PLAN B8), so today no server sends anything.
 
 At most **one payload per UTC day**. The exact bytes are stored first (table
@@ -104,8 +105,9 @@ names of the owner's connectors, the server's address or host name, any lasting 
   are forwarded unchanged to the collector (`SELFMCP_RELAY_COLLECTOR_URL`) with only the
   `content-type` header; the answer is `204`.
 - The relay never reads the client address: no access log, no proxy headers, no
-  `forwarded-for`, nothing stored. Optional `SELFMCP_RELAY_ALLOW_LIST` refuses catalog ids
-  outside the published list at the edge as well.
+  `forwarded-for`, nothing stored. `SELFMCP_RELAY_ALLOW_LIST` (required: the relay
+  does not start without it) refuses catalog ids outside the published list at the edge
+  as well; the collector URL must be https.
 - Tests run it on `127.0.0.1` with a stand-in collector
   (`packages/telemetry-relay/tests/test_relay.py`); nothing is hosted.
 

@@ -163,3 +163,18 @@ async def test_two_ticks_at_once_send_one_request() -> None:
     assert sorted(results) == ["busy", "sent"]
     assert len(net.sent) == 1
     assert await rep.tick() == "already_sent"
+
+
+@pytest.mark.parametrize(("url", "env", "ok"), [
+    (None, "prod", True), ("https://relay.example/", "prod", True),
+    ("http://relay.example/", "prod", False), ("http://127.0.0.1:8090/", "dev", True),
+    ("https://user:pw@relay.example/", "prod", False), ("https://relay.example/?k=v", "dev", False),
+    ("ftp://relay.example/", "dev", False), ("https:///nohost", "prod", False)])
+def test_endpoint_is_https_in_prod_and_plain(url: str | None, env: str, ok: bool) -> None:
+    from selfmcp_server.modules.telemetry import check_endpoint
+
+    if ok:
+        assert check_endpoint(url, env) == url
+    else:
+        with pytest.raises(RuntimeError):
+            check_endpoint(url, env)

@@ -45,6 +45,7 @@ class FakeAppOps:
     calls: list[str] = field(default_factory=list)
     records: list[Any] = field(default_factory=list)
     fail_prepare: bool = False
+    fail_record: int = 0  # the next N ``record`` calls fail (the app is still settling)
     probes: int = 0
 
     async def prepare_health(self) -> HealthProbe:
@@ -76,4 +77,8 @@ class FakeAppOps:
         self.calls.append("cleanup")
 
     async def record(self, row: Any) -> None:
+        self.calls.append("record")
+        if self.fail_record > 0:
+            self.fail_record -= 1
+            raise RuntimeError("exec: app container not running")
         self.records.append(row)

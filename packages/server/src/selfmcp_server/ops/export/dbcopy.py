@@ -13,6 +13,7 @@ Run as the database owner (like ``migrate``): the app role cannot read vaultd's 
 from __future__ import annotations
 
 import json
+import os
 import struct
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -103,6 +104,22 @@ def load_order(conn: psycopg.Connection[Any], tables: Sequence[str]) -> list[str
     return out
 
 
+
+def private_dir(path: Path) -> Path:
+    """Make a staging folder only the owner can open (0700, whatever the umask); the
+    folders below it keep the umask's mode (import moves some into the data folder),
+    nobody else can reach them through this one."""
+    path.mkdir(parents=True, exist_ok=False, mode=0o700)
+    os.chmod(path, 0o700)
+    return path
+
+
+def open_private(path: Path) -> IO[bytes]:
+    """Create a new staging file readable by the owner only (a umask can only narrow
+    0600). ``O_EXCL``: an existing file, which would keep its old mode, is an error."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    return os.fdopen(fd, "wb")
+
 def dump(conn: psycopg.Connection[Any], out: IO[bytes], staging: Path) -> list[TableDump]:
     """Write ``db/data.dump``. Refuses when a table has no policy (ADR 0074 #5)."""
     present = public_tables(conn)
@@ -120,7 +137,7 @@ def dump(conn: psycopg.Connection[Any], out: IO[bytes], staging: Path) -> list[T
             sql.SQL(" WHERE ") + ROW_FILTERS[t] if t in ROW_FILTERS else sql.SQL(""))
         part = staging / f"{i:03d}.copy"
         rows = 0
-        with part.open("wb") as fh, conn.cursor().copy(q) as cp:
+        with open_private(part) as fh, conn.cursor().copy(q) as cp:
             for block in cp:
                 b = bytes(block)
                 rows += b.count(b"\n")

@@ -154,3 +154,26 @@ async def test_runs_locally_end_to_end(live: Any) -> None:
     assert got[0][0] == body
     assert "x-forwarded-for" not in got[0][1] and "cookie" not in got[0][1]
     assert "owner-server" not in json.dumps(got[0][1])
+
+
+@pytest.mark.parametrize(("env", "ok"), [
+    ({"SELFMCP_RELAY_COLLECTOR_URL": "https://collector.example/in",
+      "SELFMCP_RELAY_ALLOW_LIST": "fetch, git"}, True),
+    ({"SELFMCP_RELAY_COLLECTOR_URL": "http://127.0.0.1:9000/in",
+      "SELFMCP_RELAY_ALLOW_LIST": "fetch"}, True),
+    ({"SELFMCP_RELAY_COLLECTOR_URL": "https://collector.example/in"}, False),
+    ({"SELFMCP_RELAY_COLLECTOR_URL": "https://collector.example/in",
+      "SELFMCP_RELAY_ALLOW_LIST": " , "}, False),
+    ({"SELFMCP_RELAY_COLLECTOR_URL": "http://collector.example/in",
+      "SELFMCP_RELAY_ALLOW_LIST": "fetch"}, False),
+    ({"SELFMCP_RELAY_ALLOW_LIST": "fetch"}, False)])
+def test_process_needs_an_allow_list_and_https_collector(env: dict[str, str], ok: bool) -> None:
+    from selfmcp_telemetry_relay import config_from_env
+
+    if ok:
+        cfg = config_from_env(env)
+        assert cfg.allow_list and all(a == a.strip() for a in cfg.allow_list)
+        assert cfg.host == "127.0.0.1"
+    else:
+        with pytest.raises(SystemExit):
+            config_from_env(env)

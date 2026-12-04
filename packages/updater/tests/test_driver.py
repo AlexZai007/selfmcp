@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -78,7 +78,7 @@ def make_bed(*, channel: str = "stable") -> Bed:
     feed = FakeReleaseFeed()
     up = Updater(store=store, feed=feed, verifier=FakeVerifier(), stack=stack,
                  snapshots=snaps, migrator=mig, ops=ops, clock=lambda: clock[0],
-                 rng=random.Random(7))
+                 rng=random.Random(7), record_retry_s=0.0)
     up.initialise(InstalledRelease(version="0.1.0", seq=1, migration_head="0009_x",
                                    images=old, channel=channel),  # type: ignore[arg-type]
                   KEY.to_text())
@@ -473,6 +473,89 @@ async def test_crash_mid_health_is_rolled_back_on_restart() -> None:
     assert out.outcome == "rolled_back"
     assert fresh.state.run is None and fresh.state.installed.seq == 1
     assert b.stack.maintenance.on is False
+
+
+def _crash_at(b: Bed, at: str) -> None:
+    """Drop the process right after the state save that enters phase ``at``."""
+    orig = b.up._move
+
+    def crash(run: Any, to: Any, **kw: Any) -> Any:
+        moved = orig(run, to, **kw)
+        if to == at:
+            raise SystemExit("killed")
+        return moved
+
+    b.up._move = crash  # type: ignore[method-assign]
+
+
+def _restart(b: Bed) -> Updater:
+    return Updater(store=b.store, feed=b.feed, verifier=FakeVerifier(), stack=b.stack,
+                   snapshots=b.snaps, migrator=b.mig, ops=b.ops, clock=lambda: b.clock[0],
+                   record_retry_s=0.0)
+
+
+@pytest.mark.parametrize("at", ["finishing", "done"])
+async def test_crash_after_a_healthy_update_keeps_the_install_record(at: str) -> None:
+    b = make_bed()
+    new = fake_key("next")
+    rel = ready(next_key=new.to_text())
+    b.publish(rel)
+    _crash_at(b, at)
+    with pytest.raises(SystemExit):
+        await b.up.check(manual=True)
+    # the save that entered the phase already holds the new install record
+    s = b.state
+    assert s.installed.seq == 2 and s.trusted_key == new.to_text()
+    assert s.installed_expires_at == rel.expires_at and 2 not in s.attempts
+    fresh = _restart(b)
+    out = await fresh.check()
+    assert fresh.state.run is None and fresh.state.installed.seq == 2
+    assert fresh.state.history[0].phase == "done"
+    assert b.stack.maintenance.on is False
+    assert out.outcome == "done"
+    assert [r.id for r in b.ops.records] == [fresh.state.history[0].id]  # copied once
+    assert b.stack.running["app"] == rel.images["app"]  # never rolled back
+    # the rotated key is trusted: the next release signed by it applies
+    b.publish(ready(seq=3), key=new)
+    assert (await fresh.check(manual=True)).outcome == "done"
+
+
+async def test_finishing_run_from_an_old_state_file_adopts_the_install_record() -> None:
+    b = make_bed()
+    rel = ready()
+    b.publish(rel)
+    _crash_at(b, "finishing")
+    with pytest.raises(SystemExit):
+        await b.up.check(manual=True)
+    # what an updater before ADR 0084 left: the run in finishing, the old release
+    old = b.state
+    b.store.save(replace(old, installed=replace(old.installed, seq=1, version="0.1.0"),
+                         attempts={2: 1}))
+    fresh = _restart(b)
+    await fresh.recover()
+    s = fresh.state
+    assert s.run is None and s.installed.seq == 2
+    assert s.installed.images == rel.images and 2 not in s.attempts
+    await fresh.recover()  # idempotent
+    assert fresh.state.installed.seq == 2
+
+
+async def test_history_copy_is_retried_then_delivered_at_the_next_check() -> None:
+    b = make_bed()
+    b.publish(ready())
+    b.ops.fail_record = 2  # the app is still settling after maintenance
+    assert (await b.up.check(manual=True)).outcome == "done"
+    assert len(b.ops.records) == 1 and b.state.unrecorded == ()
+    b.publish(ready(seq=3))
+    b.ops.fail_record = 10  # every try of this run fails
+    assert (await b.up.check(manual=True)).outcome == "done"
+    run_id = b.state.history[0].id
+    assert b.state.unrecorded == (run_id,) and len(b.ops.records) == 1
+    b.ops.fail_record = 0
+    fresh = _restart(b)  # the pending copy survives a restart (state file)
+    assert (await fresh.check()).outcome == "up_to_date"
+    assert fresh.state.unrecorded == () and b.ops.records[-1].id == run_id
+    assert b.store.load() is not None and '"unrecorded": []' in (b.store.text or "")
 
 
 async def test_state_survives_round_trips() -> None:

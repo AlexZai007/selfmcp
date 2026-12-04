@@ -437,3 +437,50 @@ def test_incompatible_target_is_refused_before_any_file(dbs: tuple[str, str],
 
 
 ASIDE = service.ASIDE_DIR
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
+def test_staging_is_owner_only(dbs: tuple[str, str], tmp_path: Path,
+                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plain copies (database dump, notes bundle, keys) wait in staging until the archive
+    is sealed: the staging folder is 0700 and every file 0600 even under umask 0."""
+    from selfmcp_vaultd.crypto import new_recovery_phrase
+
+    a_url, b_url = dbs
+    phrase, a, b = new_recovery_phrase(), tmp_path / "a", tmp_path / "b"
+    _seed_source(a_url, a, phrase, "owner vault password")
+    _prep_target(b_url, b)
+    seen: dict[str, tuple[int, int]] = {}  # name -> (mode, expected)
+
+    def modes(root: Path) -> None:
+        for p in [root, *root.rglob("*")]:
+            seen[f"{root.name.split('-')[0]}:{p.relative_to(root).as_posix()}"] = (
+                p.stat().st_mode & 0o777, 0o700 if p == root else 0o600)
+            if p.is_dir() and p != root:
+                del seen[f"{root.name.split('-')[0]}:{p.relative_to(root).as_posix()}"]
+
+    real_slots, real_extract = service.archive.make_slots, service._extract
+
+    def slots(*args: Any, **kw: Any) -> Any:  # called once staging is complete
+        modes(next((a / "tmp").glob("export-*")))
+        return real_slots(*args, **kw)
+
+    def extract(src: Any, staging: Path) -> Any:
+        manifest = real_extract(src, staging)
+        modes(staging)
+        return manifest
+
+    monkeypatch.setattr(service.archive, "make_slots", slots)
+    monkeypatch.setattr(service, "_extract", extract)
+    old = os.umask(0)
+    try:
+        out = tmp_path / "m.selfmcp"
+        service.export_archive(_settings(a_url, a, "local"), out, phrase=phrase)
+        service.import_archive(_settings(b_url, b, "cloud"), out, phrase=phrase)
+    finally:
+        os.umask(old)
+    assert seen["export:."][0] == seen["import:."][0] == 0o700
+    assert any(k.startswith("export:db/") for k in seen)
+    assert any(k.startswith("import:") and k.endswith(".bundle") for k in seen)
+    bad = {k: oct(got) for k, (got, want) in seen.items() if got != want}
+    assert not bad, bad

@@ -18,13 +18,19 @@ Rules it enforces:
   expand-only or lands on another head) or after ``MAX_ATTEMPTS`` counted rollbacks;
   ``unmark`` clears it. A failed rollback leaves maintenance on for the owner;
 - the updater never redeploys its own container (``SELF_COMPONENT``): a new updater
-  digest is pinned and applied by the owner (``selfmcp-updater self-update``).
+  digest is pinned and applied by the owner (``selfmcp-updater self-update``);
+- once the health gate passes, the new install record (release, ``expires_at``, rotated
+  key, cleared attempts) is written in the same state save that enters ``finishing``, so a
+  crash after a healthy update never leaves the old release recorded (ADR 0084);
+- the ``update_run`` copy is retried, and a run not delivered is kept in ``unrecorded``
+  and sent again at the next check.
 
 Locking is the caller's (``FileUpdaterStore.lock``): one run at a time.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 import secrets
@@ -75,6 +81,7 @@ log = logging.getLogger(__name__)
 
 SELF_COMPONENT = "updater"
 ERROR_CHARS = 500
+RECORD_TRIES = 3  # ``record-update`` execs per finished run before it waits for a check
 
 Outcome = Literal["up_to_date", "unreachable", "rejected", "waiting", "done",
                   "rolled_back", "failed", "needs_owner", "not_initialised"]
@@ -120,12 +127,14 @@ class Updater:
                  stack: StackControl, snapshots: DbSnapshots, migrator: Migrator,
                  ops: AppOps, clock: Callable[[], datetime] = utcnow,
                  rng: random.Random | None = None,
-                 utc_offset: timedelta = timedelta(0)) -> None:
+                 utc_offset: timedelta = timedelta(0),
+                 record_retry_s: float = 2.0) -> None:
         self.store, self.feed, self.verifier = store, feed, verifier
         self.stack, self.snapshots, self.migrator, self.ops = stack, snapshots, migrator, ops
         self.clock = clock
         self.rng = rng or random.Random(secrets.randbits(64))  # noqa: S311 - a time, not a key
         self.utc_offset = utc_offset
+        self.record_retry_s = record_retry_s
         self._state: UpdaterState | None = None
         self.last_release: Release | None = None  # the last verified one (its changelog)
 
@@ -150,9 +159,11 @@ class Updater:
         check awaited the feed is never overwritten by an older copy."""
         return self._save(replace(self.state, **changes))  # type: ignore[arg-type]
 
-    def _move(self, run: UpdateRun, to: Phase, *, error: str | None = None) -> UpdateRun:
+    def _move(self, run: UpdateRun, to: Phase, *, error: str | None = None,
+              **state: object) -> UpdateRun:
+        """Advance ``run`` and save it together with ``state`` changes (one write)."""
         run = advance(run, to, self.clock(), error=error)
-        self._update(run=run)
+        self._update(run=run, **state)
         return run
 
     def initialise(self, installed: InstalledRelease, trusted_key: str, *,
@@ -186,6 +197,7 @@ class Updater:
     async def check(self, *, manual: bool = False) -> CheckOutcome:
         """Fetch, verify, decide; apply when the verdict is ``Apply``. ``manual`` is the
         owner's "update now": no window and no hold, the stable lag still holds."""
+        await self.deliver_records()
         state = self.state
         if state.run is not None:
             if state.run.phase == "failed":
@@ -303,20 +315,22 @@ class Updater:
             fault = isinstance(exc, StepFailed) and exc.release_fault
             return await self._finish(await self._rollback(
                 run, _err(exc), probe, release_fault=fault, migrated=migrated), probe)
-        run = self._move(run, "finishing")
-        try:
-            await self.stack.set_maintenance(Maintenance(on=False))
-        except Exception as exc:  # the new version is healthy; the flag is retried below
-            run = replace(run, error=f"maintenance off: {_err(exc)}")
-        run = self._move(run, "done")
+        # The new version is healthy: record it as installed in the same save that enters
+        # ``finishing``. A crash from here on only leaves maintenance to switch off
+        # (``recover``); the release, its expiry and a rotated key are never lost.
         ring = KeyRing(parse_public_key(state.trusted_key)).rotate(rel)
-        self._update(
-            trusted_key=ring.current.to_text(), run=run, last_reject=None,
+        run = self._move(
+            run, "finishing", trusted_key=ring.current.to_text(), last_reject=None,
             installed_expires_at=rel.expires_at,
             attempts={k: v for k, v in self.state.attempts.items() if k != rel.seq},
             installed=InstalledRelease(version=rel.version, seq=rel.seq,
                                        migration_head=rel.migration_head,
                                        images=dict(rel.images), channel=state.channel))
+        try:
+            await self.stack.set_maintenance(Maintenance(on=False))
+        except Exception as exc:  # the new version is healthy; the flag is retried below
+            run = replace(run, error=f"maintenance off: {_err(exc)}")
+        run = self._move(run, "done")
         return await self._finish(run, probe)
 
     # ------------------------------------------------------------------ rollback
@@ -390,12 +404,14 @@ class Updater:
                 await self.ops.cleanup_health(probe)
             except Exception:
                 log.warning("health grants not revoked (they expire in a day)")
-        try:
-            await self.ops.record(UpdateHistoryRow.of(run))
-        except Exception:
-            log.warning("update history row not written (the state file keeps it)")
+        recorded = await self._record(run)
+        st = self.state
+        if not recorded and run.id not in st.unrecorded:
+            st = replace(st, unrecorded=(*st.unrecorded, run.id))
         if run.phase in ("done", "rolled_back"):
-            self._save(self.state.finish_run())
+            st = st.finish_run()
+        if st is not self.state:
+            self._save(st)
         if run.phase == "done":
             return CheckOutcome("done", f"updated to {run.to_version}", run.to_seq, run)
         if run.phase == "rolled_back":
@@ -405,20 +421,65 @@ class Updater:
         return CheckOutcome("failed", f"update to {run.to_version} failed and the rollback "
                             f"did not finish: {run.error}", run.to_seq, run)
 
+    # ------------------------------------------------------------------ history copy
+    async def _record(self, run: UpdateRun, *, tries: int = RECORD_TRIES) -> bool:
+        """Copy a finished run into ``update_run``; the app may still be settling after
+        maintenance, so a failed exec is retried a few times."""
+        for n in range(tries):
+            try:
+                await self.ops.record(UpdateHistoryRow.of(run))
+                return True
+            except Exception:
+                if n + 1 < tries:
+                    await asyncio.sleep(self.record_retry_s * (n + 1))
+        log.warning("update history row not written; retried at the next check")
+        return False
+
+    async def deliver_records(self) -> int:
+        """Send the history rows a past run could not deliver (one try each); returns how
+        many are still waiting. Ids no longer in the state file are dropped."""
+        st = self.state
+        if not st.unrecorded:
+            return 0
+        runs = {r.id: r for r in (st.run, *st.history)
+                if r is not None and r.phase in TERMINAL}
+        left = tuple([i for i in st.unrecorded if i in runs
+                      and not await self._record(runs[i], tries=1)])
+        if left != self.state.unrecorded:
+            self._update(unrecorded=left)
+        return len(left)
+
     # ------------------------------------------------------------------ after a crash
     async def recover(self) -> CheckOutcome:
         """A run left unfinished (the updater restarted mid-update): finish ``finishing``,
         roll back everything else. A ``failed`` run waits for ``resume``."""
         run = self.state.run
+        if run is not None and run.phase in ("done", "rolled_back"):
+            return await self._finish(run, None)  # stopped before archiving: copy + archive
         if run is None or run.phase in TERMINAL:
-            if run is not None and run.phase != "failed":
-                self._save(self.state.finish_run())
             return CheckOutcome("up_to_date", "nothing to recover")
         if run.phase == "finishing":
+            self._adopt_installed(run)
             await self.stack.set_maintenance(Maintenance(on=False))
             return await self._finish(self._move(run, "done"), None)
         error = run.error or f"the updater stopped during {run.phase}"
         return await self._finish(await self._rollback(run, error, None), None)
+
+    def _adopt_installed(self, run: UpdateRun) -> None:
+        """Idempotent: a ``finishing`` run whose install record is missing (a state file
+        written before ADR 0084) records the run's target as installed. Its expiry and a
+        rotated key are not in the run; the next check of re-signed metadata sets the
+        expiry again."""
+        s = self.state
+        if s.installed.seq == run.to_seq:
+            return
+        log.warning("finishing run without its install record; taking it from the run")
+        self._update(
+            installed=InstalledRelease(version=run.to_version, seq=run.to_seq,
+                                       migration_head=run.to_head,
+                                       images=dict(run.to_images), channel=s.channel),
+            installed_expires_at=None, last_reject=None,
+            attempts={k: v for k, v in s.attempts.items() if k != run.to_seq})
 
     async def resume(self) -> CheckOutcome:
         """Owner command after a failed rollback: try the rollback again."""

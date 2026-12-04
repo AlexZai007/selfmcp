@@ -3,7 +3,10 @@
 Purpose: the updater container (ARCH §14.1, §14.2): checks signed `release.json` daily,
 applies it in maintenance mode (snapshot → pull → expand-only migrate → up → health gate),
 rolls back without a DB restore (only a half-applied migration is restored, ADR 0081);
-nightly restic backups (`backup/`, ADR 0078). Never updates itself. Decisions: ADR 0074, 0076, 0081.
+nightly restic backups (`backup/`, ADR 0078). Never updates itself. A healthy update is
+recorded as installed in the same state save that enters `finishing` (crash-safe); a
+history copy the app did not take is retried at the next check. Decisions: ADR 0074,
+0076, 0081, 0084.
 
 Interface:
 - `driver.Updater` — check/apply/rollback/recover over the ADR 0074 ports.

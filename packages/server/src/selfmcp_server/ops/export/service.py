@@ -213,7 +213,9 @@ def export_archive(settings: Settings, out: Path, *, phrase: str, password: str 
     data = settings.data_dir
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     staging = data / TMP_DIR / f"export-{stamp}-{os.getpid()}"
-    staging.mkdir(parents=True, exist_ok=False)
+    # plain copies of the database and keys sit here until the archive is sealed:
+    # owner-only folder (0700) and files (0600), whatever the umask (ADR 0084)
+    dbcopy.private_dir(staging)
     try:
         with psycopg.connect(conninfo or settings.libpq_conninfo()) as conn:
             conn.read_only = True  # one snapshot for every table (REPEATABLE READ)
@@ -224,7 +226,7 @@ def export_archive(settings: Settings, out: Path, *, phrase: str, password: str 
             with conn.transaction():
                 head = dbcopy.current_head(conn)
                 (staging / "db").mkdir()
-                with (staging / "db" / "data.dump").open("wb") as fh:
+                with dbcopy.open_private(staging / "db" / "data.dump") as fh:
                     tables = dbcopy.dump(conn, fh, staging)
                 devices = conn.execute("SELECT count(*) FROM device").fetchone()
                 saved = conn.execute("SELECT path FROM file WHERE saved").fetchall()
@@ -235,6 +237,7 @@ def export_archive(settings: Settings, out: Path, *, phrase: str, password: str 
         if not (repo / ".git").exists():
             raise BundleError(f"no notes repository at {repo}")
         _git(repo, "bundle", "create", str(staging / "notes.bundle"), "--all")
+        os.chmod(staging / "notes.bundle", 0o600)
         members.append(_Member(SECTION_PATHS["notes"], staging / "notes.bundle", "notes"))
         # files the owner marked saved
         for (rel,) in saved:
@@ -257,7 +260,8 @@ def export_archive(settings: Settings, out: Path, *, phrase: str, password: str 
         wrapped = b""
         if has_vault:
             wrapped = _fresh_wrapped_keys(settings)
-        sk.write_bytes(wrapped)
+        with dbcopy.open_private(sk) as fh:
+            fh.write(wrapped)
         members.append(_Member(SECTION_PATHS["server_key"], sk, "server_key"))
         if not has_vault:
             for key in APP_KEY_FILES:
@@ -267,7 +271,9 @@ def export_archive(settings: Settings, out: Path, *, phrase: str, password: str 
         # the owner's statistics choice (ADR 0080 #7): the new server's wizard never
         # asks again once the owner exists, so the answer travels
         st = staging / SECTION_PATHS["settings"]
-        st.write_text(json.dumps({"statistics": _statistics_choice(data)}, sort_keys=True))
+        with dbcopy.open_private(st) as fh:
+            fh.write(json.dumps({"statistics": _statistics_choice(data)},
+                                sort_keys=True).encode())
         members.append(_Member(SECTION_PATHS["settings"], st, "settings"))
         if len(members) > MAX_MEMBERS:
             raise BundleError("too many files to export")
@@ -377,7 +383,7 @@ def _extract(src: IO[bytes], staging: Path) -> ExportManifest:
                 continue
             dest = staging / ti.name
             if kind == "dir":
-                dest.mkdir(parents=True, exist_ok=True)
+                dest.mkdir(parents=True, exist_ok=True)  # under the 0700 staging root
                 continue
             entry = next((e for e in manifest.entries if e.path == ti.name), None)
             if entry is None or ti.name in seen or entry.size != ti.size:
@@ -387,7 +393,7 @@ def _extract(src: IO[bytes], staging: Path) -> ExportManifest:
             fh = tar.extractfile(ti)
             assert fh is not None
             h = hashlib.sha256()
-            with dest.open("wb") as out:
+            with dbcopy.open_private(dest) as out:
                 while block := fh.read(1024 * 1024):
                     h.update(block)
                     out.write(block)
@@ -535,7 +541,7 @@ def import_archive(settings: Settings, src_path: Path, *, phrase: str | None = N
                     f"the archive is from a newer release ({header.app_version}, "
                     f"{header.migration_head}); update this server first")
             data_key = archive.open_slots(header, phrase=phrase, password=password)
-            staging.mkdir(parents=True, exist_ok=False)
+            dbcopy.private_dir(staging)
             reader = archive.ArchiveReader(fh, header, data_key)
             manifest = _extract(reader, staging)  # type: ignore[arg-type]
             reader.drain()

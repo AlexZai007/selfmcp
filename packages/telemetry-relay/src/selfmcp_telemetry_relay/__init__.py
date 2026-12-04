@@ -12,8 +12,9 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-from collections.abc import AsyncIterator, Sequence
-from typing import Any
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 from starlette.applications import Starlette
@@ -30,7 +31,7 @@ from selfmcp_core.contracts.stats import (
 )
 
 __version__ = "0.1.0.dev0"
-__all__ = ["create_app", "main"]
+__all__ = ["RelayConfig", "config_from_env", "create_app", "main"]
 
 log = logging.getLogger("selfmcp_telemetry_relay")
 COLLECTOR_ENV = "SELFMCP_RELAY_COLLECTOR_URL"
@@ -92,17 +93,38 @@ def create_app(collector_url: str, *, allow_list: Sequence[str] | None = None,
                      lifespan=lifespan)
 
 
+@dataclass(frozen=True)
+class RelayConfig:
+    collector_url: str
+    allow_list: tuple[str, ...]
+    host: str
+    port: int
+
+
+def config_from_env(env: Mapping[str, str]) -> RelayConfig:
+    """The process settings; refuses to start without the catalog allow-list (an empty or
+    missing one would let any catalog id through, ADR 0084) or with a collector that is
+    not https (plain http only to a loopback collector)."""
+    collector = env.get(COLLECTOR_ENV, "").strip()
+    if not collector:
+        raise SystemExit(f"set {COLLECTOR_ENV}")
+    u = urlsplit(collector)
+    loopback = u.hostname in ("127.0.0.1", "::1", "localhost")
+    if not u.hostname or not (u.scheme == "https" or (u.scheme == "http" and loopback)):
+        raise SystemExit(f"{COLLECTOR_ENV} must be an https URL (http only on loopback)")
+    allow = tuple(a.strip() for a in env.get(ALLOW_LIST_ENV, "").split(",") if a.strip())
+    if not allow:
+        raise SystemExit(f"set {ALLOW_LIST_ENV} (comma-separated catalog ids, TELEMETRY.md)")
+    return RelayConfig(collector_url=collector, allow_list=allow,
+                       host=env.get("SELFMCP_RELAY_HOST", "127.0.0.1"),
+                       port=int(env.get("SELFMCP_RELAY_PORT", "8090")))
+
+
 def main() -> None:  # pragma: no cover - process entry
     import uvicorn
 
-    collector = os.environ.get(COLLECTOR_ENV)
-    if not collector:
-        raise SystemExit(f"set {COLLECTOR_ENV}")
-    allow = os.environ.get(ALLOW_LIST_ENV)
-    app = create_app(collector, allow_list=[a for a in allow.split(",") if a]
-                     if allow else None)
-    kw: dict[str, Any] = {"host": os.environ.get("SELFMCP_RELAY_HOST", "127.0.0.1"),
-                          "port": int(os.environ.get("SELFMCP_RELAY_PORT", "8090"))}
+    cfg = config_from_env(os.environ)
+    app = create_app(cfg.collector_url, allow_list=cfg.allow_list)
     # no access log and no proxy headers: the client address is never read or written
-    uvicorn.run(app, access_log=False, proxy_headers=False, server_header=False,
-                date_header=False, log_config=None, **kw)
+    uvicorn.run(app, host=cfg.host, port=cfg.port, access_log=False, proxy_headers=False,
+                server_header=False, date_header=False, log_config=None)

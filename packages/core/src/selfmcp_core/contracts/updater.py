@@ -266,6 +266,9 @@ class UpdaterState:
     attempts: Mapping[int, int] = field(default_factory=dict)  # seq -> counted rollbacks
     installed_expires_at: datetime | None = None  # of the newest verified installed seq
     last_verified_at: datetime | None = None  # last fetch that verified and was fresh
+    # finished runs whose ``update_run`` copy (``AppOps.record``) has not been delivered
+    # yet; retried at each check (the app upserts by run id, so a re-send is harmless)
+    unrecorded: tuple[str, ...] = ()
 
     def frozen(self, now: datetime) -> bool:
         """Metadata is stale: the installed release's ``expires_at`` passed and no fresh
@@ -296,7 +299,8 @@ class UpdaterState:
             "history": [r.to_json() for r in self.history],
             "attempts": {str(k): v for k, v in sorted(self.attempts.items())},
             "installed_expires_at": _iso(self.installed_expires_at),
-            "last_verified_at": _iso(self.last_verified_at)}
+            "last_verified_at": _iso(self.last_verified_at),
+            "unrecorded": list(self.unrecorded)}
 
     def dumps(self) -> str:
         return json.dumps(self.to_json(), sort_keys=True, indent=1)
@@ -329,7 +333,8 @@ class UpdaterState:
             history=tuple(UpdateRun.from_json(r) for r in d.get("history", ())),
             attempts={int(k): int(v) for k, v in (d.get("attempts") or {}).items()},
             installed_expires_at=datetime.fromisoformat(ie) if ie else None,
-            last_verified_at=datetime.fromisoformat(lv) if lv else None)
+            last_verified_at=datetime.fromisoformat(lv) if lv else None,
+            unrecorded=tuple(str(x) for x in d.get("unrecorded") or ()))
 
 
 # ------------------------------------------------------------------ ports the driver uses
