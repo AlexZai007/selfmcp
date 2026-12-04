@@ -94,7 +94,7 @@ by `selfmcp_vault`, vaultd logs `exclusive: True`.
 | `make e2e-install FIXTURE=macos` (own bed `selfmcp-e2einstall-m5close`, net 10.236.0, own image tags) | flow 144 passed / 2 skipped; fresh fake VPS 12 passed / 1 skipped (the Local test, run by its own target) |
 | `make e2e-install-local` (Docker Desktop on macOS, project `selfmcp-e2elocal-<run id>`) | 1 passed: whole install against the real `/setup/api`, vaultd on its own role, `exclusive: True` |
 | `make fakevps-e2e` (own bed `selfmcp-fakevps-m5close`, own ports and state) | 15 passed, 323 s: no regression |
-| gitleaks v8.30.1 `git` over full history | see the commit after this one |
+| gitleaks v8.30.1 `git` over full history (after commit bf78a6f) | no leaks, 42 commits |
 
 Met on the way, not in M5 code: `packages/core/tests/test_db_integration.py::
 test_catalog_state_seeded_and_procrastinate_present` fails when run *after*
