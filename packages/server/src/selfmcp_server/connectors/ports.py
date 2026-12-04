@@ -55,7 +55,10 @@ class Inferred(Protocol):
 class Infer(Protocol):
     """Offline inference: parsing + curated catalog + cached registry snapshot only."""
 
-    def __call__(self, text: str, channel: InputChannel, /) -> Sequence[Inferred]: ...
+    def __call__(self, text: str, channel: InputChannel, /, *,
+                 placement: Literal["auto", "server"] = "auto") -> Sequence[Inferred]:
+        """``placement="server"``: the owner moves a local MCP to the server (ADR 0085)."""
+        ...
 
 
 class ParseManifest(Protocol):

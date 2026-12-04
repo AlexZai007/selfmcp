@@ -1,0 +1,72 @@
+# Placement signals (ADR 0083, ADR 0085): what says an MCP from a client config drives the
+# owner's own computer and should stay in that client. Read by
+# `selfmcp_core.connectors.placement`; the code holds no package names.
+#
+# Score = name parts + options + description words (capped). At `threshold` or above the
+# default is "keep on this computer"; the owner can still choose "move to the server"
+# unless the entry cannot run there (local paths, own scripts, loopback URLs).
+# A curated catalog entry decides by its own `placement`; the manifests in this folder are
+# known local-only packages (`placement: device`).
+schema: selfmcp.placement-signals/v1
+threshold: 2
+# Package name parts (split on / @ . _ -; a part may span several, e.g. chrome-devtools).
+name_parts:
+  playwright: 2
+  puppeteer: 2
+  selenium: 2
+  browser: 2
+  browsermcp: 2
+  chrome-devtools: 2
+  blender: 2
+  figma-desktop: 2
+  safari: 2
+  applescript: 2
+  osascript: 2
+  jxa: 2
+  macos: 2
+  mac-automation: 2
+  automator: 2
+  computer-use: 2
+  computer-control: 2
+  desktop-commander: 2
+  desktop-automation: 2
+  screen-capture: 2
+# Name parts of packages that also run without a screen: `server_options` count only for
+# these (or for a name with no hit); desktop and OS automation ignore them.
+headless_parts:
+  - playwright
+  - puppeteer
+  - selenium
+  - browser
+  - browsermcp
+  - chrome-devtools
+# Options in the entry's arguments (`--flag` or `--flag=value`).
+device_options:
+  --browser: 2
+  --user-data-dir: 2
+  --extension: 2
+  --cdp-endpoint: 2
+  --executable-path: 2
+  --profile: 1
+  --headed: 1
+# Options that say the same package also runs fine without this computer's screen.
+server_options:
+  --headless: 1
+  --isolated: 1
+# Words in the package's description or tool descriptions. At most `description_cap`,
+# which must stay below `threshold`: a description only confirms another signal.
+description_words:
+  browser: 1
+  desktop: 1
+  local app: 1
+  desktop app: 1
+  screen: 1
+  screenshot: 1
+  mouse: 1
+  keyboard: 1
+  clipboard: 1
+  applescript: 1
+  finder: 1
+  your computer: 1
+  this computer: 1
+description_cap: 1

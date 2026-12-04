@@ -10,6 +10,12 @@ Every ``mcp_entry`` finding runs through ``infer_entry`` (owner channel, offline
 | ``device_capability`` | recorded as a ``local_mcps`` device fact | kept |
 | ``unsupported`` / ``rejected`` | reported | kept |
 
+Placement (ADR 0085): every entry carries inference's advice (default ``device`` or
+``server``, the reason, whether it can run on a server at all). The owner's choice per item
+key (``placement``) overrides it: ``server`` re-runs inference with ``placement="server"``
+(a draft unless the entry cannot run on a server), ``device`` keeps a would-be draft in the
+client as a device capability.
+
 Duplicates: two entries with the same source (catalog id, package, image, or remote URL
 without query) are one draft, but only when the later entry brings no secret the first one
 lacks or holds differently; otherwise the later entry is its own draft (nothing is lost).
@@ -36,6 +42,7 @@ from pydantic import SecretStr
 from selfmcp_core.connectors.infer import EMPTY_CATALOG, InferCatalog, Inference, Outcome
 from selfmcp_core.connectors.secretscan import is_secret, secret_value_reason, split_url
 from selfmcp_core.contracts.devices import safe_fact_value
+from selfmcp_core.contracts.types import Placement
 from selfmcp_installer.contracts.findings import Finding, infer_entry
 from selfmcp_installer.contracts.types import ClientId
 from selfmcp_installer.migrate.unwrap import unwrap_cmd
@@ -75,6 +82,19 @@ class MigrationItem:
     project: str | None = None
     reason: str | None = None
     secrets: tuple[PlannedSecret, ...] = field(default=(), repr=False)
+    placement: Mapping[str, Any] | None = None  # PlacementAdvice.public()
+    chosen: Placement | None = None  # the owner's choice, if any
+
+    @property
+    def movable(self) -> bool:
+        """Could run on the server (the owner may choose "move to the server")."""
+        return bool(self.placement and self.placement.get("movable"))
+
+    @property
+    def default_placement(self) -> Placement:
+        if self.placement and self.placement.get("default") in ("device", "server"):
+            return self.placement["default"]  # type: ignore[no-any-return]
+        return "device" if self.action == "device_capability" else "server"
 
     @property
     def kept(self) -> bool:
@@ -89,7 +109,9 @@ class MigrationItem:
                 "catalog_id": self.catalog_id, "duplicate_of": self.duplicate_of,
                 "superseded_by": self.superseded_by, "unwrapped": self.unwrapped,
                 "kept": self.kept, "reason": self.reason,
-                "secret_slots": sorted(s.slot for s in self.secrets)}
+                "secret_slots": sorted(s.slot for s in self.secrets),
+                "placement": None if self.placement is None else dict(self.placement),
+                "chosen": self.chosen}
 
 
 @dataclass(frozen=True)
@@ -254,8 +276,18 @@ def _same_or_subset(dup: Mapping[str, str], primary: Mapping[str, str]) -> bool:
 
 # ------------------------------------------------------------------ planner
 
+def item_key(payload: Mapping[str, Any]) -> str:
+    project = payload.get("project")
+    return (f"{payload['client']}/project:{project}/{payload['name']}" if project is not None
+            else f"{payload['client']}/{payload['name']}")
+
+
+KEPT_BY_OWNER = "kept on this computer by your choice; it stays in the client"
+
+
 def plan_migration(findings: Sequence[Finding],
-                   catalog: InferCatalog = EMPTY_CATALOG) -> MigrationPlan:
+                   catalog: InferCatalog = EMPTY_CATALOG,
+                   placement: Mapping[str, Placement] | None = None) -> MigrationPlan:
     items: list[MigrationItem] = []
     drafts: list[DraftPlan] = []
     by_source: dict[str, tuple[int, Mapping[str, str]]] = {}  # key -> (draft index, values)
@@ -268,22 +300,36 @@ def plan_migration(findings: Sequence[Finding],
         p = f.payload
         project = p.get("project")
         client: ClientId = p["client"]
-        key = (f"{client}/project:{project}/{p['name']}" if project is not None
-               else f"{client}/{p['name']}")
-        inf = infer_entry(f, catalog, existing_ids=tuple(ids)).single
+        key = item_key(p)
+        chosen = (placement or {}).get(key) if project is None else None
+        pref: Literal["auto", "server"] = "server" if chosen == "server" else "auto"
+        inf = infer_entry(f, catalog, existing_ids=tuple(ids), placement=pref).single
         unwrapped = False
         if inf.outcome == "rejected":
             body, changed = unwrap_cmd(p["entry"])
             if changed:
                 f2 = Finding("mcp_entry", f.source_path, f.os, {**p, "entry": body},
                              f.sensitivity)
-                inf = infer_entry(f2, catalog, existing_ids=tuple(ids)).single
+                inf = infer_entry(f2, catalog, existing_ids=tuple(ids),
+                                  placement=pref).single
                 unwrapped = True
+        advice = inf.placement.public() if inf.placement is not None else None
         base: dict[str, Any] = dict(
             key=key, client=client, scope=p["scope"], name=p["name"],
             config_path=f.source_path, config_source=str(p.get("config_source", "")),
             outcome=inf.outcome, inference=inf.public(), catalog_id=inf.catalog_id,
-            unwrapped=unwrapped, project=project, reason=inf.reason)
+            unwrapped=unwrapped, project=project, reason=inf.reason, placement=advice,
+            chosen=chosen)
+        if chosen == "device" and inf.outcome == "draft":
+            # the owner keeps a would-be server draft in the client (ADR 0085)
+            fn = fact_name(p["name"])
+            if fn and fn not in local:
+                local.append(fn)
+            items.append(MigrationItem(**{**base, "outcome": "device_capability",
+                                          "reason": KEPT_BY_OWNER,
+                                          "placement": {**(advice or {}), "movable": True}},
+                                       action="device_capability"))
+            continue
         if inf.outcome == "draft" and inf.draft is not None:
             values = dict(inf.owner_values)
             skey = source_key(inf)

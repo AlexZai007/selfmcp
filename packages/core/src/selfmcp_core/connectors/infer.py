@@ -16,6 +16,7 @@ into new vault items before the draft is stored. Values never appear in ``draft`
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import shlex
@@ -29,6 +30,14 @@ from selfmcp_core.connectors import _text as T
 from selfmcp_core.connectors.dockeropts import DockerOptionRejected, parse_docker_run
 from selfmcp_core.connectors.draft import Confidence, DraftBuilder
 from selfmcp_core.connectors.manifest import Manifest, ManifestInvalid
+from selfmcp_core.connectors.placement import (
+    SERVER_PLAIN,
+    DeviceSignals,
+    PlacementAdvice,
+    advise,
+    catalog_device,
+    fixed_device,
+)
 from selfmcp_core.connectors.secretscan import (
     header_line,
     secret_name,
@@ -40,6 +49,7 @@ from selfmcp_core.connectors.supersedes import SupersedeMatch, SupersedesIndex
 from selfmcp_core.contracts.scaffold import M4_LAUNCHERS
 from selfmcp_core.contracts.types import InputChannel
 
+PlacementPref = Literal["auto", "server"]
 Outcome = Literal["draft", "device_capability", "superseded", "unsupported", "rejected"]
 Detected = Literal["remote", "npm", "pypi", "oci", "git", "registry", "connection_string",
                    "unknown"]
@@ -54,6 +64,49 @@ LATER = {"yarn": "dlx"}  # recognised, not runnable (not in the closed grammar)
 GIT_HOSTS = frozenset({"github.com", "gitlab.com"})
 _REGISTRY_NAME = re.compile(r"^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+/[a-zA-Z0-9._-]+$")
 _LOCAL_PATH = re.compile(r"^(?:~|\.{1,2}/|/|[A-Za-z]:[\\/]|\\\\)")
+
+
+def _loopback(host: str) -> bool:
+    """This computer's own address: localhost, *.localhost, 127.0.0.0/8 (also short forms
+    such as ``127.1``), ``0.0.0.0``, ``::1`` and ``::``."""
+    h = host.strip().strip("[]").rstrip(".").lower()
+    if not h:
+        return False
+    if h == "localhost" or h.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        # 127.1, 127.0.1 (short inet_aton forms that clients still resolve)
+        return re.fullmatch(r"127(?:\.\d{1,3}){0,2}", h) is not None
+    return ip.is_loopback or ip.is_unspecified
+
+
+def _url_host(value: str) -> str:
+    if "://" not in value:
+        return ""
+    try:
+        return urlsplit(value).hostname or ""
+    except ValueError:
+        return ""
+
+
+def _arg_values(args: Sequence[str]) -> list[str]:
+    """Each argument and, for ``--flag=value``, the value too."""
+    out: list[str] = []
+    for a in args:
+        out.append(a)
+        if a.startswith("-") and "=" in a:
+            out.append(a.partition("=")[2])
+    return out
+
+
+def _local_arg(args: Sequence[str]) -> bool:
+    return any(_LOCAL_PATH.match(v) for v in _arg_values(args))
+
+
+def _loopback_arg(args: Sequence[str]) -> bool:
+    return any(_loopback(_url_host(v)) for v in _arg_values(args))
 _PYPI_SPEC = re.compile(
     r"^([A-Za-z0-9._-]+)(?:\[[A-Za-z0-9,._-]+\])?(?:(?:==|@)([A-Za-z0-9.+!_-]+))?$")
 # Database / broker addresses: the owner pasted what a connector *connects to*, not a
@@ -77,11 +130,15 @@ _AFFIXES = re.compile(r"^(?:mcp-server-|server-|mcp-)|(?:-mcp-server|-mcp|-serve
 @dataclass(frozen=True)
 class InferCatalog:
     """Offline data the caller has: curated manifests (with their catalog ids), the cached
-    official-registry snapshot (``server.json`` docs) and installed manifests."""
+    official-registry snapshot (``server.json`` docs), installed manifests, and the
+    local-only data of ``catalog/local-only`` (known ``placement: device`` manifests and
+    the placement signals, ADR 0085)."""
 
     curated: Sequence[Manifest] = ()
     snapshot: Sequence[Mapping[str, Any]] = ()
     installed: Sequence[Manifest] = ()
+    local_only: Sequence[Manifest] = ()
+    signals: DeviceSignals | None = None
 
 
 EMPTY_CATALOG = InferCatalog()
@@ -112,6 +169,8 @@ class Inference:
     # ``server.json`` ``_meta`` fields kept out of the draft; the review screen applies the
     # ones the owner accepts (``serverjson.apply_meta_proposals``)
     proposals: Mapping[str, Any] = field(default_factory=dict)
+    # where it should run by default and why (ADR 0085); None for non-entries
+    placement: PlacementAdvice | None = None
 
     @property
     def draft(self) -> dict[str, Any] | None:
@@ -126,6 +185,7 @@ class Inference:
             "superseded_by": None if self.superseded_by is None else self.superseded_by.__dict__,
             "catalog_id": self.catalog_id, "review_probes": list(self.review_probes),
             "notes": list(self.notes), "proposals": dict(self.proposals),
+            "placement": None if self.placement is None else self.placement.public(),
         }
 
 
@@ -143,8 +203,10 @@ class InferResult:
 
 class _Ctx:
     def __init__(self, channel: InputChannel, catalog: InferCatalog, origin: str | None,
-                 existing_ids: Collection[str]) -> None:
+                 existing_ids: Collection[str], prefer: PlacementPref = "auto") -> None:
         self.channel = channel
+        self.prefer = prefer
+        self.hints: tuple[str, ...] = ()  # descriptions of the entry being inferred
         self.catalog = catalog
         self.origin = "model channel" if channel == "model" else (origin or "panel paste")
         self.existing = set(existing_ids)
@@ -185,6 +247,8 @@ def redact(text: str) -> str:
 
 def _fail(outcome: Outcome, detected: Detected, reason: str, name: str | None = None,
           **kw: Any) -> Inference:
+    if outcome == "device_capability" and "placement" not in kw:
+        kw["placement"] = fixed_device(reason)  # cannot run on the server at all
     return Inference(outcome=outcome, detected_as=detected, reason=redact(reason), name=name,
                      **kw)
 
@@ -243,6 +307,24 @@ def _curated(ctx: _Ctx, kind: str, ident: str) -> Manifest | None:
     return None
 
 
+def _local_only(ctx: _Ctx, kind: str, ident: str) -> Manifest | None:
+    """A known local-only package (``catalog/local-only``, ``placement: device``)."""
+    from selfmcp_core.connectors.supersedes import normalize
+    want = normalize(kind, ident)
+    for m in ctx.catalog.local_only:
+        si = _source_ident(m)
+        if si and si[0] == kind and normalize(kind, si[1]) == want:
+            return m
+    return None
+
+
+def _placed(inf: Inference, advice: PlacementAdvice) -> Inference:
+    """A server draft keeps the advice that let it go to the server (ADR 0085)."""
+    if inf.outcome == "draft" and inf.placement is None:
+        return replace(inf, placement=advice)
+    return inf
+
+
 def _snapshot(ctx: _Ctx, kind: str, ident: str) -> Mapping[str, Any] | None:
     from selfmcp_core.connectors.supersedes import normalize
     want = normalize(kind, ident)
@@ -276,7 +358,8 @@ def _from_known(ctx: _Ctx, kind: Detected, ident: str, name: str | None,
         conf: dict[str, Confidence] = {"source": "known"}
         if m.placement == "device":
             return Inference("device_capability", kind, name=name, catalog_id=m.id,
-                             reason="runs on the device next to the client (local-only)")
+                             reason="runs on the device next to the client (local-only)",
+                             placement=catalog_device(m.title))
     else:
         doc = _snapshot(ctx, kind, ident)
         if doc is None:
@@ -406,13 +489,29 @@ def _package(ctx: _Ctx, kind: Literal["npm", "pypi"], spec: str, args: Sequence[
         ok = pm is not None and bool(T.PYPI_NAME.match(ident))
     if not ok:
         return _fail("rejected", kind, f"not a valid {kind} package name", name)
-    if any(_LOCAL_PATH.match(a) for a in args):
+    if _local_arg(args):
         return _fail("device_capability", kind,
                      "uses local paths on this device; it stays in the client", name)
+    if _loopback_arg(args):
+        return _fail("device_capability", kind,
+                     "connects to a program on this computer; it stays in the client", name)
+    advice = SERVER_PLAIN
+    if _curated(ctx, kind, ident) is None:  # a curated entry decides by its own placement
+        local = _local_only(ctx, kind, ident)
+        if local is not None:  # known local-only package (catalog/local-only)
+            return Inference("device_capability", kind, name=name, catalog_id=local.id,
+                             reason=f"{local.title} works with this computer; it stays in "
+                                    "the client", placement=catalog_device(local.title))
+        doc = _snapshot(ctx, kind, ident)
+        descriptions = [*ctx.hints, *([str(doc.get("description") or "")] if doc else [])]
+        advice = advise(ctx.catalog.signals, ident, args, descriptions)
+        if advice.default == "device" and ctx.prefer == "auto":
+            return _fail("device_capability", kind, "controls a browser, app or the desktop "
+                         "of this computer; it stays in the client", name, placement=advice)
     lookup_probe = f"{kind} metadata for {ident} (mcpName, bin)"
     known = _from_known(ctx, kind, ident, name, env, {}, (lookup_probe,))
     if known is not None:
-        return known
+        return _placed(known, advice)
     b = DraftBuilder(id=_id(ctx, ident), title=ident,
                      description=f"Imported from a pasted {kind} package; not reviewed.")
     b.source = {"kind": kind, "identifier": ident}
@@ -428,7 +527,7 @@ def _package(ctx: _Ctx, kind: Literal["npm", "pypi"], spec: str, args: Sequence[
     if env_out:
         ep["env"] = env_out
     b.entrypoint = ep
-    return _done(ctx, b, sec, kind, name, (lookup_probe,), notes)
+    return _placed(_done(ctx, b, sec, kind, name, (lookup_probe,), notes), advice)
 
 
 def _docker(ctx: _Ctx, argv: Sequence[str], env: Mapping[str, str],
@@ -534,7 +633,8 @@ def _registry(ctx: _Ctx, rname: str, name: str | None) -> Inference:
         if m.registry_name == rname:
             if m.placement == "device":
                 return Inference("device_capability", "registry", name=name, catalog_id=m.id,
-                                 reason="runs on the device next to the client (local-only)")
+                                 reason="runs on the device next to the client (local-only)",
+                                 placement=catalog_device(m.title))
             return Inference("draft", "registry", name=name, manifest=m, catalog_id=m.id,
                              confidence={"source": "known"})
     for doc in ctx.catalog.snapshot:
@@ -614,7 +714,7 @@ def _command(ctx: _Ctx, argv: list[str], env: Mapping[str, str],
         return _fail("unsupported", "unknown",
                      f"{base} {LATER[base]} is not a supported launcher", name)
     if base in INTERPRETERS:
-        if any(_LOCAL_PATH.match(a) or a.endswith((".js", ".py", ".ts", ".mjs")) for a in rest):
+        if _local_arg(rest) or any(a.endswith((".js", ".py", ".ts", ".mjs")) for a in rest):
             return _fail("device_capability", "unknown",
                          "runs a local program; it stays on this device", name)
         return _fail("unsupported", "unknown", f"{_cmd(base)}: not a supported launcher", name)
@@ -670,12 +770,25 @@ def _bare(ctx: _Ctx, word: str, name: str | None) -> Inference:
 
 def _entry(ctx: _Ctx, name: str | None, e: Mapping[str, Any]) -> Inference:
     """One client-config entry (Claude/Cursor JSON or Codex TOML table)."""
+    desc = e.get("description")
+    ctx.hints = (str(desc)[:2000],) if isinstance(desc, str) and desc.strip() else ()
+    try:
+        return _placed(_entry_inner(ctx, name, e), SERVER_PLAIN)
+    finally:
+        ctx.hints = ()
+
+
+def _entry_inner(ctx: _Ctx, name: str | None, e: Mapping[str, Any]) -> Inference:
     env = {str(k): str(v) for k, v in (e.get("env") or {}).items()}
     headers = {str(k): str(v) for k, v in (e.get("headers") or e.get("http_headers")
                                             or {}).items()}
     if e.get("bearer_token_env_var"):
         headers.setdefault("Authorization", "Bearer ")
     url = e.get("url") or e.get("serverUrl")
+    if url and _loopback(_url_host(str(url))):
+        # a server on this computer (e.g. a desktop app's own MCP endpoint, ADR 0083)
+        return _fail("device_capability", "remote",
+                     "a server running on this computer; it stays in the client", name)
     if url:
         t = str(e.get("type") or e.get("transport") or "")
         transport = "sse" if t == "sse" else None
@@ -759,13 +872,27 @@ def _connection_string(text: str) -> bool:
 
 
 def infer(text: str, channel: InputChannel, *, catalog: InferCatalog = EMPTY_CATALOG,
-          origin: str | None = None, existing_ids: Collection[str] = ()) -> InferResult:
+          origin: str | None = None, existing_ids: Collection[str] = (),
+          placement: PlacementPref = "auto") -> InferResult:
     """Classify pasted text offline. ``channel`` decides what happens to detected secrets:
     ``model`` drops them, ``owner`` returns them in ``owner_values`` (``origin`` labels where
-    they came from, e.g. "config file <path>")."""
+    they came from, e.g. "config file <path>").
+
+    ``placement="server"`` is the owner's "move to the server" (ADR 0085): signals that
+    would keep a package on the computer are ignored and a draft is built; what cannot run
+    on a server at all (local paths, own scripts, loopback, catalog local-only entries)
+    stays a device capability."""
     if channel not in ("model", "owner"):
         raise ValueError("channel must be model or owner")
-    ctx = _Ctx(channel, catalog, origin, existing_ids)
+    if placement not in ("auto", "server"):
+        raise ValueError("placement must be auto or server")
+    r = _infer(text, channel, catalog, origin, existing_ids, placement)
+    return InferResult(r.channel, tuple(_placed(i, SERVER_PLAIN) for i in r.items))
+
+
+def _infer(text: str, channel: InputChannel, catalog: InferCatalog, origin: str | None,
+           existing_ids: Collection[str], placement: PlacementPref) -> InferResult:
+    ctx = _Ctx(channel, catalog, origin, existing_ids, placement)
     text = (text or "").strip()
     if not text:
         return InferResult(channel, (_fail("unsupported", "unknown", "nothing pasted"),))

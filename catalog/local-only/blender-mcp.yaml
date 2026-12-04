@@ -1,0 +1,12 @@
+# Known local-only package (ADR 0085): it talks to the Blender desktop app on the same
+# computer, so it stays in the client. Not a curated server connector: no lock, no runs.
+schema: selfmcp.connector/v1
+id: blender-mcp
+title: Blender
+description: Controls the Blender desktop app on this computer (scenes, objects, renders).
+version: 0.0.0
+placement: device
+source:
+  kind: pypi
+  identifier: blender-mcp
+transport: stdio

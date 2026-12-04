@@ -38,11 +38,21 @@ async def test_preflight_accepts_ubuntu_2404_with_cgroup_limit(cfg_data: dict[st
     assert result.status == "ok" and "2.0 GB RAM" in result.detail
 
 
+async def test_preflight_accepts_ubuntu_2604(cfg_data: dict[str, Any]) -> None:
+    """ADR 0086: 26.04 LTS provisioned end to end on a real VPS."""
+    r = ubuntu(FakeRemote()).on(r"os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+    result = await st.preflight(ctx_for(cfg_data, r))
+    assert result.status == "ok" and result.detail.startswith("ubuntu 26.04")
+
+
 async def test_preflight_refuses_small_or_wrong_hosts(cfg_data: dict[str, Any]) -> None:
     with pytest.raises(ProvisionError, match=r"1\.8 GB"):
         await st.preflight(ctx_for(cfg_data, ubuntu(FakeRemote(), cgroup=str(1024**3))))
     r = ubuntu(FakeRemote()).on(r"os-release", 'ID=debian\nVERSION_ID="12"\n')
-    with pytest.raises(ProvisionError, match=r"Ubuntu 24\.04"):
+    with pytest.raises(ProvisionError, match=r"Ubuntu 24\.04 or 26\.04"):
+        await st.preflight(ctx_for(cfg_data, r))
+    r = ubuntu(FakeRemote()).on(r"os-release", 'ID=ubuntu\nVERSION_ID="22.04"\n')
+    with pytest.raises(ProvisionError, match=r"found ubuntu 22\.04"):
         await st.preflight(ctx_for(cfg_data, r))
     with pytest.raises(ProvisionError, match="not a container"):
         await st.preflight(ctx_for(cfg_data, ubuntu(FakeRemote()), container=False))
@@ -192,6 +202,19 @@ async def test_sshd_hardening_rerun_only_verifies(cfg_data: dict[str, Any]) -> N
     result = await st.sshd_hardening(ctx_for(cfg_data, r), no_reconnect, _rejected)
     assert result.status == "ok"
     assert not r.ran("restart ssh")
+
+
+@pytest.mark.parametrize("root", ["without-password", "prohibit-password", "yes"])
+async def test_sshd_hardening_accepts_both_openssh_spellings(cfg_data: dict[str, Any],
+                                                             root: str) -> None:
+    """OpenSSH 10 (Ubuntu 26.04) prints ``prohibit-password`` (ADR 0086); ``yes`` fails."""
+    r = sshd_remote(effective=HARDENED.replace("without-password", root))
+    r.files[st.SSHD_DROPIN] = st.unix_text((BUNDLE / "host/00-selfmcp.conf").read_bytes())
+    if root == "yes":
+        with pytest.raises(ProvisionError, match="permitrootlogin"):
+            await st.sshd_hardening(ctx_for(cfg_data, r), _noop, _rejected)
+    else:
+        assert (await st.sshd_hardening(ctx_for(cfg_data, r), _noop, _rejected)).status == "ok"
 
 
 async def test_sshd_bad_dropin_is_removed(cfg_data: dict[str, Any]) -> None:

@@ -20,7 +20,8 @@ REPO = fixtures_root().parents[2]
 
 
 def repo_catalog():
-    return load_catalog(REPO / "catalog" / "connectors", REPO / "connectors")
+    return load_catalog(REPO / "catalog" / "connectors", REPO / "connectors",
+                        local_only_dir=REPO / "catalog" / "local-only")
 
 
 from selfmcp_installer.testing.hub import (  # noqa: E402,F401

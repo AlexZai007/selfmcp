@@ -1,6 +1,6 @@
 # SelfMCP — product requirements (alpha)
 
-Status: agreed with the product owner on 2026-12-02. This file is the source of truth for scope. Keep it free of personal data: the repo becomes public.
+Status: agreed with the product owner on 2026-12-02; alpha scope and local-only MCPs changed on 2026-12-04 ([ADR 0083](decisions/0083-alpha-scope-m8-beta-local-only-mcps.md)). This file is the source of truth for scope. Keep it free of personal data: the repo becomes public.
 
 ## One-line pitch
 
@@ -13,6 +13,7 @@ People who work with AI daily but don't understand the internals. They want powe
 ## Hard non-functional requirements
 
 1. **Exactly one MCP in the client** (`self`). SelfMCP is a hub: an MCP server to clients and an MCP client to upstream MCPs.
+   **Deliberate exception: local-only MCPs** — those that drive the owner's own computer (browser control with the owner's profile, Blender, Figma desktop, Safari, AppleScript / macOS automation, computer use, local files, the owner's own local scripts) stay in the client config next to `self`. The hub records them as capabilities of that device, so other devices know where they are. Relaying a call from another device to that computer is beta.
 2. **Must not make the model dumber or bloat context.** Tools are exposed in three tiers:
    - **Pinned** (≈10–20): full schemas, called directly like normal tools. Chosen automatically from call statistics (top by frequency; demoted after a week unused) plus manual pins in the panel.
    - **Catalog**: every other upstream tool as `name — one-line purpose` inside the server `instructions` (budget ≈3–5k tokens for ~300 tools). Full schema via `get_tool`, invoked via `call_tool`.
@@ -37,10 +38,10 @@ People who work with AI daily but don't understand the internals. They want powe
 | Messengers & mail | Built-in: Telegram (user account, login by code, read/search/parse chats, send via confirmation), any mailbox via IMAP/SMTP. Later: WhatsApp, Slack, Discord |
 | Vault | Secrets (passwords, tokens, keys, cards, document photos) encrypted with a master password only the owner knows. Unlocks for a session; **re-asks the master password after N days of inactivity (default 7), where activity = any tool call from any client; configurable in settings.** Model can *use* a secret (server injects it) without seeing it where possible |
 | Analytics | Per-server statistics page; drives auto-pinning. **Anonymous aggregated telemetry to the project is ON by default** (opt-out, disclosed clearly at install) |
-| Hosting | `deploy` tool for small sites/bots (alpha: simple container deploy on the same server) |
+| Hosting | `deploy` tool for small sites/bots (beta: simple container deploy on the same server) |
 | Backups | Nightly: notes + config + vault ciphertext to a private git remote and/or separate storage; restore command |
 | Updates | Auto-update from GitHub daily; snapshot before; automatic rollback on failure |
-| Sharing ("Soul net") | Find other SelfMCP users and share precisely: create a **group** with a description ("everything related to Project X"), choose what goes in (notes, passwords, chats access), invite another person; shared items sync between their servers. Architecture: federation between servers (direct server-to-server with invite links) + optional central directory service for discovery. Alpha: two servers, invite link, groups with selected items. Later: central directory, shared public wiki (AI research published and found/cited by other agents — collective brain) |
+| Sharing ("Soul net") | Find other SelfMCP users and share precisely: create a **group** with a description ("everything related to Project X"), choose what goes in (notes, passwords, chats access), invite another person; shared items sync between their servers. Architecture: federation between servers (direct server-to-server with invite links) + optional central directory service for discovery. Beta: two servers, invite link, groups with selected items. Later: central directory, shared public wiki (AI research published and found/cited by other agents — collective brain) |
 
 ## Guest share links (alpha, growth-critical)
 
@@ -51,7 +52,7 @@ The owner can share a **space** (a group: selected notes/folders, files, secrets
 3. The guest pastes it into their own AI and gets a **scoped guest MCP endpoint**: only that space, only those permissions, with its own instructions (space description, conventions, who is who). Guest identity: link token + optional lightweight login (email magic link or OAuth) so actions are attributed.
 4. Collaboration: guest and owner (and their agents) read/write the same notes, see each other's changes (git history with author), and talk in the space **thread** (messages from humans and agents, mentions, tasks).
 5. Everything a guest does is logged and visible to the owner; outbound actions on the owner's accounts still require the owner's confirmation unless explicitly delegated.
-6. Growth loop: the guest endpoint's instructions and the share page offer "get your own SelfMCP" with the one-line installer; when the guest installs, the space converts to a normal federated group between two servers.
+6. Growth loop: the guest endpoint's instructions and the share page offer "get your own SelfMCP" with the one-line installer; when the guest installs, the space converts to a normal federated group between two servers (conversion: beta, with federation; until then the guest keeps using the link).
 
 ## Deployment modes (one codebase, one Docker image)
 
@@ -71,11 +72,11 @@ Modes differ only by config (transport, auth, TLS, data path). Moving between mo
 A non-technical person pastes **one line** into their AI agent (Claude Code or Codex on their computer): GitHub URL + server IP + SSH login/password. Then, automatically:
 
 1. Agent runs our installer (Python, cross-platform: **macOS and Windows in alpha**).
-2. Installer provisions a fresh Ubuntu 24.04 VPS (≥2 GB RAM) over SSH: Docker, SelfMCP stack, HTTPS with a free hostname (`<ip>.sslip.io` + Let's Encrypt) unless a domain is given; hardening (SSH key instead of password, firewall).
+2. Installer provisions a fresh Ubuntu 24.04 or 26.04 VPS (≥2 GB RAM) over SSH: Docker, SelfMCP stack, HTTPS with a free hostname (`<ip>.sslip.io` + Let's Encrypt) unless a domain is given; hardening (SSH key instead of password, firewall).
 3. Scans the local computer and migrates: Obsidian vaults, Claude Code CLAUDE.md/memory/skills, MCP configs from Claude Code / Claude Desktop / Cursor / Codex (re-created on the server, secrets moved into the vault), Telegram session (login by code).
 4. Sensitive data filter: passwords/tokens/keys/cards in text and photos/scans of identity documents are moved to the vault, not into plain notes.
 5. Asks the user, per group, whether to delete local copies / old MCP configs. "Delete" = move to OS Trash only, never permanent.
-6. Rewrites local client configs so the only MCP is `self`.
+6. Rewrites local client configs so the only MCP is `self`, plus the local-only MCPs that must stay on the computer (hard requirement 1). The installer suggests per MCP whether to keep it on this computer or move it to the server, with the reason; the owner has the last word.
 7. A few minutes later the user has all their context in the cloud, connected to the network, with password/mail/Telegram/access management.
 
 ## Test environment
@@ -84,5 +85,8 @@ Before touching any real computer: a local disposable "fresh VPS" (Docker contai
 
 ## Alpha scope
 
-In: everything above for Claude Code, claude.ai, Codex; Telegram + IMAP mail; two-server sharing via invite; **guest share links with shared thread**; macOS + Windows installer.
+Alpha = milestones M1-M7 (owner decision 2026-12-04, ADR 0083).
+
+In: everything above for Claude Code, claude.ai, Codex, except what is listed as beta; Telegram + IMAP mail; **guest share links with shared thread**; local-only MCPs kept in the client and recorded as device capabilities; macOS + Windows installer.
+Out (beta): two-server sharing via invite (federation) and guest-to-federation conversion; `deploy` hosting; relay of calls from another device to a local-only MCP.
 Out (beta+): ChatGPT, Cursor polish, WhatsApp/Slack/Discord, central directory, public collective wiki, multi-user per server.

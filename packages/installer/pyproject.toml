@@ -70,5 +70,6 @@ packages = ["src/selfmcp_installer"]
 "../../packages/vaultd/compose.vaultd.yaml" = "selfmcp_installer/_deploy/compose.vaultd.yaml"
 "../../packages/vaultd/compose.peers.yaml" = "selfmcp_installer/_deploy/compose.peers.yaml"
 "../../catalog/connectors" = "selfmcp_installer/_catalog/curated"
+"../../catalog/local-only" = "selfmcp_installer/_catalog/local_only"
 "../../connectors/mail/selfmcp.connector.yaml" = "selfmcp_installer/_catalog/first_party/mail/selfmcp.connector.yaml"
 "../../connectors/telegram/selfmcp.connector.yaml" = "selfmcp_installer/_catalog/first_party/telegram/selfmcp.connector.yaml"

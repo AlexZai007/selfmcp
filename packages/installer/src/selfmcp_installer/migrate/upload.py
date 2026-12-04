@@ -24,6 +24,7 @@ from selfmcp_installer.contracts.ui import Form, FormField, WizardBridge
 from selfmcp_installer.device.facts import collect_facts
 from selfmcp_installer.device.hub import HubApi, HubError, OwnerSession
 from selfmcp_installer.migrate.ledger import LEDGER_NAME, Ledger
+from selfmcp_installer.migrate.placement import local_entries
 from selfmcp_installer.migrate.plan import MigrationPlan
 
 _NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$")
@@ -111,11 +112,33 @@ async def register_device(plan: MigrationPlan, findings: Sequence[Finding],
     return dev.id
 
 
+async def send_local_entries(plan: MigrationPlan, findings: Sequence[Finding],
+                             ctx: MigrationContext, device_id: UUID,
+                             ui: WizardBridge) -> None:
+    """How the tools kept here run, without values, so the owner can move one to the
+    server from the panel later (ADR 0085). Optional: a server without the endpoint, or a
+    refusal, only costs that convenience."""
+    put = getattr(ctx.hub, "put_local_entries", None)
+    entries = local_entries(plan, findings)
+    if put is None:
+        return
+    try:  # an empty set is sent too: it clears what an earlier install left there
+        got = await put(ctx.owner, device_id=device_id, entries=entries)
+    except HubError as e:
+        ui.progress(f"device: the server did not keep the local tool details ({e}); "
+                    "they can be pasted on the Connect page later")
+        return
+    if entries:
+        ui.progress(f"device: {got} local tool(s) can be moved to the server from the "
+                    "panel")
+
+
 async def migrate_and_register(state: InstallState, ui: WizardBridge, *,
                                plan: MigrationPlan, findings: Sequence[Finding],
                                ctx: MigrationContext) -> InstallState:
     vault_items, drafts = await push_plan(plan, ctx, state, ui)
     device_id = await register_device(plan, findings, ctx, state, ui)
+    await send_local_entries(plan, findings, ctx, device_id, ui)
     up = state.upload or UploadSummary()
     return state.touch(upload=up.model_copy(update={
         "connector_drafts": drafts, "vault_items": vault_items, "device_id": device_id,

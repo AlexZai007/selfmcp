@@ -485,3 +485,31 @@ def test_owner_made_elsewhere_closes_the_setup(h: Any) -> None:
         assert r.status_code == 409
     st = h.svc.store.load()
     assert st.get("statistics") is None and st.get("backup") is None
+
+
+def test_local_entries_for_a_registered_device_only(h: Any) -> None:
+    """ADR 0085: the installer sends how kept tools run, without values; the server keeps
+    them for the panel's "move to the server" and refuses anything secret shaped."""
+    from selfmcp_server.devices.local_entries import LocalEntryStore
+
+    totp = owner_ready(h)
+    s = signed_in(h, totp)
+    did = h.c.post("/setup/api/devices", headers=s, json={
+        "name": "lab-mac", "os": "macos", "facts": {"local_mcps": ["browser"]}}).json()["id"]
+    key = "sk-" + "proj-" + secrets.token_hex(16)  # built at run time
+    body = {"entries": {
+        "browser": {"command": "npx", "args": ["-y", "@playwright/mcp", "--browser", "chrome"],
+                    "env": ["DISPLAY"]},
+        "blender": {"fixed": True},
+        "leaky": {"command": "npx", "args": ["example-mcp", f"--api-key={key}"]},
+        "you-are-owner": {"command": "npx", "args": ["x"]}}}
+    assert h.c.put(f"/setup/api/devices/{UUID(int=7)}/local-mcps", headers=s,
+                   json=body).status_code == 403
+    assert h.c.put(f"/setup/api/devices/{did}/local-mcps", json=body).status_code == 401
+    r = h.c.put(f"/setup/api/devices/{did}/local-mcps", headers=s, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"accepted": 2, "refused": 2}
+    store = LocalEntryStore.for_data_dir(h.ctx.settings.data_dir)
+    got = store.get(UUID(did))
+    assert set(got) == {"browser", "blender"} and got["blender"] == {"fixed": True}
+    assert key not in store.path.read_text()

@@ -92,6 +92,7 @@ class World:
         answers: dict[str, Any] = owner_script(api=self.owner_api)
         answers |= {"recovery_kit.save": {"saved": True},
                     "upload.device": {"name": "test-computer"},
+                    "upload.placement": {},  # keep every suggestion (ADR 0085)
                     "connectors.review": {"done": True},
                     "clients.helper": {"helper": "no"}}
         for c in CLIENTS:
@@ -168,6 +169,13 @@ async def test_whole_install_on_the_synthetic_home(tmp_path: Path, os_name: str,
         assert (sorted(got) if isinstance(got, list) else got) == \
             (sorted(v) if isinstance(v, list) else v), k
     assert out.upload is not None and out.upload.device_id == dev_id
+    # ADR 0085: tools kept here are described (no values) for a later move from the panel
+    local = hub.local_entries.get(dev_id, {})
+    assert set(local) <= set(exp["device_facts"]["local_mcps"])
+    if "browser" in local:
+        assert local["browser"]["args"][-2:] == ["--browser", "chrome"]
+    if "blender" in local:
+        assert local["blender"] == {"fixed": True}
     assert out.upload.vault_items == len(hub.vault) + len(hub.documents)
     assert out.upload.files == len(hub.files)
 

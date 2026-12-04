@@ -37,6 +37,7 @@ def test_every_first_party_manifest_is_shipped() -> None:
         src = f"../../connectors/{cid}/selfmcp.connector.yaml"
         assert _dest(src) == f"_catalog/first_party/{cid}/selfmcp.connector.yaml", cid
     assert _dest("../../catalog/connectors") == "_catalog/curated"
+    assert _dest("../../catalog/local-only") == "_catalog/local_only"
 
 
 def test_every_bundle_file_the_provisioner_reads_is_shipped() -> None:
@@ -66,8 +67,11 @@ def test_installed_layout_gives_the_same_catalog(tmp_path: Path) -> None:
     pkg = _wheel_layout(tmp_path)
     found = packaged_catalog(pkg)
     assert found is not None
-    shipped = load_catalog(*found)
-    source = load_catalog(REPO / "catalog" / "connectors", REPO / "connectors")
+    shipped = load_catalog(*found, local_only_dir=found[0].parent / "local_only")
+    source = load_catalog(REPO / "catalog" / "connectors", REPO / "connectors",
+                          local_only_dir=REPO / "catalog" / "local-only")
+    assert [m.id for m in shipped.local_only] == [m.id for m in source.local_only]
+    assert shipped.local_only and shipped.signals == source.signals
     assert [m.id for m in shipped.curated] == [m.id for m in source.curated]
     assert [m.id for m in shipped.installed] == [m.id for m in source.installed]
     assert {"mail", "telegram"} <= {m.id for m in shipped.installed}

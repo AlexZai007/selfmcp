@@ -10,6 +10,9 @@ Interface:
   `device_capability`/`superseded`/`unsupported`/`rejected`, `drafts`, `offered`,
   `local_mcps`, `removals(client)`, `kept(client)`, `vault_secrets()` (`SecretStr` only),
   `public()` (no values). Windows `cmd /c` is stripped first (`unwrap.py`).
+- `placement`: "keep on this computer / move to the server" form (`upload.placement`,
+  default + reason per entry, ADR 0085), choices in `~/.selfmcp/placement.json`,
+  `plan_migration(..., placement=)`; `local_entries` (kept tools, no values).
 - `upload.migrate_and_register(state, ui, plan=, findings=, ctx=)`: secrets -> vault,
   drafts with `secret_refs`, device registration with scanned facts; resumable through
   `ledger.Ledger` (`~/.selfmcp/migration.json`, refs only, owner-only).

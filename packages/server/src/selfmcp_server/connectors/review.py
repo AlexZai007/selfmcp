@@ -144,11 +144,18 @@ class ReviewBackend:
     # ---- paste (offline, both channels)
     async def paste(self, text: str, *, channel: InputChannel,
                     principal: Principal | None = None,
-                    origin_label: str | None = None) -> list[Draft]:
+                    origin_label: str | None = None,
+                    to_server: bool = False) -> list[Draft]:
+        """``to_server``: the owner's "move to the server" of a local MCP (Devices screen,
+        ADR 0085); inference then ignores the signals that keep it on the computer. Owner
+        channel only."""
         conn_id = str(principal.connection_id) if principal is not None else None
         if channel == "model":
+            if to_server:
+                raise ConnectorError("only the owner can move a local MCP to the server")
             await self._check_quota(conn_id)
-        items = self._infer(text, channel)
+        items = (self._infer(text, channel, placement="server") if to_server
+                 else self._infer(text, channel))
         out: list[Draft] = []
         for inf in items:
             if channel == "model":

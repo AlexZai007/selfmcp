@@ -136,3 +136,5 @@ class PanelDeps:
     updates: Any = None
     # M6 (ADR 0078/0082): the Backups screen (``ops.backup.panel.BackupsSource``)
     backups: Any = None
+    # ADR 0085: how each device runs its local MCPs (``devices.local_entries``)
+    local_entries: Any = None

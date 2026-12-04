@@ -120,6 +120,10 @@ def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
             d.activity = adapters.MemoryActivity(calllog)
         elif not ctx.settings.use_fakes:
             d.activity = adapters.SqlActivity(lambda: ctx.engine)
+    if d.local_entries is None:
+        from selfmcp_server.devices.local_entries import LocalEntryStore
+
+        d.local_entries = LocalEntryStore.for_data_dir(ctx.settings.data_dir)
     if d.catalog_store is None:
         d.catalog_store = _slot(ctx, "catalog")
     if d.effects_review is None and d.catalog_store is not None and not ctx.settings.use_fakes:

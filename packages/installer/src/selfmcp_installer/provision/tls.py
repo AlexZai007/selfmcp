@@ -133,6 +133,24 @@ async def system_resolver(name: str) -> set[str]:
     return {str(ip_address(str(info[4][0]).split("%")[0])) for info in infos}
 
 
+def second_opinion(local: Resolver, server: Resolver, notes: list[str]) -> Resolver:
+    """This computer's answer plus the server's (ADR 0086). A laptop behind a VPN or DNS
+    filter can get a fake address (e.g. 198.18.0.0/15 "fake-ip" proxies) for a name the
+    rest of the internet resolves correctly; the server sits on its provider's resolver,
+    which is what the CA sees too. Staging first still proves the name before production."""
+
+    async def resolve(name: str) -> set[str]:
+        mine, theirs = await local(name), await server(name)
+        if theirs and not theirs <= mine:
+            notes.append(f"{name}: this computer's DNS answers "
+                         f"{', '.join(sorted(mine)) or 'nothing'}, the server's "
+                         f"{', '.join(sorted(theirs))} (a VPN or DNS filter here?); "
+                         "using the server's answer too")
+        return mine | theirs
+
+    return resolve
+
+
 def override_resolver(overrides: dict[str, Any]) -> Resolver:
     """Test-only resolver (env=fakevps): answers exactly ``overrides``, nothing else."""
     table = {k.lower(): str(v) for k, v in overrides.items()}

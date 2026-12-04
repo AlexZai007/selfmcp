@@ -129,6 +129,8 @@ migration:
   - {client: claude_code, scope: user, name: sequential-thinking, outcome: draft, catalog_id: sequential-thinking}
   - {client: claude_code, scope: user, name: local-files, outcome: device_capability, kept: true}
   - {client: claude_code, scope: user, name: telegram, outcome: superseded, superseded_by: telegram}
+  - {client: claude_code, scope: user, name: browser, outcome: device_capability, kept: true}
+  - {client: claude_code, scope: user, name: blender, outcome: device_capability, kept: true, catalog_id: blender-mcp}
   - {client: claude_code, scope: user, name: web-search, outcome: draft, secrets: [api_key]}
   - {client: claude_code, scope: project, name: garden-db, outcome: device_capability, kept: true}
   - {client: claude_desktop, scope: desktop, name: fetch, outcome: draft, catalog_id: fetch}
@@ -148,4 +150,4 @@ offered: [telegram]
 device_facts:
   os: macos
   apps: [claude-code, claude-desktop, codex, cursor, obsidian]
-  local_mcps: [garden-db, local-files, screen-helper]
+  local_mcps: [blender, browser, garden-db, local-files, screen-helper]

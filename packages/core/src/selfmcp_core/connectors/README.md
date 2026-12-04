@@ -21,10 +21,10 @@ WS-Export; ARCH §4.2-§4.4a, §4.14; ADR 0017, 0020, 0025, 0037). Pure Python, 
   `docker run` allow-list (`parse_docker_run`), secrets by name and value. Model channel:
   values dropped. Owner channel: values only in `Inference.owner_values` (never in the
   draft, `public()` or `repr`); core vaults them before storing the draft.
+- `placement.advise`: keep on this computer or move to the server, over `catalog/local-only`
+  data (`load_local_only`); `infer(..., placement="server")` = owner's move (ADR 0085).
 - `SupersedesIndex`: matches pasted packages against manifest `supersedes` data.
 
-## Schema
-`docs/schemas/connector.v1.json` is generated:
-`uv run python -m selfmcp_core.connectors > docs/schemas/connector.v1.json` (a test checks it).
-
+Schema `docs/schemas/connector.v1.json` is generated (a test checks it):
+`uv run python -m selfmcp_core.connectors > docs/schemas/connector.v1.json`.
 Test: `uv run pytest -q packages/core/tests/connectors` (fixtures: `tests/fixtures/connectors/`).

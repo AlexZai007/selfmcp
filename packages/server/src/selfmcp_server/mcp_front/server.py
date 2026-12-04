@@ -318,9 +318,16 @@ class FrontServer:
         where they live and whether this device has them (ARCH §5.5). Never for guests."""
         if not principal.is_owner:
             return []
-        from selfmcp_server.devices.identity import other_devices_from_token
 
         device = await self._device(principal)
+        return local_capabilities(device, await self._other_devices(principal, device))
+
+    async def _other_devices(self, principal: Principal,
+                             device: DeviceView | None) -> list[DeviceView]:
+        """The owner's other devices: from the verified token, else from the registry
+        (a call without a token context, e.g. in-process callers)."""
+        from selfmcp_server.devices.identity import other_devices_from_token
+
         others = [d for d in other_devices_from_token()
                   if d.principal_id == principal.principal_id
                   and (device is None or d.id != device.id)]
@@ -333,7 +340,7 @@ class FrontServer:
                               if device is None or d.id != device.id]
                 except Exception:
                     log.exception("device list failed")
-        return local_capabilities(device, others)
+        return others
 
     async def _local_refusal(self, principal: Principal, name: str, args: dict[str, Any],
                              protocol_version: str, started: float, *,
@@ -394,11 +401,14 @@ class FrontServer:
             except Exception:
                 log.exception("upstream health failed")
         active = visible(principal, await catalog.active())
+        # where local-only tools live, the same list search_tools and refusals use (§5.5)
+        others = await self._other_devices(principal, device) if principal.is_owner else None
         text, structured = build_overview(OverviewInput(
             principal=principal, profile_summary=summary, skills=skills,
             capability_map=await self._visible_map(principal), vault=self._vault(),
             health=health, no_summary=services_without_summary(active),
-            catalog_version=await catalog.version(), skill_specs=specs, device=device))
+            catalog_version=await catalog.version(), skill_specs=specs, device=device,
+            other_devices=others))
         return _ok(text, structured)
 
     @staticmethod

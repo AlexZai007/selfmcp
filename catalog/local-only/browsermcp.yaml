@@ -1,0 +1,12 @@
+# Known local-only package (ADR 0085): it drives the owner's own browser through a browser
+# extension, with the owner's sign-ins, so it stays in the client.
+schema: selfmcp.connector/v1
+id: browsermcp
+title: Browser MCP
+description: Drives the browser on this computer through its extension, signed in as you.
+version: 0.0.0
+placement: device
+source:
+  kind: npm
+  identifier: '@browsermcp/mcp'
+transport: stdio

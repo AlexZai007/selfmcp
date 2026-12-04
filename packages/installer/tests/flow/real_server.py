@@ -193,6 +193,7 @@ class RealServerWorld:
             "upload.signin": self._signin,
             "recovery_kit.save": {"saved": True},
             "upload.device": {"name": "test-computer"},
+            "upload.placement": {},  # keep every suggestion (ADR 0085)
             "connectors.review": {"done": True},
             "clients.helper": {"helper": "no"},
         }

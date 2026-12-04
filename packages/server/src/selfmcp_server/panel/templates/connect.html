@@ -9,6 +9,7 @@
 <form method="post" action="/panel/connect/paste">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <label>{{ t("connect.paste.label") }}<textarea name="text" rows="5" maxlength="{{ max_chars }}" spellcheck="false" autocomplete="off" required></textarea></label>
+<label class="row"><input type="checkbox" name="to_server" value="1"> {{ t("connect.paste.to_server") }}</label>
 <button class="primary"{% if not available %} disabled{% endif %}>{{ t("connect.paste.submit") }}</button>
 </form>
 <p class="muted">{{ t("connect.paste.safety") }}</p>
@@ -20,7 +21,7 @@
 {% if not results %}<p class="muted">{{ t("connect.results_none") }}</p>{% endif %}
 <ul class="plain">
 {% for d in results %}
-<li>{% if d.outcome == "draft" %}<a href="/panel/connect/review/{{ d.id }}">{{ v((d.manifest or {}).get("title") or d.id) }}</a>{% else %}{{ v(d.inference.get("name") or d.id) }}{% endif %} <span class="tag">{{ label("outcome", d.outcome) }}</span></li>
+<li>{% if d.outcome == "draft" %}<a href="/panel/connect/review/{{ d.id }}">{{ v((d.manifest or {}).get("title") or d.id) }}</a>{% else %}{{ v(d.inference.get("name") or d.id) }}{% endif %} <span class="tag">{{ label("outcome", d.outcome) }}</span>{% set pl = d.inference.get("placement") or {} %}{% if d.outcome == "device_capability" %}{% if pl.get("movable") %}<br><span class="muted">{{ t("connect.suggest_local") }} {{ v(pl.get("reasons", [])|join("; ")) }}</span>{% else %}<br><span class="muted">{{ t("connect.stays_local") }}</span>{% endif %}{% endif %}</li>
 {% endfor %}
 </ul>
 </section>

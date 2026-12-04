@@ -433,3 +433,50 @@ def test_rejected_and_unsupported_reasons_never_echo_values(text):
         inf = one(text, ch)
         assert inf.outcome != "draft" or inf.secrets, (text, inf.outcome)
         assert "PLANTED" not in _blob(inf), (text, inf.reason)
+
+
+def _local_catalog() -> InferCatalog:
+    from pathlib import Path
+
+    from selfmcp_core.connectors.placement import load_local_only
+
+    root = next(p for p in Path(__file__).resolve().parents if (p / "catalog").is_dir())
+    manifests, signals = load_local_only(root / "catalog" / "local-only")
+    return InferCatalog(local_only=manifests, signals=signals)
+
+
+_LOCAL = _local_catalog()
+
+
+@pytest.mark.parametrize("entry", [
+    {"command": "npx", "args": ["-y", "@playwright/mcp@latest"]},
+    {"command": "npx", "args": ["chrome-devtools-mcp"]},
+    {"command": "uvx", "args": ["blender-mcp"]},
+    {"command": "npx", "args": ["-y", "@example/applescript-mcp"]},
+    {"command": "npx", "args": ["-y", "example-safari-mcp"]},
+    {"command": "uvx", "args": ["macos-automator-mcp"]},
+    {"command": "npx", "args": ["-y", "@example/desktop-commander"]},
+    {"type": "http", "url": "http://127.0.0.1:3845/mcp"},  # a desktop app's own server
+    {"url": "http://localhost:9000/sse", "type": "sse"},
+    {"command": "python3", "args": ["/home/owner/tools/own_server.py"]},  # own script
+])
+def test_local_only_mcps_stay_in_the_client(entry):
+    """ADR 0083/0085: what drives the owner's own computer is a device capability (the
+    words live in ``catalog/local-only``, not in code)."""
+    inf = one(json.dumps({"mcpServers": {"x": entry}}), "owner", catalog=_LOCAL)
+    assert inf.outcome == "device_capability" and inf.manifest is None
+    assert inf.placement is not None and inf.placement.default == "device"
+
+
+@pytest.mark.parametrize("pkg", ["@modelcontextprotocol/server-everything", "mcp-server-fetch",
+                                 "browserbase-sdk-tools-xyz"])
+def test_ordinary_packages_still_become_drafts(pkg):
+    kind = "uvx" if pkg == "mcp-server-fetch" else "npx"
+    inf = one(json.dumps({"mcpServers": {"x": {"command": kind, "args": [pkg]}}}), "owner",
+              catalog=_LOCAL)
+    assert inf.outcome == "draft"
+    assert inf.placement is not None and inf.placement.default == "server"
+
+
+def test_pasted_loopback_url_is_still_rejected_as_private():
+    assert one("https://127.0.0.1/mcp").outcome == "rejected"

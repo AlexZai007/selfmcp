@@ -1,9 +1,11 @@
 """Phases 8 "upload", 9 "verify" and 12 "connectors" for the daemon (ADR 0067).
 
 - **upload**: the reviewed filter plan → vault items + redaction map → redacted files up
-  (``content.py``); then the MCP migration (secrets to the vault, connector drafts) and
-  this computer registered as a device (``migrate.upload.migrate_and_register``). If a
-  reviewed file changed, the review runs again once inside this phase.
+  (``content.py``); then "keep on this computer / move to the server" per MCP
+  (``migrate.placement``, ADR 0085), then the MCP migration (secrets to the vault,
+  connector drafts) and this computer registered as a device
+  (``migrate.upload.migrate_and_register``). If a reviewed file changed, the review runs
+  again once inside this phase.
 - **verify**: the server manifest is compared with what was sent (``manifest_ok``) and
   the backup check is read (``restic_verified``); both land in ``phases.verify.detail``
   for the cleanup gates. A mismatch is recorded, never hidden; the gates then keep every
@@ -25,6 +27,14 @@ from selfmcp_installer.device.hub import HubError
 from selfmcp_installer.filter.phase import FilterPhase
 from selfmcp_installer.filter.plan import PLAN_FILE as FILTER_PLAN_FILE
 from selfmcp_installer.filter.plan import FilterPlan
+from selfmcp_installer.migrate.placement import (
+    choosable,
+    load_choices,
+    placement_form,
+    read_choices,
+    save_choices,
+)
+from selfmcp_installer.migrate.plan import plan_migration
 from selfmcp_installer.migrate.upload import MigrationContext, migrate_and_register
 from selfmcp_installer.redaction.build import FileChanged, RedactionBundle, build
 from selfmcp_installer.trash.gates import MANIFEST_OK, RESTIC_VERIFIED
@@ -97,6 +107,7 @@ class UploadPhase:
         for rel, why in refused:
             ui.progress(f"not uploaded: {rel} ({why})")
         digest = write_manifest(rt.selfmcp_dir, files)
+        await ask_placement(rt, state, ui)
         mctx = MigrationContext(hub=api, owner=owner, ledger=ledger, runner=runner)
         state = await migrate_and_register(state, ui, plan=rt.plan(state.os),
                                            findings=result.findings, ctx=mctx)
@@ -104,6 +115,28 @@ class UploadPhase:
         return state.touch(upload=up.model_copy(update={
             "files": len(files), "manifest_sha256": digest,
             "vault_items": len(ledger.vault_refs)}))  # content + MCP values, one ledger
+
+
+async def ask_placement(rt: Runtime, state: InstallState, ui: WizardBridge) -> None:
+    """Keep on this computer / move to the server (ADR 0085): asked before anything is
+    pushed. Saved answers are kept; only MCPs not answered yet (added to a client config
+    since, e.g. before a resumed install or a reinstall) are asked about."""
+    saved = load_choices(rt.selfmcp_dir)
+    base = plan_migration(rt.scan(state.os).findings, rt.catalog)
+    known = set(saved or {})
+    form = placement_form(base, skip=known)
+    if form is None:
+        if saved is not None:
+            return
+        save_choices(rt.selfmcp_dir, {})
+    else:
+        new = read_choices(form, await ui.ask(form), base, skip=known)
+        save_choices(rt.selfmcp_dir, {**(saved or {}), **new})
+    rt.forget_plan()
+    plan = rt.plan(state.os)
+    here = sum(1 for it in choosable(plan) if it.action == "device_capability")
+    ui.progress(f"AI tools: {here} stay on this computer, "
+                f"{len(choosable(plan)) - here} move to the server")
 
 
 @dataclass

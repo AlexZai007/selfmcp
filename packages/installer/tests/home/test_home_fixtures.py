@@ -14,6 +14,7 @@ from PIL import Image
 
 from selfmcp_core.connectors.infer import InferCatalog, infer
 from selfmcp_core.connectors.manifest import parse_manifest
+from selfmcp_core.connectors.placement import load_local_only
 from selfmcp_core.contracts.devices import safe_fact_value
 from selfmcp_installer.contracts import Finding, infer_entry, precision_recall
 from selfmcp_installer.paths import excluded_by, resolve
@@ -39,7 +40,9 @@ def catalog():
                if not p.name.endswith(".catalog.yaml")]
     installed = [parse_manifest((REPO / "connectors" / "telegram" /
                                  "selfmcp.connector.yaml").read_text(encoding="utf-8"))]
-    return InferCatalog(curated=curated, installed=installed)
+    local_only, signals = load_local_only(REPO / "catalog" / "local-only")
+    return InferCatalog(curated=curated, installed=installed, local_only=local_only,
+                        signals=signals)
 
 
 def files(root: Path):

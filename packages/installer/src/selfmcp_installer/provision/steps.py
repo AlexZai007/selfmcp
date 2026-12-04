@@ -14,6 +14,7 @@ import re
 import shlex
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Protocol
 
@@ -27,6 +28,7 @@ from selfmcp_installer.provision.config import (
     UPDATER_OVERLAY,
     VAULTD_OVERLAYS,
     ProvisionConfig,
+    is_hostname,
 )
 from selfmcp_installer.provision.report import (
     FAKEVPS_SKIPS,
@@ -37,6 +39,8 @@ from selfmcp_installer.provision.report import (
 from selfmcp_installer.ssh.client import CommandFailed, CommandResult
 
 MIN_MEM_BYTES = int(1.8 * 1024**3)
+# Ubuntu LTS releases the provisioner supports (ADR 0086: 26.04 verified on a real VPS).
+SUPPORTED_UBUNTU = ("24.04", "26.04")
 WARN_DISK_KB = 20 * 1024 * 1024
 APT = ("DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -y -q "
        "-o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef "
@@ -46,10 +50,12 @@ REVERT_UNIT = "selfmcp-sshd-revert"
 UPLOAD_DIR = "/var/tmp/selfmcp-upload"  # noqa: S108 - path on the server
 BASE_PACKAGES = ("ca-certificates", "curl", "gnupg", "ufw", "unattended-upgrades")
 MIN_DOCKER = (26, 0)  # ARCH R33, ADR 0020 #11: bridge sockets in volume subpaths
-EXPECTED_SSHD = {
-    "passwordauthentication": "no",
-    "kbdinteractiveauthentication": "no",
-    "permitrootlogin": "without-password",  # sshd -T spelling of prohibit-password
+# Accepted ``sshd -T`` values per key. OpenSSH 9.x (Ubuntu 24.04) prints the old spelling
+# ``without-password``; OpenSSH 10.x (Ubuntu 26.04) prints ``prohibit-password`` (ADR 0086).
+EXPECTED_SSHD: dict[str, tuple[str, ...]] = {
+    "passwordauthentication": ("no",),
+    "kbdinteractiveauthentication": ("no",),
+    "permitrootlogin": ("without-password", "prohibit-password"),
 }
 
 
@@ -161,8 +167,9 @@ async def preflight(ctx: StepContext) -> StepResult:
     r = ctx.remote
     osr = render.parse_env((await r.run("cat /etc/os-release")).stdout)
     os_id, version = osr.get("ID", "").strip('"'), osr.get("VERSION_ID", "").strip('"')
-    if os_id != "ubuntu" or version != "24.04":
-        raise ProvisionError(f"need Ubuntu 24.04, found {os_id} {version}")
+    if os_id != "ubuntu" or version not in SUPPORTED_UBUNTU:
+        raise ProvisionError(f"need Ubuntu {' or '.join(SUPPORTED_UBUNTU)}, found "
+                             f"{os_id} {version}")
     arch = (await r.run("uname -m")).stdout.strip()
     if arch not in ("x86_64", "aarch64"):
         raise ProvisionError(f"unsupported CPU architecture {arch}")
@@ -433,7 +440,7 @@ async def sshd_hardening(ctx: StepContext, reconnect: Reconnect,
         await _restart_ssh_guarded(r, reconnect)
         changed = True
     eff = await sshd_effective(r)
-    wrong = {k: eff.get(k) for k, v in EXPECTED_SSHD.items() if eff.get(k) != v}
+    wrong = {k: eff.get(k) for k, v in EXPECTED_SSHD.items() if eff.get(k) not in v}
     if wrong:
         raise ProvisionError(f"sshd -T does not show the hardening: {wrong}")
     if not await password_rejected():
@@ -854,6 +861,25 @@ def kept_candidate(cfg: ProvisionConfig, record: tl.HostnameRecord,
     return None
 
 
+def server_resolver(r: Remote) -> tl.Resolver:
+    """Addresses the server's own resolver gives for a name (``getent ahosts``)."""
+
+    async def resolve(name: str) -> set[str]:
+        if not is_hostname(name):
+            return set()
+        res = await r.run(f"getent ahosts {shlex.quote(name)} | awk '{{print $1}}' | "
+                          "sort -u", check=False, time_limit=30)
+        out: set[str] = set()
+        for word in res.stdout.split():
+            try:
+                out.add(str(ip_address(word)))
+            except ValueError:
+                continue
+        return out
+
+    return resolve
+
+
 async def hostname_prepare(ctx: StepContext, resolve: tl.Resolver) -> list[str]:
     """Pick what the deploy files render before Caddy starts: the recorded hostname when it
     still works (a re-run never moves a working install), else the first candidate of the
@@ -861,7 +887,11 @@ async def hostname_prepare(ctx: StepContext, resolve: tl.Resolver) -> list[str]:
     already holds a production certificate, else staging. Returns plain notes."""
     if not ctx.cfg.hostname_chain:
         return []
+    dns_notes: list[str] = []
+    if not ctx.fakevps:  # a fake VPS answers test names only through its overrides
+        resolve = tl.second_opinion(resolve, server_resolver(ctx.remote), dns_notes)
     cands, notes = await tl.candidates(ctx.cfg, resolve)
+    notes = dns_notes + notes
     record = tl.HostnameRecord.parse(await ctx.remote.read_file(ctx.path(tl.HOSTNAME_FILE)))
     now = tl.now_utc()
     usable = [c for c in cands if c.kind == "ip" or not record.paused(c.name, now)]

@@ -528,6 +528,29 @@ class SetupService:
         return {"id": str(dev.id), "name": dev.name, "accepted": len(rep.accepted),
                 "dropped": rep.dropped}
 
+    async def put_local_entries(self, device_id: str, entries: object) -> dict[str, Any]:
+        """The local MCPs this computer kept that could run on a server, without values,
+        so the owner can move one from the panel later (ADR 0085)."""
+        from selfmcp_server.devices.local_entries import EntryRefused, LocalEntryStore
+
+        try:
+            did = UUID(device_id)
+        except ValueError:
+            raise SetupError(404, "unknown device") from None
+        if str(did) not in self.store.load().get("devices", []):
+            raise SetupError(403, "only for a computer this installer registered")
+        if not isinstance(entries, Mapping):
+            raise SetupError(400, "entries must be an object")
+        ctx = self.deps.ctx
+        if ctx is None:
+            raise SetupError(503, "this server has no data folder")
+        try:
+            ok, refused = LocalEntryStore.for_data_dir(ctx.settings.data_dir).put(
+                did, entries)
+        except EntryRefused as e:
+            raise SetupError(400, str(e)) from None
+        return {"accepted": ok, "refused": refused}
+
     async def issue_token(self, device_id: str, purpose: object, client: object,
                           ttl_days: object,
                           sess: InstallerSession | None = None) -> dict[str, Any]:

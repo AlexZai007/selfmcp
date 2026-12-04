@@ -199,6 +199,10 @@ def build_router(svc: SetupService) -> APIRouter:
         return await svc.issue_token(rq.path_params["device_id"], b.get("purpose"),
                                      b.get("client"), b.get("ttl_days"), s)
 
+    async def put_local_entries(rq: Request, _s: Any) -> Any:
+        b = await _body(rq)
+        return await svc.put_local_entries(rq.path_params["device_id"], b.get("entries"))
+
     async def put_secret(rq: Request, _s: Any) -> Any:
         b = await _body(rq)
         return {"ref": await svc.put_secret(b.get("title"), b.get("value"), b.get("kind"))}
@@ -242,6 +246,7 @@ def build_router(svc: SetupService) -> APIRouter:
     for path, ifn, method, approve in (
             ("/devices", register_device, "POST", True),
             ("/devices/{device_id}/tokens", issue_token, "POST", True),
+            ("/devices/{device_id}/local-mcps", put_local_entries, "PUT", False),
             ("/vault/items", put_secret, "POST", False),
             ("/vault/items/read", read_secret, "POST", True),
             ("/vault/documents", put_document, "POST", False),

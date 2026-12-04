@@ -23,6 +23,28 @@ def add(p: Panel) -> None:
         except ValueError:
             return None
 
+    def _entries(did: uuid.UUID) -> dict[str, Any]:
+        store = p.d.local_entries
+        return store.get(did) if store is not None else {}
+
+    async def _moved(did: uuid.UUID) -> dict[str, tuple[str, str]]:
+        """name -> (draft id, its status) for entries already moved and whose draft is
+        still there; a rejected or expired draft lets the owner move it again."""
+        store = p.d.local_entries
+        mod = p.d.connectors
+        review = mod.review if mod is not None else None
+        if store is None or review is None:
+            return {}
+        out: dict[str, tuple[str, str]] = {}
+        for name, draft_id in store.moved(did).items():
+            try:
+                d = await review.drafts.get(draft_id)
+            except Exception:  # a broken draft store only hides the marker
+                d = None
+            if d is not None and d.status in ("pending", "approved"):
+                out[name] = (draft_id, str(d.status))
+        return out
+
     @p.get("/panel/devices")
     async def devices(rq: Rq) -> Response:
         reg = p.d.devices
@@ -39,8 +61,18 @@ def add(p: Panel) -> None:
                 facts = {k: sorted(v for v in d.values(k) if safe_fact_value(v))
                          for k in FACT_KEYS}
                 last = d.last_reported
+                entries = _entries(d.id)
+                moved = await _moved(d.id)
+                local = [{"name": n, "movable": n in entries and n not in moved
+                          and not entries[n].get("fixed"),
+                          "fixed": bool(entries.get(n, {}).get("fixed")),
+                          "draft": moved.get(n, (None, None))[0],
+                          "moved": moved.get(n, (None, None))[1]}
+                         for n in facts.get("local_mcps", [])]
                 rows.append({
-                    "d": d, "facts": {k: v for k, v in facts.items() if v},
+                    "d": d, "facts": {k: v for k, v in facts.items()
+                                      if v and k != "local_mcps"},
+                    "local": local,
                     "last": last.observed_at if last else None,
                     "stale": bool(last and (now - last.observed_at).days >= FACT_STALE_DAYS),
                     "connections": conns.get(d.id, [])})
@@ -64,6 +96,8 @@ def add(p: Panel) -> None:
             await p.d.devices.revoke(did)
         except (ValueError, KeyError):
             return False
+        if p.d.local_entries is not None:  # its local MCP details are of no use any more
+            p.d.local_entries.drop_device(did)
         return True
 
     @p.post("/panel/devices/{device_id}/revoke")
@@ -85,6 +119,47 @@ def add(p: Panel) -> None:
             except VaultError:
                 return p.go(BACK, "device_lost_unlocked")
         return p.go(BACK, "device_lost")
+
+    @p.post("/panel/devices/{device_id}/local/{name}/move")
+    async def move_local(rq: Rq) -> Response:
+        """"Move to the server" (ADR 0085): the device's own entry (no values) goes
+        through the normal paste -> review path, ignoring the keep-local signals. Nothing
+        is installed here; the review screen asks for the passkey as for any draft."""
+        from selfmcp_core.contracts.connectors import ConnectorError
+        from selfmcp_server.devices.local_entries import snippet
+
+        did, name = device_id(rq), rq.path("name")
+        mod = p.d.connectors
+        review = mod.review if mod is not None else None
+        if p.d.devices is None or did is None or not safe_fact_value(name):
+            return p.go(BACK, "local_gone")
+        dev = await p.d.devices.get(did)
+        if dev is None or dev.revoked or name not in dev.values("local_mcps"):
+            return p.go(BACK, "local_gone")
+        entry = _entries(did).get(name)
+        if entry is None:
+            return p.go(BACK, "local_gone")
+        if entry.get("fixed"):
+            return p.go(BACK, "local_stays")
+        if review is None:
+            return p.go(BACK, "local_failed")
+        pending = (await _moved(did)).get(name)
+        if pending is not None:  # already moved: no second draft
+            if pending[1] == "pending":
+                return p.go(f"/panel/connect/review/{pending[0]}")
+            return p.go(BACK, "local_moved")
+        try:
+            made = await review.paste(snippet(name, entry), channel="owner",
+                                      origin_label=f"device {dev.name}"[:80],
+                                      to_server=True)
+        except ConnectorError:
+            return p.go(BACK, "local_failed")
+        ready = [d for d in made if d.outcome == "draft"]
+        if not ready:
+            return p.go(BACK, "local_stays")
+        if p.d.local_entries is not None:
+            p.d.local_entries.mark_moved(did, name, ready[0].id)
+        return p.go(f"/panel/connect/review/{ready[0].id}")
 
     @p.post("/panel/devices/add")
     async def add_device(rq: Rq) -> Response:

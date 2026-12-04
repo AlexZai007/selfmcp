@@ -67,6 +67,48 @@ async def test_domain_pointing_elsewhere_falls_back_with_a_note(tmp_path: Path) 
     assert "does not resolve" in notes[1]
 
 
+async def test_second_opinion_adds_the_servers_answer(tmp_path: Path) -> None:
+    """ADR 0086: a laptop behind a fake-ip VPN resolves sslip.io to 198.18.x; the server's
+    resolver gives the real address, so sslip stays in the chain (with a note)."""
+    async def laptop(name: str) -> set[str]:
+        return {"198.18.0.7"}
+
+    async def server(name: str) -> set[str]:
+        return {IP} if name == SSLIP else set()
+
+    notes: list[str] = []
+    cfg = chain_cfg(tmp_path, dns_overrides={})
+    cands, cnotes = await tl.candidates(cfg, tl.second_opinion(laptop, server, notes))
+    assert [c.kind for c in cands] == ["sslip", "ip"] and cnotes == []
+    assert len(notes) == 1 and "198.18.0.7" in notes[0] and IP in notes[0]
+
+    agree: list[str] = []
+    await tl.second_opinion(server, server, agree)(SSLIP)
+    assert agree == []  # same answer: no note
+
+
+async def test_server_resolver_parses_getent(tmp_path: Path) -> None:
+    r = FakeRemote().on(r"getent ahosts", f"{IP}\n{IP}\nnot-an-ip\n")
+    assert await st.server_resolver(r)(SSLIP) == {IP}
+    assert await st.server_resolver(r)("bad name;rm") == set()
+    assert sum("getent" in c for c in r.commands) == 1  # invalid names never reach a shell
+
+
+async def test_prod_hostname_prepare_asks_the_server(tmp_path: Path) -> None:
+    cfg = chain_cfg(tmp_path, env="prod", dns_overrides={}, tls_verify_root=None,
+                    acme_ca=None, acme_root=None, acme_staging_root=None,
+                    acme_staging_ca=tl.LE_PRODUCTION.replace("acme-v02", "acme-staging-v02"))
+    r = FakeRemote().on(r"getent ahosts", f"{IP}\n").on(r"date \+%s", "1700000000\n")
+
+    async def fake_ip(name: str) -> set[str]:
+        return {"198.18.0.7"}
+
+    ctx = st.StepContext(cfg, r, in_container=False)
+    notes = await st.hostname_prepare(ctx, fake_ip)
+    assert ctx.site is not None and ctx.site.kind == "sslip", notes
+    assert any("VPN or DNS filter" in n for n in notes)
+
+
 def test_prod_uses_system_dns_and_lets_encrypt(tmp_path: Path) -> None:
     cfg = chain_cfg(tmp_path, env="prod", dns_overrides={}, tls_verify_root=None,
                     acme_ca=None, acme_root=None, acme_staging_ca=tl.LE_PRODUCTION.replace(

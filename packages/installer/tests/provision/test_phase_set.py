@@ -123,6 +123,8 @@ class Bed:
     authorized: list[bytes] = field(default_factory=list)
     password_tries: list[tuple[str, bool]] = field(default_factory=list)
     known_hosts: Path | None = None
+    root_keys: list[bytes] = field(default_factory=list)  # provider-installed owner keys
+    key_tries: list[str] = field(default_factory=list)
 
 
 @pytest.fixture
@@ -146,6 +148,9 @@ async def bed(tmp_path: Path) -> AsyncIterator[Bed]:
             return True
 
         def validate_public_key(self, username: str, key: asyncssh.SSHKey) -> bool:
+            b.key_tries.append(username)
+            if username == "root":
+                return key.public_data in b.root_keys
             return username == "selfmcp" and key.public_data in b.authorized
 
     def process(proc: asyncssh.SSHServerProcess[str]) -> None:
@@ -238,6 +243,78 @@ async def test_ssh_wrong_password_retries_then_needs_user(
     assert rec.status == "needs_user" and "refused the SSH password" in (rec.message or "")
     assert len(bed.password_tries) == 3
     assert "fingerprint_ok" not in [f.name for f in wiz.asked[1].fields]  # asked once
+
+
+def owner_key(tmp_path: Path) -> tuple[Path, asyncssh.SSHKey]:
+    """The owner's own key, as a provider put it on root (no root password)."""
+    from selfmcp_installer.ssh import ensure_keypair
+
+    path = tmp_path / "owner_ed25519"
+    return path, ensure_keypair(path)
+
+
+async def test_ssh_key_only_provider_needs_no_password(
+        tmp_path: Path, bed: Bed, stub_server_steps: list[str]) -> None:
+    """ADR 0086: root accepts only the owner's key; --ssh-key logs in with it once, the
+    admin user gets the same key, and no password is ever asked or sent."""
+    path, key = owner_key(tmp_path)
+    bed.root_keys.append(key.public_data)
+    phase = ssh_phase(tmp_path, ssh_key_path=path)
+    wiz = FakeWizard(answers={"ssh": {"fingerprint_ok": "cannot_check"}})
+    out = await step(phase, cloud_state(bed), wiz)
+    rec = out.phases["ssh"]
+    assert rec.status == "done", rec.message
+    assert rec.detail["initial_login"] == "key" and rec.detail["key_login"] is True
+    assert "password" not in [f.name for f in wiz.asked[0].fields]
+    assert len(wiz.asked) == 1 and bed.password_tries == []
+    assert stub_server_steps == ["preflight:root", "admin_user"]
+    assert bed.authorized == [key.public_data]
+    # the host key was recorded before the key was offered
+    assert bed.key_tries[0] == "root"
+    assert KnownHosts(tmp_path / ".selfmcp" / "known_hosts").lookup("127.0.0.1", bed.port)
+
+
+async def test_ssh_key_refused_for_root_falls_back_to_password(
+        tmp_path: Path, bed: Bed, stub_server_steps: list[str]) -> None:
+    path, _ = owner_key(tmp_path)  # not on the server
+    phase = ssh_phase(tmp_path, ssh_key_path=path)
+    wiz = FakeWizard(answers={"ssh": [{"fingerprint_ok": "match"},
+                                      {"password": SecretStr(PASSWORD)}]})
+    out = await step(phase, cloud_state(bed), wiz)
+    rec = out.phases["ssh"]
+    assert rec.status == "done", rec.message
+    assert rec.detail["initial_login"] == "password"
+    assert "password" not in [f.name for f in wiz.asked[0].fields]
+    assert "password" in [f.name for f in wiz.asked[1].fields]
+    assert "refused the key for root" in " ".join(wiz.lines)
+    assert bed.password_tries == [(PASSWORD, True)]
+
+
+async def test_ssh_key_path_missing_is_not_tried_first(
+        tmp_path: Path, bed: Bed, stub_server_steps: list[str]) -> None:
+    """A --ssh-key path that does not exist gets a fresh key, which no provider knows:
+    the password is asked at once instead of offering that key to root."""
+    phase = ssh_phase(tmp_path, ssh_key_path=tmp_path / "missing_ed25519")
+    wiz = FakeWizard(answers={"ssh": {"fingerprint_ok": "match",
+                                      "password": SecretStr(PASSWORD)}})
+    out = await step(phase, cloud_state(bed), wiz)
+    rec = out.phases["ssh"]
+    assert rec.status == "done", rec.message
+    assert rec.detail["initial_login"] == "password"
+    assert "password" in [f.name for f in wiz.asked[0].fields]
+    assert "root" not in bed.key_tries[:1]
+
+
+async def test_ssh_key_with_passphrase_asks_plainly(
+        tmp_path: Path, bed: Bed, stub_server_steps: list[str]) -> None:
+    path = tmp_path / "locked_ed25519"
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    path.write_bytes(key.export_private_key("pkcs8-pem", passphrase="pass-" + "phrase"))
+    out = await step(ssh_phase(tmp_path, ssh_key_path=path), cloud_state(bed),
+                     FakeWizard(answers={"ssh": {"fingerprint_ok": "match"}}))
+    rec = out.phases["ssh"]
+    assert rec.status == "needs_user" and "passphrase" in (rec.message or "")
+    assert bed.password_tries == [] and bed.key_tries == []
 
 
 async def test_ssh_mismatch_stops_before_sending_anything(

@@ -31,7 +31,7 @@ def run(
     reset_host_key: Annotated[bool, typer.Option(help="Forget the recorded host key")] = False,
     json_out: Annotated[bool, typer.Option("--json", help="Print the report as JSON")] = False,
 ) -> None:
-    """Provision a fresh Ubuntu 24.04 server and deploy the stack (idempotent)."""
+    """Provision a fresh Ubuntu 24.04 or 26.04 server and deploy the stack (idempotent)."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     password = sys.stdin.readline().rstrip("\r\n") if password_stdin else None
     try:

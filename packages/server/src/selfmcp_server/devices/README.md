@@ -18,6 +18,8 @@ Devices are labels for applicability and `overview`; never permission subjects. 
 - `identity.py`: `device_from_token()`, `other_devices_from_token()`, `commit_author()`.
 - `applies.py`: `Applicability.applies()`, `spec_from_front_matter`, `skill_preamble`, `flag`.
 - `capabilities.py`: "only on <device>" lines and the refusal text. `skills.py`: `get_skill` stub.
+- `local_entries.py`: how a device runs its kept MCPs, without values (installer
+  `PUT /setup/api/devices/{id}/local-mcps`), for the panel's "Move to the server" (ADR 0085).
 
 **Test.**
 ```

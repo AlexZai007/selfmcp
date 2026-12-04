@@ -45,6 +45,8 @@ print(json.dumps({
     "catalog": [str(p) for p in cat] if cat else None,
     "bundle_files": sorted(p.name for p in bundle.iterdir()) if bundle else [],
     "curated": len(catalog.curated),
+    "local_only": len(catalog.local_only),
+    "signals": catalog.signals is not None,
     "first_party": sorted(m.id for m in catalog.installed),
 }))
 """
@@ -90,6 +92,7 @@ def install_and_probe(base: Path, wheels: Path) -> dict[str, Any]:
 # Whole folders the installer wheel force-includes: nothing in them may ship that git does
 # not track (a local draft or a .env left there; ADR 0068 #3).
 TREES = {"catalog/connectors": "selfmcp_installer/_catalog/curated/",
+         "catalog/local-only": "selfmcp_installer/_catalog/local_only/",
          "deploy/host": "selfmcp_installer/_deploy/host/"}
 
 
@@ -142,6 +145,8 @@ def main(argv: list[str]) -> int:
         errors.append(f"bundle lacks {sorted(missing)}")
     if not info["catalog"] or not int(info["curated"]) > 0:
         errors.append("no curated catalog in the wheel")
+    if not int(info["local_only"]) > 0 or not info["signals"]:
+        errors.append("no local-only catalog (placement signals) in the wheel")
     if not {"mail", "telegram"} <= set(info["first_party"]):
         errors.append(f"first-party manifests missing: {info['first_party']}")
     print(json.dumps({"epoch": epoch, "wheels": first, **info}, indent=2))

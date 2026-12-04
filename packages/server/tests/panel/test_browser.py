@@ -217,7 +217,7 @@ async def test_panel_in_a_browser_with_a_virtual_authenticator(tmp_path: Path) -
         # ---- a connector install: paste -> review -> install
         before = len(await env.mod.registry.instances())
         await page.goto(base + "/panel/connect")
-        await page.fill('textarea[name="text"]', "uvx qz-browser-mcp")
+        await page.fill('textarea[name="text"]', "uvx qz-weather-mcp")  # not a browser MCP
         await page.click('form[action="/panel/connect/paste"] button.primary')
         await page.wait_for_url("**/panel/connect/review/d_*")
         await page.fill('input[name="namespace"]', "qzbrowser")

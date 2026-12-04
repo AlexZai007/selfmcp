@@ -57,9 +57,13 @@ def add(p: Panel) -> None:
         text = rq.form.get("text", "").strip()
         if not text or len(text) > p.d.settings.max_paste_chars:
             return await overview(rq, error=p.t("connect.paste.bad"), status=400)
+        # "Put it on the server anyway" (ADR 0085): the owner has the last word over the
+        # keep-on-this-computer default; what cannot run on a server still stays local.
+        to_server = rq.form.get("to_server") == "1"
         try:
             # Owner channel: values found in the text may pre-fill secret slots (#13).
-            made = await review.paste(text, channel="owner", origin_label="panel paste")
+            made = await review.paste(text, channel="owner", origin_label="panel paste",
+                                      to_server=to_server)
         except ConnectorError:
             return await overview(rq, error=p.t("connect.paste.failed"), status=400)
         ready = [d for d in made if d.outcome == "draft"]

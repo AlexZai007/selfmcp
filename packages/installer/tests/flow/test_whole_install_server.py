@@ -142,3 +142,53 @@ async def test_whole_install_against_the_real_routes(tmp_path: Path, os_name: st
     server_state = svc.store.path.read_text()  # bookkeeping only: refs, paths, choices
     for p in exp["planted"]:
         assert w.fx.values[p["id"]] not in server_state, p["id"]
+    if os_name == "macos":
+        await _local_tools_end_to_end(server, dev, w)
+
+
+async def _local_tools_end_to_end(server: Any, dev: Any, w: RealServerWorld) -> None:
+    """ADR 0085 end to end on the migrated fixture: playwright with ``--browser`` and
+    blender-mcp stayed on this computer; another device hears "only on test-computer" in
+    ``overview`` and ``search_tools``, a call through the hub is refused, and the owner's
+    "move to the server" of playwright makes a normal connector draft."""
+    from selfmcp_core.testing.fakes import principal
+    from selfmcp_server.devices.local_entries import LocalEntryStore, snippet
+    from selfmcp_server.mcp_front.server import FrontServer
+
+    ctx = server.app.state.ctx
+    assert {"browser", "blender"} <= set(dev.values("local_mcps"))
+    phone = await server.svc.deps.registry.add(principal_id="owner", name="phone",
+                                               kind="account_surface", approved_by="cli")
+    front = FrontServer(lambda: ctx.services)
+    there = principal(device_id=phone.id)
+    pv = "2026-07-28"
+
+    ov = await front.call(there, "overview", {}, protocol_version=pv)
+    text = ov.content[0]["text"]
+    assert "browser — only on test-computer (not this device)" in text
+    assert "blender — only on test-computer (not this device)" in text
+    for query, name in (("control the browser", "browser"), ("blender scene", "blender")):
+        r = await front.call(there, "search_tools", {"query": query}, protocol_version=pv)
+        hit = next(t for t in r.structured["tools"] if t.get("local_only")
+                   and t["name"] == name)
+        assert hit["available_on"] == ["test-computer"] and hit["callable_here"] is False
+    refused = await front.call(there, "browser", {}, protocol_version=pv)
+    assert refused.is_error and refused.structured["error"] == "not_on_this_device"
+    here = await front.call(principal(device_id=dev.id), "overview", {}, protocol_version=pv)
+    assert "browser — only on" not in here.content[0]["text"]
+
+    # what the panel's "move to the server" uses: entries without values on the server
+    entries = LocalEntryStore.for_data_dir(ctx.settings.data_dir).get(dev.id)
+    assert entries["blender"] == {"fixed": True}
+    assert entries["browser"]["args"] == ["-y", "@playwright/mcp@latest", "--browser",
+                                          "chrome"]
+    stored = (ctx.settings.data_dir / "devices" / "local_mcps.json").read_text()
+    for value in w.fx.values.values():
+        assert value not in stored
+    review = server.svc.deps.connectors.review
+    (d,) = await review.paste(snippet("browser", entries["browser"]), channel="owner",
+                              origin_label="device test-computer", to_server=True)
+    assert d.outcome == "draft"
+    assert d.manifest["source"]["identifier"] == "@playwright/mcp"
+    (kept,) = await review.paste(snippet("browser", entries["browser"]), channel="owner")
+    assert kept.outcome == "device_capability"  # without the owner's choice it stays

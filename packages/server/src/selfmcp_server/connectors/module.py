@@ -7,7 +7,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -88,11 +88,30 @@ def real_derive_trust(release_file: Path | None) -> DeriveTrust:
     return fn
 
 
-def real_infer() -> Infer:
-    from selfmcp_core.connectors.infer import infer
+def real_infer(local_only_dir: Path | None = None) -> Infer:
+    """``infer`` with the local-only catalog data (``catalog/local-only``, ADR 0085), so a
+    pasted browser or desktop MCP is a device capability here too. ``placement="server"``
+    is the owner's "move to the server" from the Devices screen."""
+    from selfmcp_core.connectors.infer import InferCatalog, infer
+    from selfmcp_core.connectors.placement import load_local_only
 
-    def run(text: str, channel: InputChannel, /) -> list[Inferred]:
-        return list(infer(text, channel).items)
+    cache: list[InferCatalog] = []
+
+    def catalog() -> InferCatalog:
+        if not cache:
+            if local_only_dir is not None:
+                folder: Path | None = local_only_dir
+            else:
+                from selfmcp_server.catalog.curated import default_root
+
+                folder = default_root() / "local-only"
+            manifests, signals = load_local_only(folder)
+            cache.append(InferCatalog(local_only=manifests, signals=signals))
+        return cache[0]
+
+    def run(text: str, channel: InputChannel, /, *,
+            placement: Literal["auto", "server"] = "auto") -> list[Inferred]:
+        return list(infer(text, channel, catalog=catalog(), placement=placement).items)
 
     return run
 

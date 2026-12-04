@@ -27,6 +27,7 @@ from selfmcp_installer.contracts.types import OsName
 from selfmcp_installer.device.hub import OwnerSession
 from selfmcp_installer.migrate.catalog import load_catalog
 from selfmcp_installer.migrate.ledger import Ledger
+from selfmcp_installer.migrate.placement import load_choices
 from selfmcp_installer.migrate.plan import MigrationPlan, plan_migration
 from selfmcp_installer.migrate.upload import ledger_path
 from selfmcp_installer.scan.reader import HostReader
@@ -51,7 +52,8 @@ def _source_root() -> Path | None:
 
 def packaged_catalog(package_dir: Path | None = None) -> tuple[Path, Path] | None:
     """``selfmcp_installer/_catalog`` of an installed wheel (package data, ADR 0070):
-    ``curated/`` (catalog/connectors) and ``first_party/<id>/selfmcp.connector.yaml``."""
+    ``curated/`` (catalog/connectors) and ``first_party/<id>/selfmcp.connector.yaml``.
+    ``local_only/`` (catalog/local-only, ADR 0085) sits next to them."""
     from importlib.resources import files
 
     try:
@@ -68,11 +70,12 @@ def default_catalog() -> InferCatalog:
     checkout; neither (a broken install) leaves inference its built-in rules only."""
     packaged = packaged_catalog()
     if packaged is not None:
-        return load_catalog(*packaged)
+        return load_catalog(*packaged, local_only_dir=packaged[0].parent / "local_only")
     root = _source_root()
     if root is None:
         return EMPTY_CATALOG
-    return load_catalog(root / "catalog" / "connectors", root / "connectors")
+    return load_catalog(root / "catalog" / "connectors", root / "connectors",
+                        local_only_dir=root / "catalog" / "local-only")
 
 
 @dataclass
@@ -125,11 +128,20 @@ class Runtime:
         return self._scan
 
     def plan(self, os_name: OsName) -> MigrationPlan:
+        """The migration plan with the owner's saved placement choices (ADR 0085)."""
         if self._plan is None:
-            cat = self.ctx.extra.get("catalog")
-            self._plan = plan_migration(self.scan(os_name).findings,
-                                        cat if cat is not None else default_catalog())
+            self._plan = plan_migration(self.scan(os_name).findings, self.catalog,
+                                        load_choices(self.selfmcp_dir) or {})
         return self._plan
+
+    @property
+    def catalog(self) -> InferCatalog:
+        cat = self.ctx.extra.get("catalog")
+        return cast(InferCatalog, cat) if cat is not None else default_catalog()
+
+    def forget_plan(self) -> None:
+        """The choices changed: build the plan again on the next ``plan()``."""
+        self._plan = None
 
     def ledger(self, state: InstallState) -> Ledger:
         if self._ledger is None:

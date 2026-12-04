@@ -195,6 +195,13 @@ class HttpInstallerApi:
         return RegisteredDevice(UUID(str(d["id"])), str(d["name"]), int(d["accepted"]),
                                 int(d["dropped"]))
 
+    async def put_local_entries(self, owner: OwnerSession, *, device_id: UUID,
+                                entries: Mapping[str, Any]) -> int:
+        """ADR 0085: the local MCPs kept on this computer, without values."""
+        d = await self._call(owner, "PUT", f"/devices/{device_id}/local-mcps",
+                             json={"entries": dict(entries)})
+        return int(d.get("accepted") or 0)
+
     async def issue_token(self, owner: OwnerSession, *, device_id: UUID,
                           purpose: TokenPurpose, client: ClientId | None = None,
                           ttl_days: int = 365) -> IssuedToken:

@@ -20,7 +20,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from selfmcp_core.connectors.infer import EMPTY_CATALOG, InferCatalog, InferResult, infer
+from selfmcp_core.connectors.infer import (
+    EMPTY_CATALOG,
+    InferCatalog,
+    InferResult,
+    PlacementPref,
+    infer,
+)
 from selfmcp_installer.contracts.types import CLIENT_IDS, ClientId, OsName
 
 FindingKind = Literal[
@@ -119,10 +125,12 @@ class Finding:
 
 
 def infer_entry(f: Finding, catalog: InferCatalog = EMPTY_CATALOG, *,
-                existing_ids: tuple[str, ...] = ()) -> InferResult:
-    """Run the shared inference on one ``mcp_entry`` finding (owner channel)."""
+                existing_ids: tuple[str, ...] = (),
+                placement: PlacementPref = "auto") -> InferResult:
+    """Run the shared inference on one ``mcp_entry`` finding (owner channel).
+    ``placement="server"``: the owner chose "move to the server" (ADR 0085)."""
     if f.kind != "mcp_entry":
         raise FindingInvalid("only mcp_entry findings are inferred")
     text = json.dumps({"mcpServers": {f.payload["name"]: dict(f.payload["entry"])}})
     return infer(text, "owner", catalog=catalog, origin=f"config file {f.source_path}",
-                 existing_ids=existing_ids)
+                 existing_ids=existing_ids, placement=placement)

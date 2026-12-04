@@ -144,7 +144,10 @@ async def test_full_rewrite_only_self_and_local_entries_remain(world):
             assert names <= expect | {"self"}
         assert set(rec.kept) >= kept
     cc = json.loads((world.fx.home / ".claude.json").read_text())
-    assert set(cc["mcpServers"]) == {"self", "local-files"}
+    local = {m["name"] for m in world.fx.expected["migration"]
+             if m["client"] == "claude_code" and m["scope"] == "user" and m.get("kept")}
+    assert "local-files" in local
+    assert set(cc["mcpServers"]) == {"self"} | local
     assert cc["mcpServers"]["self"] == {"url": URL}
     assert cc["numStartups"] == 12
     (proj,) = cc["projects"].values()
@@ -201,7 +204,7 @@ async def test_without_claude_cli_the_client_must_be_closed(tmp_path):
     rec = next(c for c in state.clients if c.client == "claude_code")
     assert rec.verified and "docs-remote" in rec.removed
     cc = json.loads((w.fx.home / ".claude.json").read_text())
-    assert set(cc["mcpServers"]) == {"self", "local-files"}
+    assert set(cc["mcpServers"]) == {"self", "local-files", "browser", "blender"}
 
 
 async def test_client_that_stays_open_fails_the_phase(tmp_path):

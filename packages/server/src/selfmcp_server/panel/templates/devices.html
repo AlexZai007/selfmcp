@@ -14,6 +14,13 @@
 {% for key, values in r.facts.items() %}<dt>{{ label("fact", key) }}</dt><dd>{% for x in values %}<code>{{ x }}</code> {% endfor %}</dd>{% endfor %}
 </dl>
 {% endif %}
+{% if r.local %}
+<h3>{{ t("devices.local_heading") }}</h3>
+<p class="muted">{{ t("devices.local_note") }}</p>
+<ul class="plain">{% for m in r.local %}<li><code>{{ m.name }}</code>
+{% if r.d.revoked %}{% elif m.moved == "pending" %}<a href="/panel/connect/review/{{ m.draft }}">{{ t("devices.local_waiting") }}</a>{% elif m.moved == "approved" %}<span class="muted">{{ t("devices.local_on_server") }}</span>{% elif m.movable %}<form method="post" action="/panel/devices/{{ r.d.id }}/local/{{ m.name }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button title="{{ t('devices.local_move_note') }}">{{ t("devices.local_move") }}</button></form>{% elif m.fixed %}<span class="muted">{{ t("devices.local_fixed") }}</span>{% else %}<span class="muted">{{ t("devices.local_unknown") }}</span>{% endif %}</li>{% endfor %}</ul>
+{% if not r.d.revoked and r.local|selectattr("movable")|list %}<p class="muted">{{ t("devices.local_move_note") }}</p>{% endif %}
+{% endif %}
 {% if r.connections %}
 <p>{{ t("devices.connections") }}</p>
 <ul class="plain">{% for c in r.connections %}<li>{{ v(c.label) }} <span class="tag">{{ label("family", c.family) }}</span>{% if c.last_used_at %} · {{ dt(c.last_used_at) }}{% endif %}</li>{% endfor %}</ul>

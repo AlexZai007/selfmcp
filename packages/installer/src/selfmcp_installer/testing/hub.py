@@ -54,6 +54,8 @@ class FakeHub:
     vault: dict[str, str] = field(default_factory=dict, repr=False)
     kinds: dict[str, str] = field(default_factory=dict)  # vault ref -> personal|connector
     drafts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # device id -> fact name -> entry without values (ADR 0085)
+    local_entries: dict[UUID, dict[str, Any]] = field(default_factory=dict)
     tokens: list[IssuedToken] = field(default_factory=list, repr=False)
     conns: list[ConnectionInfo] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
@@ -129,6 +131,18 @@ class FakeHub:
         self.drafts[did] = {"manifest": dict(manifest), "secret_refs": dict(secret_refs),
                             "origin": origin}
         return did
+
+    async def put_local_entries(self, owner: OwnerSession, *, device_id: UUID,
+                                entries: Mapping[str, Any]) -> int:
+        self._owner(owner, "put_local_entries")
+        if device_id not in self.devices:
+            raise HubError("unknown device")
+        text = json.dumps(entries)
+        for v in self.vault.values():
+            if v in text:
+                raise AssertionError("a local entry holds a secret value")
+        self.local_entries[device_id] = dict(entries)
+        return len(entries)
 
     async def connections(self, owner: OwnerSession) -> Sequence[ConnectionInfo]:
         self._owner(owner, "connections")

@@ -8,7 +8,9 @@
 3. ``ssh``: the host key is fetched *before* any password is sent and shown in the wizard
    (TOFU, S20); the password (``--password-stdin`` or the wizard, memory only) logs in
    once as the initial user, which creates the admin user with the installer key; then a
-   fresh key login must work. Nothing after this phase uses the password.
+   fresh key login must work. Nothing after this phase uses the password. With
+   ``--ssh-key`` and no password, that key logs in as the initial user first (providers
+   that put the owner's key on root and set no password, ADR 0086).
 4. ``provision``: everything else of §13.4 over the key (``provision.provision``); the
    canonical URL lands in ``target.canonical_url``.
 
@@ -30,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
+import asyncssh
 from pydantic import SecretStr
 
 from selfmcp_installer.contracts.phase import NeedsUser, Phase, PhaseFailed
@@ -281,7 +284,14 @@ class SshPhase:
         first_seen = recorded is None
         if not first_seen and _key_words(recorded) != _key_words(_line(server_key)):
             raise NeedsUser(HOST_KEY_CHANGED)
-        key = ensure_keypair(s.key_path)
+        key_existed = s.key_path.exists()
+        try:
+            key = ensure_keypair(s.key_path)
+        except (asyncssh.KeyImportError, ValueError) as e:
+            raise NeedsUser(f"cannot read the SSH key {s.key_path.name} ({e}); it may have "
+                            "a passphrase. Give a key without a passphrase with --ssh-key, "
+                            "or leave --ssh-key out to use the installer's own key, then "
+                            "resume") from None
         cfg_probe = s.config(state)  # validates host/user names before any login
         detail = dict(state.phases["ssh"].detail)
         # Re-run or --ssh-key: the key may already be accepted.
@@ -290,12 +300,17 @@ class SshPhase:
             detail.update(key_login=True, fingerprint=fingerprint)
             return _with_target(state, fingerprint, detail)
         password = self.ctx.ssh_password
+        # Providers that install the owner's key for root (no root password at all): with
+        # --ssh-key and no password, that key logs in as the initial user first (ADR 0086).
+        # A path that did not exist got a fresh key just now: no provider knows it.
+        key_first = (self.ctx.ssh_key_path is not None and password is None
+                     and key_existed)
         tries = 0
         while True:
             ans = None
-            if first_seen or password is None or tries:
-                ans = await ui.ask(ssh_form(fingerprint, first_seen, password is None or
-                                            tries > 0))
+            ask_password = (password is None and not key_first) or tries > 0
+            if first_seen or ask_password:
+                ans = await ui.ask(ssh_form(fingerprint, first_seen, ask_password))
                 if ans.values.get("fingerprint_ok") == "different":
                     raise PhaseFailed("the server's fingerprint does not match the one "
                                       "your provider shows; nothing was sent to it")
@@ -310,11 +325,23 @@ class SshPhase:
                 known.record(t.host, t.ssh_port, server_key)
                 first_seen = False
                 detail["host_key_first_seen"] = True
+            if key_first:
+                key_first = False
+                try:
+                    await _first_login_guarded(
+                        s.config(state.with_phase("ssh", detail=detail)), known, key)
+                except AuthFailed:
+                    ui.progress(f"the server refused the key for {t.ssh_user}; enter the "
+                                "SSH password instead")
+                    continue
+                detail["initial_login"] = "key"
+                break
             if password is None:
                 raise NeedsUser("enter the server's SSH password in the installer window")
             try:
-                await _first_login(s.config(state.with_phase("ssh", detail=detail),
-                                            password=password), known, key)
+                await _first_login_guarded(s.config(state.with_phase("ssh", detail=detail),
+                                                    password=password), known, key)
+                detail["initial_login"] = "password"
                 break
             except AuthFailed:
                 tries += 1
@@ -324,10 +351,6 @@ class SshPhase:
                                     "check it in your provider's console, then resume"
                                     ) from None
                 ui.progress("the server refused the password; try again")
-            except HostKeyChanged:
-                raise NeedsUser(HOST_KEY_CHANGED) from None
-            except ProvisionError as e:  # preflight on the server: OS, RAM, CPU
-                raise PhaseFailed(str(e)) from None
         # The password is used once (ARCH §13.4): drop it from daemon memory.
         self.ctx.ssh_password = None
         if not await _key_login_ok(cfg_probe, known, key):
@@ -363,14 +386,26 @@ async def _key_login_ok(cfg: ProvisionConfig, known: KnownHosts, key: Any) -> bo
 
 
 async def _first_login(cfg: ProvisionConfig, known: KnownHosts, key: Any) -> None:
-    """Password as the initial user, once: server preflight + admin user with the key."""
-    assert cfg.password is not None
-    session: SSHSession = await connect(cfg.host, cfg.port, cfg.user, known_hosts=known,
-                                        password=cfg.password.get_secret_value())
+    """Once as the initial user, with the password or (no password) the given key:
+    server preflight + admin user with the installer key."""
+    session: SSHSession = await connect(
+        cfg.host, cfg.port, cfg.user, known_hosts=known,
+        password=cfg.password.get_secret_value() if cfg.password is not None else None,
+        client_key=key if cfg.password is None else None)
     async with session:
         ctx = st.StepContext(cfg, session, await st.detect_container(session))
         await st.preflight(ctx)
         await st.admin_user(ctx, public_key_line(key))
+
+
+async def _first_login_guarded(cfg: ProvisionConfig, known: KnownHosts, key: Any) -> None:
+    """``_first_login`` with the phase's error mapping; ``AuthFailed`` passes through."""
+    try:
+        await _first_login(cfg, known, key)
+    except HostKeyChanged:
+        raise NeedsUser(HOST_KEY_CHANGED) from None
+    except ProvisionError as e:  # preflight on the server: OS, RAM, CPU
+        raise PhaseFailed(str(e)) from None
 
 
 def _with_target(state: InstallState, fingerprint: str,
