@@ -57,7 +57,7 @@ only inside the export module instead of the shared `SETTINGS_NOT_EXPORTED`.
 | `make e2e-export-import` | 1 passed (Local A -> Cloud fake VPS -> Local B) |
 | statistics: payload snapshot + nothing before the wizard choice | `packages/server/tests/telemetry`, `packages/telemetry-relay`, wizard schema: 25 passed |
 | `make fakevps-e2e` | 15 passed (no regression) |
-| gitleaks v8.30.1 `git` over full history | see the PLAN M6 row (run after the commit) |
+| gitleaks v8.30.1 `git` over full history | no leaks, 44 commits (after commit 379d6bf) |
 
 One test-only fix on the way: the restore e2e created a draft right after the connector
 install returned `ready`, racing the hub's catalog sync of the fresh runner (IndexError on
