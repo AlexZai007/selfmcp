@@ -6,6 +6,8 @@ from typing import Any
 
 from jinja2 import Environment, select_autoescape
 
+from selfmcp_core.brand import brand_page
+
 _PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -131,13 +133,14 @@ yourself)</label>{% endif %}
 """
 
 _ERROR = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<title>Authorization error</title></head><body style="font:16px system-ui;max-width:32rem;
-margin:2rem auto"><h1>Cannot continue</h1><p>{{ message }}</p></body></html>"""
+<title>Authorization error</title><style>body{font:16px system-ui;max-width:32rem;
+margin:2rem auto;padding:0 1rem}</style></head><body><h1>Cannot continue</h1>
+<p>{{ message }}</p></body></html>"""
 
 _env = Environment(autoescape=select_autoescape(default=True, default_for_string=True))
-_page = _env.from_string(_PAGE)
-_error = _env.from_string(_ERROR)
-_picker = _env.from_string(_PICKER)
+_page = _env.from_string(brand_page(_PAGE))
+_error = _env.from_string(brand_page(_ERROR))
+_picker = _env.from_string(brand_page(_PICKER))
 
 
 def consent_page(**kw: Any) -> str:

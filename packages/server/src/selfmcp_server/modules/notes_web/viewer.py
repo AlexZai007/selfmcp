@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, Response
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from markupsafe import Markup
 
+from selfmcp_core.brand import FAVICON_LINK, brand_html
 from selfmcp_server.modules.notes_web.owner_ops import OwnerNotes, OwnerOpError
 from selfmcp_server.modules.notes_web.public import PublicLinks
 from selfmcp_server.modules.notes_web.render import diff_lines, render, split_front_matter
@@ -63,6 +64,7 @@ class NotesViewer:
             autoescape=select_autoescape(default=True, default_for_string=True),
             undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
         self.env.globals.update(panel.env.globals)
+        self.env.globals.update(brand=brand_html(), favicon=FAVICON_LINK)
         self.env.globals.update(t=self.strings.t, tn=self.strings.tn, label=self.strings.label)
         self.css_v = hashlib.sha256(b"".join(  # cache key of every file in static/
             f.read_bytes() for f in sorted((HERE / "static").iterdir()) if f.is_file())

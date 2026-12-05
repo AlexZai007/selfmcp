@@ -145,6 +145,10 @@ def add(p: Panel) -> None:
                 "start_url": "/panel/", "scope": "/panel/", "display": "standalone",
                 "background_color": "#ffffff", "theme_color": "#1f2933",
                 "icons": [{"src": "/panel/static/icon.svg", "sizes": "any",
-                           "type": "image/svg+xml", "purpose": "any"}]}
+                           "type": "image/svg+xml", "purpose": "any"},
+                          {"src": "/panel/static/icon-180.png", "sizes": "180x180",
+                           "type": "image/png", "purpose": "any"},
+                          {"src": "/panel/static/icon-512.png", "sizes": "512x512",
+                           "type": "image/png", "purpose": "any"}]}
         return Response(json.dumps(body), media_type="application/manifest+json",
                         headers={**p.headers, "Cache-Control": "public, max-age=3600"})

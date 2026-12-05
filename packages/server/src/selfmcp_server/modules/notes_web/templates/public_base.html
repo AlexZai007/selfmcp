@@ -7,9 +7,11 @@
 <meta name="referrer" content="no-referrer">
 <title>{% block title %}{{ t("public_page.title") }}{% endblock %}</title>
 <link rel="stylesheet" href="/notes/static/public.css">
+{{ favicon|safe }}
 </head>
 <body>
 <main>
+{{ brand|safe }}
 {% block main %}{% endblock %}
 </main>
 <footer><small>{{ t("public_page.footer") }}</small></footer>

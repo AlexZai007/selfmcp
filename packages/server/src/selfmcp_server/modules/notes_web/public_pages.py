@@ -27,7 +27,7 @@ from selfmcp_server.modules.notes_web.owner_ops import OwnerNotes, iter_notes
 from selfmcp_server.modules.notes_web.public import PUBLIC_PREFIX, PublicLink, PublicLinks
 from selfmcp_server.modules.notes_web.render import render, split_front_matter
 
-CSP = ("default-src 'none'; style-src 'self'; img-src 'none'; form-action 'none'; "
+CSP = ("default-src 'none'; style-src 'self'; img-src data:; form-action 'none'; "
        "frame-ancestors 'none'; base-uri 'none'")
 HEADERS = {"Content-Security-Policy": CSP, "Cache-Control": "no-store",
            "X-Robots-Tag": "noindex, nofollow, noarchive", "Referrer-Policy": "no-referrer",

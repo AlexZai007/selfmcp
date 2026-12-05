@@ -48,7 +48,8 @@ def test_page_shows_preview_and_is_locked_down(h: Any) -> None:
     assert 'type="password"' not in r.text and "assword" not in r.text  # ARCH §6.3
     csp = r.headers["content-security-policy"]
     assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
-    assert "script-src 'nonce-" in csp and "unsafe-inline'; connect" in csp
+    assert "script-src 'nonce-" in csp
+    assert "style-src 'unsafe-inline'; img-src data:; connect" in csp
     assert "'unsafe-eval'" not in csp and "script-src 'unsafe-inline'" not in csp
     assert r.headers["cache-control"] == "no-store" and r.headers["x-frame-options"] == "DENY"
     cookie = r.headers["set-cookie"].lower()

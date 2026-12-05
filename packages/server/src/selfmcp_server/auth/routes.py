@@ -91,7 +91,8 @@ def _with_params(uri: str, params: dict[str, str]) -> str:
 def _html(body: str, status: int = 200, *, form_target: str | None = None,
           https: bool = False) -> HTMLResponse:
     form_action = "'self'" + (f" {origin_of(form_target)}" if form_target else "")
-    csp = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
+    csp = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+           "frame-ancestors 'none'; "
            f"base-uri 'none'; form-action {form_action}")
     headers = {**NO_STORE, "Content-Security-Policy": csp, "X-Frame-Options": "DENY",
                "Referrer-Policy": CONSENT_REFERRER_POLICY, "X-Content-Type-Options": "nosniff"}

@@ -36,6 +36,8 @@ async def test_round_trip_both_eras(stack, mode):
             assert c.protocol_version == expected_era
         else:
             assert c.protocol_version != "2026-07-28"
+        icons = c.server_info.icons or []  # brand mark (MCP Implementation.icons)
+        assert icons and icons[0].src.startswith("data:image/svg+xml;base64,")
         instr = c.instructions or ""
         head = instr[:512]
         for rule in RULES:

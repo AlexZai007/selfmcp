@@ -51,6 +51,7 @@ from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp
 
+from selfmcp_core.brand import FAVICON_DATA_URI
 from selfmcp_core.contracts import Principal, ToolResult
 from selfmcp_core.contracts.tools import InputRequest, InputResponse
 from selfmcp_server.mcp_front.server import FrontServer
@@ -230,6 +231,7 @@ class SdkFront:
         self.inprocess_principal: Principal | None = None  # tests only (no HTTP request)
         self.server = _DualEraServer(
             SERVER_NAME, version=version, title="SelfMCP",
+            icons=[types.Icon(src=FAVICON_DATA_URI, mime_type="image/svg+xml", sizes=["any"])],
             on_list_tools=self._list_tools, on_call_tool=self._call_tool,
             on_list_prompts=self._list_prompts, on_get_prompt=self._get_prompt,
             on_list_resources=self._list_resources,

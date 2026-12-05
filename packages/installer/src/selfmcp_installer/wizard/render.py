@@ -8,6 +8,7 @@ from html import escape
 
 from pydantic import SecretStr
 
+from selfmcp_core.brand import BRAND_CSS, FAVICON_LINK, brand_html
 from selfmcp_installer.contracts.ui import Answers, AnswerValue, Form, FormField
 
 CSS = """
@@ -40,8 +41,8 @@ def page(title: str, body: str, *, nonce: str, refresh: int | None = None) -> st
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             f"{meta}<title>{escape(title)} - SelfMCP installer</title>"
-            f"<style nonce=\"{escape(nonce)}\">{CSS}</style></head><body><main>"
-            f"{body}</main></body></html>")
+            f"{FAVICON_LINK}<style nonce=\"{escape(nonce)}\">{CSS}{BRAND_CSS}</style></head>"
+            f"<body><main>{brand_html()}{body}</main></body></html>")
 
 
 def _link_or_code(value: str) -> str:

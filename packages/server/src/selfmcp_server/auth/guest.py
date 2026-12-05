@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from selfmcp_core.brand import brand_page
 from selfmcp_core.clock import Clock, system_clock
 from selfmcp_core.contracts.auth import Principal, guest_principal_id
 from selfmcp_core.contracts.spaces import (
@@ -853,7 +854,8 @@ def page(title: str, body: str, status: int = 200, *, https: bool,
          form_target: str | None = None) -> HTMLResponse:
     """A fixed sign-in page: no guest text except escaped values, no referrer (G1)."""
     form_action = "'self'" + (f" {_origin(form_target)}" if form_target else "")
-    csp = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
+    csp = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+           "frame-ancestors 'none'; "
            f"base-uri 'none'; form-action {form_action}")
     doc = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
@@ -862,6 +864,7 @@ def page(title: str, body: str, status: int = 200, *, https: bool,
            "input,button{font:inherit;padding:.5rem;margin:.25rem 0;width:100%;"
            "box-sizing:border-box}@media (prefers-color-scheme:dark){body{background:#111;"
            "color:#eee}}</style></head><body>" + body + "</body></html>")
+    doc = brand_page(doc)
     headers = {**NO_STORE, "Content-Security-Policy": csp, "X-Frame-Options": "DENY",
                "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
     if https:

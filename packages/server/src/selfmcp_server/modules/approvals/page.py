@@ -12,6 +12,8 @@ from typing import Any
 
 from jinja2 import Environment, select_autoescape
 
+from selfmcp_core.brand import brand_page
+
 _STYLE = """body{font:16px/1.45 system-ui,sans-serif;max-width:34rem;margin:2rem auto;
 padding:0 1rem;color:#1b1b1f;background:#fafafa}
 .card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:1.25rem}
@@ -105,8 +107,9 @@ if(r)r.addEventListener('click',function(){go('reject')});
 })();"""
 
 _env = Environment(autoescape=select_autoescape(default=True, default_for_string=True))
-_page = _env.from_string(_PAGE.replace("__STYLE__", _STYLE).replace("__SCRIPT__", SCRIPT))
-_result = _env.from_string(_RESULT.replace("__STYLE__", _STYLE))
+_page = _env.from_string(brand_page(
+    _PAGE.replace("__STYLE__", _STYLE).replace("__SCRIPT__", SCRIPT)))
+_result = _env.from_string(brand_page(_RESULT.replace("__STYLE__", _STYLE)))
 
 
 def embed_json(data: Any) -> str:

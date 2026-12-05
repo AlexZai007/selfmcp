@@ -65,7 +65,8 @@ def _headers(nonce: str | None = None) -> dict[str, str]:
     script = f"script-src 'nonce-{nonce}'; " if nonce else ""
     return {
         "Content-Security-Policy": (
-            f"default-src 'none'; {script}style-src 'unsafe-inline'; connect-src 'self'; "
+            f"default-src 'none'; {script}style-src 'unsafe-inline'; img-src data:; "
+            "connect-src 'self'; "
             "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
         "Cache-Control": "no-store", "Referrer-Policy": "same-origin",
         "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"}

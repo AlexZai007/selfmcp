@@ -13,6 +13,8 @@ Shared foundation used by every other package. Owned by WS0; others request chan
 - `vault_secrets.py` — `VaultSecrets`: `SecretResolver` + `SecretSink` over any vaultd client (M3).
 - `events.py` — `LocalEventBus` (one process), `PgEventBus` (LISTEN/NOTIFY across workers).
 - `logging.py` — JSON logger with field allow-list, scrubbed.
+- `brand.py` — the one SelfMCP mark: inline header, favicon data URI, `brand_page()` for
+  standalone pages, MCP `serverInfo.icons` (panel `static/icon.svg` must equal `ICON_SVG`).
 - `ids.py`, `clock.py` — prefixed ids, injectable clock (`FrozenClock` for tests).
 - `testing/` — fakes for every contract + shared pytest fixtures.
 

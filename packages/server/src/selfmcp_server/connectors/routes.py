@@ -18,6 +18,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from jinja2 import Environment, select_autoescape
 
+from selfmcp_core.brand import brand_page
 from selfmcp_core.contracts.auth import Principal
 from selfmcp_core.contracts.connectors import ConnectorError
 from selfmcp_server.auth.clientip import current_client_ip
@@ -31,7 +32,7 @@ COOKIE = "selfmcp_setup"
 COOKIE_TTL_S = 30 * 60
 MAX_LOGIN_FAILURES = 5  # per client IP, 15 min
 MAX_LOGIN_FAILURES_ALL = 20  # all clients together, 15 min (distributed guessing)
-CSP = ("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; "
        "frame-ancestors 'none'; base-uri 'none'")
 
 _PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -91,7 +92,7 @@ type="{{ 'password' if p.format == 'password' else 'text' }}" autocomplete="off"
 {% endif %}</div></body></html>"""
 
 _env = Environment(autoescape=select_autoescape(default=True, default_for_string=True))
-_tpl = _env.from_string(_PAGE)
+_tpl = _env.from_string(brand_page(_PAGE))
 
 
 class LoginLimiter(Protocol):

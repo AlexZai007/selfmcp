@@ -24,6 +24,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from jinja2 import Environment, select_autoescape
 
+from selfmcp_core.brand import brand_page
 from selfmcp_core.contracts.approvals import (
     TOKEN_TTL,
     ApprovalTarget,
@@ -61,7 +62,8 @@ _LOGIN = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <script nonce="{{ nonce }}">{% raw %}__SCRIPT__{% endraw %}</script>{% endif %}</body></html>"""
 
 _env = Environment(autoescape=select_autoescape(default=True, default_for_string=True))
-_login = _env.from_string(_LOGIN.replace("__STYLE__", _STYLE).replace("__SCRIPT__", SCRIPT))
+_login = _env.from_string(brand_page(
+    _LOGIN.replace("__STYLE__", _STYLE).replace("__SCRIPT__", SCRIPT)))
 
 
 async def prf_challenge(passkeys: Passkeys, vault: VaultClient | None,

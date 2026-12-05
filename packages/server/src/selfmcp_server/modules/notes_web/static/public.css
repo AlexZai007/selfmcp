@@ -1,4 +1,5 @@
-/* Public note pages (/p/<token>, ADR 0097): no script, no images, this file only. */
+/* Public note pages (/p/<token>, ADR 0097): no script, no images (the inline brand mark
+   and data: favicon aside), this file only. */
 :root{--bg:#fff;--ink:#1f2933;--muted:#5b6672;--line:#d8dde3;--accent:#1d4ed8}
 @media (prefers-color-scheme:dark){:root{--bg:#14181d;--ink:#e6e9ed;--muted:#9aa5b1;
 --line:#333c46;--accent:#7aa2ff}}
@@ -18,3 +19,5 @@ h1{font-size:1.6rem;margin:.25rem 0 1rem}
 .note pre{overflow:auto;padding:.5rem;border:1px solid var(--line);border-radius:6px}
 section{margin-top:2rem;border-top:1px solid var(--line)}
 ul.files{list-style:none;padding:0}ul.files li{padding:.25rem 0}
+.brand{display:flex;align-items:center;gap:.5rem;font-weight:600;font-size:1.05rem;
+margin:0 0 1rem}.brand svg{flex:none}
