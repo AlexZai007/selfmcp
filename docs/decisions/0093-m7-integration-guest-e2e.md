@@ -79,7 +79,7 @@ also empty, because the module had no `activity()`.
 | `make ci-local` | all run steps green: lint, mypy (511 files), licences, static, db-check, unit native 4423 passed / 20 skipped, unit Linux 4413 passed / 30 skipped, integration 125 passed / 2 skipped (m1-m7), Telegram typecheck + tests; Windows not run (B1/B7) |
 | `make fakevps-e2e` | 15 passed, on a second bed (`FAKEVPS_PROJECT`, own ports and app image tag) beside running stands |
 | M7 unit tests (spaces, guest_front, panel Share, m7 contracts) | 159, all in the runs above |
-| gitleaks v8.30.1 | working tree before commit: no leaks; full history after the commit: see below |
+| gitleaks v8.30.1 | working tree before commit: no leaks; `git` over full history after commit 00368ed: no leaks, 49 commits |
 
 ## Not done (open items, carried into PLAN)
 - Binding an existing vault item to a service (owner approval screen).
