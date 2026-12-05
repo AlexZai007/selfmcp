@@ -21,8 +21,31 @@ BACK = "/panel/inbox"
 def add(p: Panel) -> None:
     @p.get("/panel/inbox")
     async def inbox(rq: Rq) -> Response:
+        """A decisions center (ADR 0101): grouped by what is decided, each item says who
+        asked, what happens on Approve, and is decided in place."""
+        from selfmcp_server.panel.routes.home import NEEDS_OWNER
+
+        box = await inbox_data(p.d)
+        who: dict[str, list[tuple[str, str]]] = {}
+        for c in box.drafts:
+            who[c.draft.id] = await draft_details(p, c.draft.principal_id)
+        attention: list[Any] = []
+        if p.d.connectors is not None:
+            try:
+                attention = [i for i in await p.d.connectors.registry.instances()
+                             if i.state in NEEDS_OWNER]
+            except Exception:
+                attention = []
+        errors = [n for n in box.notices if n.topic.startswith("connector.")]
+        other = [n for n in box.notices if not n.topic.startswith("connector.")]
+        changes = len(box.connect) + len(box.updates) + len(box.effects)
+        groups = [("drafts", len(box.drafts)), ("questions", len(box.questions)),
+                  ("changes", changes), ("problems", len(attention) + len(errors)),
+                  ("notices", len(other))]
         return p.page(rq, "inbox.html", section="inbox", title_key="inbox.title",
-                      box=await inbox_data(p.d),
+                      box=box, who=who, attention=attention, errors=errors, other=other,
+                      groups=[g for g in groups if g[1]],
+                      total=sum(n for _, n in groups),
                       can_reject=p.d.outbox is not None)
 
     @p.get("/panel/inbox/badge")

@@ -94,6 +94,11 @@ async def test_inbox_lists_everything_and_marks_untrusted_text(full: Env) -> Non
     assert '<pre class="untrusted" data-v>' in text
     assert 'href="https://qz.example.org/finish" rel="noopener noreferrer"' in text
     assert 'href="/i/d_qz1"' in text
+    # ADR 0101: grouped decisions, who asked, what happens, decided in place
+    for token in ("Approve sends", "Questions from MCPs", "Installs and updates",
+                  "Needs fixing", "Asked by your AI", "Approve sends it exactly as shown",
+                  'action="/panel/inbox/draft/d_qz1/approve"', 'href="#problems"'):
+        assert token in text, token
 
 
 async def test_inbox_escapes_hostile_text(full: Env) -> None:
@@ -142,7 +147,7 @@ async def test_effects_review(full: Env) -> None:
     assert flash_of(done) == "effects_accepted"
     conn = await full.mod.registry.connector("qzsvc")
     assert conn.manifest_json["_review"]["accept_effects"] is True
-    assert "Tool labels to review" not in (await full.get("/panel/inbox")).text
+    assert "Accept these labels" not in (await full.get("/panel/inbox")).text
     assert flash_of(await full.post("/panel/inbox/effects/nope/accept")) == "update_gone"
 
 
@@ -225,10 +230,10 @@ async def test_review_discard_and_model_channel_warning(owner: Env) -> None:
     (draft,) = await owner.mod.review.paste("uvx qz-tool-mcp", channel="model")
     text = (await owner.get(f"/panel/connect/review/{draft.id}")).text
     assert "An AI client suggested this, not you" in text
-    assert "New MCPs to review" in (await owner.get("/panel/inbox")).text
+    assert "Installs and updates" in (await owner.get("/panel/inbox")).text
     r = await owner.post(f"/panel/connect/review/{draft.id}/reject")
     assert flash_of(r) == "draft_discarded"
-    assert "New MCPs to review" not in (await owner.get("/panel/inbox")).text
+    assert "Installs and updates" not in (await owner.get("/panel/inbox")).text
 
 
 async def test_another_account_of_a_multi_instance_connector(full: Env) -> None:

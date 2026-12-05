@@ -421,3 +421,21 @@ svg.spark{overflow:visible}
 svg.spark .sp-line{fill:none;stroke:var(--accent);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
 svg.spark .sp-area{fill:var(--accent);opacity:.1}
 svg.spark .sp-dot{fill:var(--accent)}
+/* ---- Inbox as a decisions center (ADR 0101) */
+.lead-note{margin:-8px 0 16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);
+border-radius:999px;color:var(--ink);font-size:13px;background:var(--card)}
+.chip:hover{text-decoration:none;border-color:var(--faint)}
+.inbox-sec>h2{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.inbox-sec>p.muted{margin-bottom:12px}
+.decision .meta{color:var(--muted);font-size:13px}
+.decision .conseq{display:flex;gap:6px;align-items:baseline;font-size:13px;color:var(--ink)}
+.decision .conseq svg.i{width:14px;height:14px;color:var(--muted);vertical-align:-2px;flex:none}
+.decision .untrusted{font-size:13px}
+.decision details.preview{margin-top:6px}
+.decision details.preview summary{font-size:12.5px;color:var(--muted)}
+.decision.compact{padding:10px 16px}
+.guest-tag{background:var(--warn-soft);color:var(--warn);border-radius:6px;padding:1px 7px;font-size:12.5px}
+.empty-state.big{padding:72px 16px}
+.empty-state.big svg.i{width:28px;height:28px;color:var(--ok)}

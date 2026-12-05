@@ -1,21 +1,33 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
-<h1>{{ t("inbox.heading") }}</h1>
-{% if box.failed %}<p class="warn">{{ t("inbox.partial") }}</p>{% endif %}
-{% if box.total == 0 %}<p class="muted">{{ t("inbox.empty") }}</p>{% endif %}
+<div class="row head"><h1>{{ t("inbox.heading") }}</h1></div>
+<p class="muted lead-note">{{ t("inbox.lead") }}</p>
+{% if box.failed %}<p class="warn">{{ icon("warn") }} {{ t("inbox.partial") }}</p>{% endif %}
 
+{% if total == 0 %}
+<div class="empty-state big">{{ icon("check") }}<p><b>{{ t("inbox.empty") }}</b></p><p>{{ t("inbox.empty_note") }}</p></div>
+{% else %}
+<nav class="chips" aria-label="{{ t('inbox.heading') }}">{% for key, n in groups %}<a class="chip" href="#{{ key }}">{{ t("inbox.group." ~ key) }} <span class="badge" data-v>{{ n }}</span></a>{% endfor %}</nav>
+{% endif %}
+
+{# ---------------------------------------------------------------- sends #}
 {% if box.drafts %}
 <section id="drafts" class="inbox-sec">
-<h2>{{ t("inbox.drafts") }}</h2>
+<h2>{{ t("inbox.group.drafts") }} <span class="tag" data-v>{{ box.drafts|length }}</span></h2>
 <p class="muted">{{ t("inbox.drafts_note") }}</p>
 {% for c in box.drafts %}
-<article class="card">
-<h3>{{ v(c.draft.exposed_name) }}</h3>
-<p class="muted">{{ t("inbox.draft.created") }} {{ dt(c.draft.created_at) }} · {{ t("inbox.draft.expires") }} {{ dt(c.draft.expires_at) }}{% if c.draft.upstream_id %} · {{ v(c.draft.upstream_id) }}{% endif %}</p>
+<article class="decision">
+<span class="d-icon{{ ' warn' if who[c.draft.id] }}" aria-hidden="true">{{ icon("check") }}</span>
+<div class="grow">
+<h3>{% if c.draft.title %}<span data-v>{{ c.draft.title }}</span>{% else %}{{ t("decide.draft_title") }} <code>{{ c.draft.exposed_name }}</code>{% endif %}</h3>
+<p class="meta">{% if who[c.draft.id] %}{% for k, val in who[c.draft.id] %}<span class="guest-tag">{{ k }}: <span data-v>{{ val }}</span></span>{% endfor %}{% else %}{{ t("decide.by_your_ai") }}{% endif %}{% if c.draft.upstream_id %} · <span data-v>{{ c.draft.upstream_id }}</span>{% endif %} · {{ dt(c.draft.created_at) }}</p>
+<p class="conseq">{{ icon("info") }} {{ t("decide.draft_what_happens") }} {{ t("inbox.draft.expires") }} {{ dt(c.draft.expires_at) }}</p>
 {% if c.draft.tainted %}<p class="warn">{{ t("inbox.draft.tainted") }}</p>{% endif %}
-{% if c.preview %}<p class="muted">{{ t("inbox.draft.preview") }}</p><pre class="untrusted" data-v>{{ c.preview }}</pre>{% endif %}
-<div class="row">
-<form method="post" action="/panel/inbox/draft/{{ c.draft.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">{{ t("inbox.approve") }}</button></form>
+{% if c.preview %}<details class="preview" open><summary>{{ t("inbox.draft.preview") }}</summary><pre class="untrusted" data-v>{{ c.preview }}</pre></details>{% endif %}
+</div>
+<div class="d-actions">
+<form method="post" action="/panel/inbox/draft/{{ c.draft.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">{{ icon("fingerprint") }}{{ t("inbox.approve") }}</button></form>
 <form method="post" action="/panel/inbox/draft/{{ c.draft.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.reject") }}</button></form>
 </div>
 </article>
@@ -23,20 +35,23 @@
 </section>
 {% endif %}
 
+{# ---------------------------------------------------------------- questions #}
 {% if box.questions %}
 <section id="questions" class="inbox-sec">
-<h2>{{ t("inbox.questions") }}</h2>
+<h2>{{ t("inbox.group.questions") }} <span class="tag" data-v>{{ box.questions|length }}</span></h2>
 <p class="muted">{{ t("inbox.questions_note") }}</p>
 {% for q in box.questions %}
-<article class="card">
-<h3>{{ v(q.title) }} {{ t("inbox.question.asks") }} <span class="tag">{{ label("trust", q.trust) }}</span></h3>
-<p class="muted">{{ t("inbox.question.during") }} {{ v(q.tool) }}{% if q.client %} · {{ v(q.client) }}{% endif %} · {{ dt(q.created_at) }}{% if q.asked_by != "owner" %} · {{ t("inbox.question.guest") }}{% endif %}</p>
+<article class="decision">
+<span class="d-icon" aria-hidden="true">{{ icon("info") }}</span>
+<div class="grow">
+<h3><span data-v>{{ q.title }}</span> {{ t("inbox.question.asks") }} <span class="tag">{{ label("trust", q.trust) }}</span></h3>
+<p class="meta">{{ t("inbox.question.during") }} <code>{{ q.tool }}</code>{% if q.client %} · <span data-v>{{ q.client }}</span>{% endif %} · {{ dt(q.created_at) }}{% if q.asked_by != "owner" %} · <span class="guest-tag">{{ t("inbox.question.guest") }}</span>{% endif %}</p>
 <div class="untrusted" data-v>{{ q.message }}</div>
 <form method="post" action="/panel/inbox/question/{{ q.id }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 {% if q.mode == "url" %}
 <p>{{ t("inbox.question.link_host") }} <b data-v>{{ q.host }}</b></p>
-<p><a href="{{ q.url }}" rel="noopener noreferrer" target="_blank">{{ t("inbox.question.open_link") }}</a></p>
+<p><a href="{{ q.url }}" rel="noopener noreferrer" target="_blank">{{ icon("external") }} {{ t("inbox.question.open_link") }}</a></p>
 <p class="muted">{{ t("inbox.question.link_note") }}</p>
 {% else %}
 {% for f in q.fields %}
@@ -53,69 +68,90 @@
 <button name="action" value="decline" formnovalidate>{{ t("inbox.question.decline") }}</button>
 </div>
 </form>
-</article>
-{% endfor %}
-</section>
-{% endif %}
-
-{% if box.updates %}
-<section id="updates" class="inbox-sec">
-<h2>{{ t("inbox.updates") }}</h2>
-<p class="muted">{{ t("inbox.updates_note") }}</p>
-{% for u in box.updates %}
-<article class="card">
-<h3>{{ v(u.connector_id) }}</h3>
-<dl>
-<dt>{{ t("inbox.update.from") }}</dt><dd><code>{{ u.from_digest }}</code></dd>
-<dt>{{ t("inbox.update.to") }}</dt><dd><code>{{ u.to_digest }}</code></dd>
-{% if u.changed %}<dt>{{ t("inbox.update.changed") }}</dt><dd>{% for k in u.changed %}<code>{{ k }}</code> {% endfor %}</dd>{% endif %}
-</dl>
-<div class="row">
-<form method="post" action="/panel/inbox/update/{{ u.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">{{ t("inbox.approve") }}</button></form>
-<form method="post" action="/panel/inbox/update/{{ u.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.reject") }}</button></form>
 </div>
 </article>
 {% endfor %}
 </section>
 {% endif %}
 
-{% if box.effects %}
-<section id="effects" class="inbox-sec">
-<h2>{{ t("inbox.effects") }}</h2>
-<p class="muted">{{ t("inbox.effects_note") }}</p>
+{# ---------------------------------------------------------------- MCP changes #}
+{% if box.connect or box.updates or box.effects %}
+<section id="changes" class="inbox-sec">
+<h2>{{ t("inbox.group.changes") }} <span class="tag" data-v>{{ box.connect|length + box.updates|length + box.effects|length }}</span></h2>
+<p class="muted">{{ t("inbox.changes_note") }}</p>
+{% for d in box.connect %}
+<article class="decision"{% if loop.first %} id="connect"{% endif %}>
+<span class="d-icon" aria-hidden="true">{{ icon("plus") }}</span>
+<div class="grow"><h3>{{ t("decide.install_title") }} <span data-v>{{ (d.manifest or {}).get("title") or d.id }}</span></h3>
+<p class="meta">{{ label("channel", d.channel) }} · {{ label("outcome", d.outcome) }}</p>
+<p class="conseq">{{ icon("info") }} {{ t("decide.install_consequence") }}</p></div>
+<div class="d-actions"><a class="button primary" href="/panel/connect/review/{{ d.id }}">{{ t("decide.review") }}</a>
+<form method="post" action="/panel/connect/review/{{ d.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("decide.discard") }}</button></form></div>
+</article>
+{% endfor %}
+{% for u in box.updates %}
+<article class="decision"{% if loop.first %} id="updates"{% endif %}>
+<span class="d-icon" aria-hidden="true">{{ icon("refresh") }}</span>
+<div class="grow"><h3>{{ t("decide.update_title") }}: <span data-v>{{ u.connector_id }}</span></h3>
+<p class="meta"><code>{{ u.from_digest }}</code> → <code>{{ u.to_digest }}</code>{% if u.changed %} · {{ t("inbox.update.changed") }} {% for k in u.changed %}<code>{{ k }}</code> {% endfor %}{% endif %}</p>
+<p class="conseq">{{ icon("info") }} {{ t("decide.update_consequence") }}</p></div>
+<div class="d-actions">
+<form method="post" action="/panel/inbox/update/{{ u.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">{{ icon("fingerprint") }}{{ t("inbox.approve") }}</button></form>
+<form method="post" action="/panel/inbox/update/{{ u.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.reject") }}</button></form></div>
+</article>
+{% endfor %}
 {% for e in box.effects %}
-<article class="card">
-<h3>{{ v(e.title) }} <span class="tag">{{ label("trust", e.trust) }}</span></h3>
-<p>{{ t("inbox.effects_declared", read=e.read, write=e.write, send=e.send) }}</p>
-{% if e.networked %}<p class="warn">{{ t("inbox.effects_network") }}</p>{% endif %}
-<form method="post" action="/panel/inbox/effects/{{ e.connector_id }}/accept"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.effects_accept") }}</button></form>
+<article class="decision"{% if loop.first %} id="effects"{% endif %}>
+<span class="d-icon" aria-hidden="true">{{ icon("tool") }}</span>
+<div class="grow"><h3>{{ t("decide.effects_title") }}: <span data-v>{{ e.title }}</span> <span class="tag">{{ label("trust", e.trust) }}</span></h3>
+<p class="meta">{{ t("inbox.effects_declared", read=e.read, write=e.write, send=e.send) }}</p>
+<p class="conseq">{{ icon("info") }} {{ t("decide.effects_consequence") }}</p>
+{% if e.networked %}<p class="warn">{{ t("inbox.effects_network") }}</p>{% endif %}</div>
+<div class="d-actions"><form method="post" action="/panel/inbox/effects/{{ e.connector_id }}/accept"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">{{ t("inbox.effects_accept") }}</button></form></div>
 </article>
 {% endfor %}
 </section>
 {% endif %}
 
-{% if box.connect %}
-<section id="connect" class="inbox-sec">
-<h2>{{ t("inbox.connect") }}</h2>
-<ul class="plain">
-{% for d in box.connect %}
-<li><a href="/panel/connect/review/{{ d.id }}">{{ v((d.manifest or {}).get("title") or d.id) }}</a> <span class="tag">{{ label("channel", d.channel) }}</span> <span class="tag">{{ label("outcome", d.outcome) }}</span></li>
+{# ---------------------------------------------------------------- problems #}
+{% if attention or errors %}
+<section id="problems" class="inbox-sec">
+<h2>{{ t("inbox.group.problems") }} <span class="tag" data-v>{{ attention|length + errors|length }}</span></h2>
+<p class="muted">{{ t("inbox.problems_note") }}</p>
+{% for i in attention %}
+<article class="decision">
+<span class="d-icon bad" aria-hidden="true">{{ icon("warn") }}</span>
+<div class="grow"><h3><span data-v>{{ i.title }}</span> · {{ label("state", i.state) }}</h3>
+{% if i.last_error %}<div class="untrusted" data-v>{{ i.last_error }}</div>{% endif %}
+<p class="conseq">{{ icon("info") }} {{ t("decide.problem_consequence") }}</p></div>
+<div class="d-actions"><a class="button primary" href="/panel/mcp/{{ i.id }}/inbox">{{ t("decide.fix") }}</a></div>
+</article>
 {% endfor %}
-</ul>
+{% for n in errors %}
+<article class="decision" id="notice-{{ n.id }}">
+<span class="d-icon bad" aria-hidden="true">{{ icon("warn") }}</span>
+<div class="grow"><h3>{{ label("notice", n.topic) }}</h3>
+<p class="meta">{{ dt(n.created_at) }}{% if n.upstream_id %} · <span data-v>{{ n.upstream_id }}</span>{% endif %}</p></div>
+<div class="d-actions">{% if n.upstream_id %}<a class="button primary" href="/panel/setup/{{ n.upstream_id }}">{{ t("inbox.notice.open_service") }}</a>{% endif %}
+<form method="post" action="/panel/inbox/notice/{{ n.id }}/dismiss" hx-post="/panel/inbox/notice/{{ n.id }}/dismiss" hx-target="#notice-{{ n.id }}" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.notice.dismiss") }}</button></form></div>
+</article>
+{% endfor %}
 </section>
 {% endif %}
 
-{% if box.notices %}
+{# ---------------------------------------------------------------- notices #}
+{% if other %}
 <section id="notices" class="inbox-sec">
-<h2>{{ t("inbox.notices") }}</h2>
-{% for n in box.notices %}
-<article class="card" id="notice-{{ n.id }}">
-<h3>{{ label("notice", n.topic) }}</h3>
-<p class="muted">{{ dt(n.created_at) }}{% if n.upstream_id %} · {{ v(n.upstream_id) }}{% endif %}{% if n.body.get("network") %} · {{ v(n.body.get("network")) }}{% endif %}</p>
-<div class="row">
+<h2>{{ t("inbox.group.notices") }} <span class="tag" data-v>{{ other|length }}</span></h2>
+<p class="muted">{{ t("inbox.notices_note") }}</p>
+{% for n in other %}
+<article class="decision compact" id="notice-{{ n.id }}">
+<span class="d-icon" aria-hidden="true">{{ icon("info") }}</span>
+<div class="grow"><h3>{{ label("notice", n.topic) }}</h3>
+<p class="meta">{{ dt(n.created_at) }}{% if n.upstream_id %} · <span data-v>{{ n.upstream_id }}</span>{% endif %}{% if n.body.get("network") %} · <span data-v>{{ n.body.get("network") }}</span>{% endif %}</p></div>
+<div class="d-actions">
 {% if n.body.get("draft_id") %}<a class="button" href="/i/{{ n.body.get('draft_id') }}">{{ t("inbox.notice.open_draft") }}</a>{% endif %}
 {% if n.topic == "catalog.hold" and n.body.get("tool") %}<form method="post" action="/panel/catalog/release"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ n.body.get('tool') }}"><button>{{ t("inbox.notice.review_tool") }}</button></form>{% endif %}
-{% if n.topic in ("connector.error", "connector.update") and n.upstream_id %}<a class="button" href="/panel/setup/{{ n.upstream_id }}">{{ t("inbox.notice.open_service") }}</a>{% endif %}
 <form method="post" action="/panel/inbox/notice/{{ n.id }}/dismiss" hx-post="/panel/inbox/notice/{{ n.id }}/dismiss" hx-target="#notice-{{ n.id }}" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("inbox.notice.dismiss") }}</button></form>
 </div>
 </article>

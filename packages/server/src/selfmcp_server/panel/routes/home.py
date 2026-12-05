@@ -127,17 +127,19 @@ def add(p: Panel) -> None:
         attention = [i for i in insts if i.state in NEEDS_OWNER]
         use = await usage_block(p, span)
         by_id = {}
-        for i in insts:
+        for i in insts:  # the call log names an MCP by instance id, prefix or package
             by_id[i.id] = i
             by_id.setdefault(i.ns, i)
+            by_id.setdefault(i.connector_id, i)
         top = []
         if use:
             merged: dict[str, list[Any]] = {}
             for up, n in use["top_upstreams"]:
                 i = by_id.get(up)
                 key = i.id if i is not None else up
-                row = merged.setdefault(key, [i.title if i else up, 0,
-                                              f"/panel/mcp/{i.id}" if i else None])
+                name = i.title if i else (p.t("home.builtin", name=up[8:])
+                                          if up.startswith("builtin_") else up)
+                row = merged.setdefault(key, [name, 0, f"/panel/mcp/{i.id}" if i else None])
                 row[1] += n
             ranked = sorted(merged.values(), key=lambda r: -r[1])[:6]
             top = charts.bars([(r[0], r[1]) for r in ranked], href=[r[2] for r in ranked])
