@@ -476,7 +476,7 @@ class CatalogBase:
                          for k in keys), reverse=True)
         unique = len(ranked) == 1 or (ranked and ranked[1][0] < ranked[0][0] - 0.04)
         # a typo is repaired inside the namespace the caller named, never into another
-        # one: "mail2__x" must not run "mail__x" of another copy (account) while the new
+        # one: "acct2__x" must not run "acct__x" of another copy (account) while the new
         # copy's tools are still being listed (ADR 0100)
         ns = name.split("__", 1)[0].lower() if "__" in name else None
         if ranked and ranked[0][0] >= 0.8 and unique and (
