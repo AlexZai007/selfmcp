@@ -14,7 +14,8 @@ Interface (`selfmcp-bridge -- <connector command>`, env from the orchestrator):
 - Connector side, `SELFMCP_BRIDGE_URL` (127.0.0.1:8081), bearer `SELFMCP_BRIDGE_TOKEN`:
   `POST /emit` (declared types, <= 16 KB, 20/s burst 100), `POST /secret_update` (declared
   output slots only). Queues are bounded (10k events, oldest dropped).
-- Starts as root only to spawn the connector as uid 10001, then drops to uid 10002.
+- Starts as root only to write the config files (`SELFMCP_BRIDGE_FILE_<n>` -> `/config`,
+  0440, never passed on; ADR 0100), spawn the connector as uid 10001, then drop to 10002.
 - `install.py`: the install step (npm `--ignore-scripts`, pip `--only-binary :all:` unless
   install scripts are approved; git by commit SHA; local by tarball sha256).
 - `volume_tools.py`: volume helper (prep, put, usage, copy-verify).

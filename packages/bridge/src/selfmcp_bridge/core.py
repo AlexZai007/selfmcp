@@ -62,6 +62,8 @@ UNANSWERED_MAX = 256  # delivered child requests kept for redelivery to a newer 
 MAX_CONNECTIONS = 64
 RESERVED_PREFIX = "__"
 PRIVATE_ENV = ("SELFMCP_BRIDGE_APP_TOKEN",)
+FILE_ENV_PREFIX = "SELFMCP_BRIDGE_FILE_"  # config files (ADR 0100), never passed on
+FILES_DIR = "/config"
 
 class Config:
     def __init__(self, *, socket_path: str = "/run/bridge/bridge.sock", app_token: str = "",
@@ -70,7 +72,8 @@ class Config:
                  output_slots: frozenset[str] = frozenset(), child_uid: int | None = 10001,
                  bridge_uid: int | None = 10002, call_timeout_s: float = 900.0,
                  rate_per_s: float = 20.0, burst: int = 100,
-                 argv: list[str] | None = None) -> None:
+                 argv: list[str] | None = None,
+                 files: list[tuple[str, str]] | None = None) -> None:
         self.socket_path, self.app_token = socket_path, app_token
         self.loopback_host, self.loopback_port = loopback_host, loopback_port
         self.connector_token = connector_token
@@ -78,6 +81,7 @@ class Config:
         self.child_uid, self.bridge_uid = child_uid, bridge_uid
         self.call_timeout_s, self.rate_per_s, self.burst = call_timeout_s, rate_per_s, burst
         self.argv = list(argv or [])
+        self.files = list(files or [])  # (path under /config, base64 content)
 
     @classmethod
     def from_env(cls, argv: list[str], env: dict[str, str] | None = None) -> Config:
@@ -102,7 +106,33 @@ class Config:
             bridge_uid=uid("SELFMCP_BRIDGE_UID", 10002),
             call_timeout_s=float(env.get("SELFMCP_BRIDGE_CALL_TIMEOUT_S", "900")),
             argv=argv,
+            files=[(str(d.get("p", "")), str(d.get("b", ""))) for d in (
+                json.loads(v) for k, v in sorted(env.items())
+                if k.startswith(FILE_ENV_PREFIX))],
         )
+
+
+def write_files(files: list[tuple[str, str]], root: str = FILES_DIR) -> None:
+    """Write the config files (ADR 0100) under ``root`` while still root. The runner has no
+    CAP_CHOWN: the tmpfs is mounted ``gid=<connector>,mode=2750`` so every file and folder
+    made here is root-owned in the connector's group (setgid); files 0440, folders 2750.
+    The MCP can read them, never change them. Paths were validated by the orchestrator;
+    checked again here."""
+    import binascii
+
+    base = os.path.realpath(root)
+    for path, b64 in files:
+        rel = path[len(FILES_DIR) + 1:] if path.startswith(FILES_DIR + "/") else ""
+        target = os.path.realpath(os.path.join(base, rel))
+        if not rel or ".." in rel.split("/") or not target.startswith(base + os.sep):
+            raise SystemExit(f"selfmcp-bridge: bad file path {path!r}")
+        os.makedirs(os.path.dirname(target), mode=0o2750, exist_ok=True)
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o440)
+        try:
+            os.write(fd, binascii.a2b_base64(b64))
+        finally:
+            os.close(fd)
+        os.chmod(target, 0o440)
 
 
 def rss_kb() -> int:
@@ -203,7 +233,8 @@ class Bridge:
 
     # ------------------------------------------------------------------ child
     def child_env(self) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if k not in PRIVATE_ENV}
+        env = {k: v for k, v in os.environ.items()
+               if k not in PRIVATE_ENV and not k.startswith(FILE_ENV_PREFIX)}
         env["SELFMCP_BRIDGE_URL"] = f"http://{self.cfg.loopback_host}:{self.cfg.loopback_port}"
         return env
 
@@ -455,6 +486,8 @@ class Bridge:
         cfg = self.cfg
         loopback = _TcpServer((cfg.loopback_host, cfg.loopback_port), _Conn)
         self._serve(loopback, self.handle_loopback, LOOPBACK_BODY_MAX)
+        if cfg.files:
+            write_files(cfg.files)
         self.spawn()
         self.drop_privileges()
         try:  # noqa: SIM105 - no contextlib import (RSS budget)
