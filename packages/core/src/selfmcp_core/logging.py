@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +19,26 @@ ALLOWED_FIELDS = frozenset({
 })
 
 
+# Share-link capability tokens (ARCH §15A.2, ADR 0088 #1, G1/G21): any ``/s/<segment>`` in
+# a log line becomes ``/s/?`` (same rule as ``contracts.spaces.redact_share_path``; the
+# uvicorn access log reaches this formatter too, since uvicorn runs with log_config=None).
+_SHARE_SEG = re.compile(r"/s/[^/?#\s\"']+")
+
+
+def redact_paths(text: str) -> str:
+    return _SHARE_SEG.sub("/s/?", text) if "/s/" in text else text
+
+
+def _redact_obj(obj: Any) -> Any:
+    if isinstance(obj, str):
+        return redact_paths(obj)
+    if isinstance(obj, dict):
+        return {k: _redact_obj(v) for k, v in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [_redact_obj(v) for v in obj]
+    return obj
+
+
 class ScrubbingJsonFormatter(logging.Formatter):
     def __init__(self, as_json: bool = True) -> None:
         super().__init__()
@@ -25,10 +46,10 @@ class ScrubbingJsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         fields: dict[str, Any] = getattr(record, "fields", None) or {}
-        kept = {k: scrub_obj(v) for k, v in fields.items() if k in ALLOWED_FIELDS}
-        msg = scrub(record.getMessage())
+        kept = {k: _redact_obj(scrub_obj(v)) for k, v in fields.items() if k in ALLOWED_FIELDS}
+        msg = redact_paths(scrub(record.getMessage()))
         if record.exc_info:
-            msg += " | " + scrub(self.formatException(record.exc_info))
+            msg += " | " + redact_paths(scrub(self.formatException(record.exc_info)))
         if not self.as_json:
             extra = " ".join(f"{k}={v}" for k, v in kept.items())
             return f"{record.levelname} {record.name}: {msg} {extra}".rstrip()

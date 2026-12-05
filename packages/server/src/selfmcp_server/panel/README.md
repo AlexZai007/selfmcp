@@ -12,9 +12,10 @@ Interface:
   from explicit parts; every dependency is optional and a screen says when one is missing.
 - Screens: Home `/panel/`, Inbox (drafts, questions, update proposals, effects review,
   notices; `catalog.hold` -> release, bulk effects, ADR 0059), Connect -> Review (paste
-  box, curated catalog, review), Setup, Notes link, Activity, Devices (local tools with
-  "Move to the server" -> review, ADR 0085), Updates, Backups (M6, read-only), Advanced. Sign-in `/panel/login` = password + authenticator code; passkey
-  sign-in is `/i/login` (approvals module), same session cookie.
+  box, curated catalog, review), Setup, Notes link, Share (M7 spaces and guest links over
+  `routes.share.SpacesAdmin`, token shown once, ADR 0089), Activity, Devices ("Move to the
+  server", ADR 0085), Updates, Backups (M6), Advanced. Sign-in `/panel/login` = password +
+  authenticator code; passkey sign-in is `/i/login`, same session cookie.
 - `core.Panel`: session lookup, CSRF + `Origin` + `Sec-Fetch-Site` on every POST, strict
   CSP, and `confirm(rq, action, target, run=...)`: the action is parked behind an
   `ApprovalService` challenge and runs only after a passkey or a typed code: drafts,
@@ -22,8 +23,7 @@ Interface:
   passkey only (`require_passkey`): effects, wider access, untaint, revoke-all.
 - `push`: Web Push sink (RFC 8291 + 8292 on `cryptography` + `httpx`): `PushService`,
   `WebPushSink`, `attach(notify, service)`; endpoints limited to browser vendors' hosts.
-- Ports in `deps.py` (`OwnerLogin`, `Connections`, `ActivitySource`, `CatalogSource`),
-  adapters in `adapters.py`. Settings `SELFMCP_PANEL_{ENABLED,PUSH,PUSH_HOSTS,CATALOG_DIR}`.
+- Ports in `deps.py`, adapters in `adapters.py`; `SELFMCP_PANEL_{ENABLED,PUSH,...}`.
 
 Test:
 - `uv run pytest packages/server/tests/panel -q` (the browser test needs

@@ -205,6 +205,9 @@ _METHODS: tuple[RpcMethod, ...] = (
        "{}", hide="password approval", approval="vault.bind"),
     _m("set_slot", "app", "none", "upstream_id slot value", "{ref}", hide="value"),
     _m("resolve_slots", _ANY, "by_class", "upstream_id refs", "{values:{slot:value}}"),
+    # tool-argument ``$secret`` refs (ARCH §4.5, ADR 0093): an owner item reaches an
+    # instance only when that instance is in the item's ``bound_upstreams``
+    _m("resolve_bound", "app", "by_class", "upstream_id item field", "{value}"),
     _m("write_output", "app", "none", "upstream_id slot value", "{ref}", hide="value"),
     _m("unbind", "app", "none", "upstream_id", "{count}"),
     # ---- server-key class sealing for other modules' rows (ARCH §7.2, §4.9)
@@ -408,6 +411,9 @@ class VaultClient(Protocol):
     async def set_slot(self, upstream_id: str, slot: str, value: str) -> str: ...
     async def resolve_slots(self, upstream_id: str,
                             refs: Mapping[str, str]) -> dict[str, str]: ...
+    # one field of an owner item for a tool argument; refused unless ``upstream_id`` is in
+    # the item's ``bound_upstreams`` (ADR 0093); never counts as vault activity
+    async def resolve_bound(self, upstream_id: str, item: str, field: str) -> str: ...
     async def write_output(self, upstream_id: str, slot: str, value: str) -> str: ...
     async def unbind(self, upstream_id: str) -> int: ...
 

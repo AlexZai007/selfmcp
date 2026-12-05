@@ -8,7 +8,8 @@ dispatcher asks ``source`` after a call and ``must_draft`` before one.
 What taints (``source``): a tool marked ``sensitive_output`` (manifest hint, raise-only),
 the vault reveal tools, ``events_recent``, and a builtin result flagged ``sensitive`` (notes
 under a folder marked sensitive).
-What is held while tainted (``must_draft``): scaffold writes; ``write`` on any non-builtin
+What is held while tainted (``must_draft``): scaffold writes; posts to a space thread that
+guests read; ``write`` on any non-builtin
 upstream; and every call, reads included, to a networked instance of trust
 ``community``/``user``/``ai`` (read labels are not enforced for code with network access).
 ``send`` is a draft with or without taint.
@@ -36,6 +37,10 @@ TAINT_TTL = timedelta(minutes=10)
 UNTRUSTED: frozenset[str] = frozenset({"community", "user", "ai"})
 SENSITIVE_TOOLS: frozenset[str] = frozenset({"vault_reveal", "vault_totp", "events_recent"})
 SCAFFOLD_TOOLS: frozenset[str] = frozenset({"connectors_scaffold", "connectors_write_file"})
+# Builtins whose output guests read (ADR 0091): for a tainted owner connection they are a
+# way out of the server like a send. Owner notes writes into shared folders are held by
+# ``modules.spaces.NotesGuard`` (it knows the space items).
+GUEST_VISIBLE_TOOLS: frozenset[str] = frozenset({"spaces_thread_post"})
 
 
 def tool_names(entry: CatalogEntry) -> frozenset[str]:
@@ -90,7 +95,7 @@ def must_draft(entry: CatalogEntry, provider: Any) -> bool:
     if entry.effect == "send":
         return True
     if is_builtin(provider):
-        return bool(tool_names(entry) & SCAFFOLD_TOOLS)
+        return bool(tool_names(entry) & (SCAFFOLD_TOOLS | GUEST_VISIBLE_TOOLS))
     if entry.effect == "write":
         return True
     return networked_untrusted(provider)

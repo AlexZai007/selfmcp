@@ -106,6 +106,8 @@ TIMED_OUT = {"error": "the service did not answer in time; the message may or ma
                       "gone out", "code": "interrupted"}
 REVOKED = {"error": "the connection that made this draft was revoked; it was not sent",
            "code": "connection_revoked"}
+LINK_GONE = {"error": "the share link that made this request was revoked or expired; it "
+                      "was not sent", "code": "link_revoked"}
 ALREADY_ATTEMPTED = {
     "error": "this draft was already sent or attempted before the database was restored; "
              "it was not sent again", "code": "already_attempted"}
@@ -260,7 +262,8 @@ class OutboxService:
                        status="pending", created_at=now, expires_at=now + self.ttl,
                        idempotency_key=f"{digest}.{did}", upstream_id=entry.upstream_id,
                        principal_id=ctx.principal_id, def_hash=entry.def_hash or None,
-                       title=title, key_id=sealer.key_id, tainted=tainted)
+                       title=title, key_id=sealer.key_id, tainted=tainted,
+                       link_id=ctx.principal.link_id if ctx.principal.is_guest else None)
         stored = await self.store.insert(row, dedupe=self.dedupe, now=now)
         log.info("draft created" if stored.id == did else "draft repeated",
                  extra={"fields": {"draft_id": stored.id, "tool": entry.exposed_name,
@@ -329,6 +332,14 @@ class OutboxService:
                                         result=dict(REVOKED), decided_by="system",
                                         decided_at=now, approval_method="revoked")
             raise ConnectionRevoked(REVOKED["error"])
+        if row.principal_id.startswith("guest:") and (
+                row.link_id is None or not await self.store.link_active(row.link_id, now)):
+            # A guest's request dies with its share link (G22): revoke rejects pending
+            # drafts in the same transaction; this catches any that slipped past it.
+            await self.store.transition(draft_id, "pending", "rejected",
+                                        result=dict(LINK_GONE), decided_by="system",
+                                        decided_at=now, approval_method="revoked")
+            raise ConnectionRevoked(LINK_GONE["error"])
         if not self.approve_truncated and await self._preview_cut(row):
             raise PreviewIncomplete(
                 "the arguments are longer than the stored preview, so they cannot be "

@@ -28,6 +28,7 @@ class FileRow(Base):
     path: Mapped[str] = mapped_column(Text)  # relative to the data dir
     saved: Mapped[bool] = mapped_column(Boolean, server_default="false")
     principal_id: Mapped[str] = mapped_column(Text, server_default="owner")
+    space_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # M7, 0011
     upstream_id: Mapped[str | None] = mapped_column(Text)
     call_id: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),

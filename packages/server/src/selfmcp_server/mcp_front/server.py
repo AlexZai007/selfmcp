@@ -646,7 +646,8 @@ class FrontServer:
             error_code=error_code, normalize_fixes=list(fixes or []),
             eval_run_id=principal.eval_run_id, principal_kind=principal.kind,
             device_id=principal.device_id, principal_id=principal.principal_id,
-            client_verified=principal.client_verified)
+            client_verified=principal.client_verified, space_id=principal.space_id,
+            link_id=principal.link_id)
         try:
             await calllog.record(rec)
         except Exception:

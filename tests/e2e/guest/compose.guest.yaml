@@ -1,0 +1,25 @@
+# Test-only overlay for `make e2e-guest` (PLAN M7, ADR 0093): the WS4 remote fixture next to
+# the Local stack's app, declared to the gateway through SELFMCP_GATEWAY_REMOTES (app.env).
+# The two fixture files are bind-mounted from the repository (paths set by the test).
+services:
+  remote-fixture:
+    image: ${SELFMCP_APP_IMAGE}
+    restart: unless-stopped
+    entrypoint: ["tini", "--", "python", "/opt/fixture/fixture_launch.py"]
+    volumes:
+      - ${SELFMCP_E2E_FIXTURE}:/opt/fixture/remote_fixture.py:ro
+      - ${SELFMCP_E2E_FIXTURE_LAUNCH}:/opt/fixture/fixture_launch.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import socket; socket.create_connection(('127.0.0.1', 9100), 2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks: [core]
+
+  app:
+    depends_on:
+      remote-fixture: {condition: service_healthy}

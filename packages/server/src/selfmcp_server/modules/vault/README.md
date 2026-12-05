@@ -9,8 +9,9 @@ Interface:
   (`VaultSecrets` = `SecretResolver` + `SecretSink`), `service`, `provider`, `subject`,
   `awake` (`KeepAwake`: which connection last kept the vault awake, shown on Home).
 - Tools (namespace `vault`, owner only): `vault_list(query?, type?)` (metadata, never
-  values), `vault_add(title, type, fields, tags?)` (class `personal`; values go to the
-  scrubber first), `vault_reveal(item, field, request_id?)`, `vault_totp(item, request_id?)`.
+  values), `vault_add(title, type, fields, tags?, use_with?)` (class `personal`; values to the
+  scrubber first; `use_with` binds the new item to services for `$secret` tool arguments,
+  vaultd `resolve_bound`, ADR 0093), `vault_reveal(item, field, request_id?)`, `vault_totp`.
 - Reveal flow, always approval-gated: first call files a request `r_…` and returns
   `status: pending_approval` + `approve_url` (`<public_url>/i/r_…`); the approve page loads
   it through `RevealSubject` (`modules.approvals.subjects.Subject`) and hands the verified
@@ -21,8 +22,7 @@ Interface:
   link, ARCH §6.3). vaultd down → `vault_unavailable`. Guests → `forbidden`.
 - Settings (`SELFMCP_VAULT_`): `ENABLED` (auto|on|off; auto = socket exists or fakes),
   `SOCKET`, `ROLE` (app|worker|orchestrator), `TIMEOUT_S`, `REQUEST_TTL_S`, `PICKUP_TTL_S`,
-  `MAX_PENDING`, `MAX_IMAGE_BYTES`.
-- Requests live in this process (one app worker in alpha); a restart drops them.
+  `MAX_PENDING`, `MAX_IMAGE_BYTES`. Requests live in this process (a restart drops them).
 - `migrate.import_connector_secrets(client, instances)`: M2a connector secrets → vaultd
   `service` items (works while locked; refs become slot names; ADR 0046).
 

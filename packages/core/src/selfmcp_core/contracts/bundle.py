@@ -322,6 +322,10 @@ TABLE_POLICY: Mapping[str, TablePolicy] = {
     "tool_call": "export", "auth_event": "export",
     # update / backup / statistics history (migration 0010)
     "update_run": "export", "backup_run": "export", "stats_report": "export",
+    # spaces and guest links (migration 0011, ADR 0088 G29): links hold token hashes
+    # only, so they keep working on the same hostname
+    "space": "export", "space_item": "export", "share_link": "export", "guest": "export",
+    "space_message": "export", "note_provenance": "export",
     # derived
     "note_chunk": "rebuild", "registry_snapshot": "rebuild", "registry_entry": "rebuild",
     # transient
@@ -332,6 +336,7 @@ TABLE_POLICY: Mapping[str, TablePolicy] = {
     "oauth_client": "never", "panel_session": "never", "approval": "never",
     "upstream_oauth_state": "never", "push_subscription": "never",
     "connection_network": "never",
+    "guest_login": "never", "guest_token": "never",  # guests sign in again too
 }
 EXPORT_TABLES: tuple[str, ...] = tuple(sorted(
     t for t, p in TABLE_POLICY.items() if p == "export"))

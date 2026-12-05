@@ -128,6 +128,40 @@ async def test_add_stores_a_personal_item_and_scrubs_the_value(provider, ctx, fa
         assert r.is_error and r.structured["error"] == "invalid_argument"
 
 
+async def test_add_binds_to_services_only_at_creation_and_args_resolve_there(
+        provider, ctx, fake, secret):
+    """ADR 0093: ``use_with`` binds a new item to services; a tool-argument ``$secret``
+    then resolves through vaultd for those services only, other refs fall back."""
+    from selfmcp_core.contracts.secrets import SecretNotAllowed, SecretNotFound, VaultLocked
+    from selfmcp_core.testing.fakes import DictSecretResolver
+    from selfmcp_core.vault_secrets import VaultArgResolver
+
+    r = await provider.call("vault_add", {"title": "Svc", "type": "token",
+                                          "fields": {"value": secret},
+                                          "use_with": ["fx", "u_gh"]}, ctx)
+    assert not r.is_error and r.structured["use_with"] == ["u_fx", "u_gh"]
+    iid = r.structured["id"]
+    for bad in (["Bad Name"], "fx", [1]):
+        r = await provider.call("vault_add", {"title": "T", "type": "note",
+                                              "fields": {"a": "b"}, "use_with": bad}, ctx)
+        assert r.is_error and r.structured["error"] == "invalid_argument"
+    other = "dev-" + "x".join("abc")
+    res = VaultArgResolver(fake, DictSecretResolver({"fx/token": other}),
+                           scrubber=Scrubber())
+    assert await res.resolve(f"{iid}/value", upstream_id="u_fx", slot="/value") == secret
+    assert await res.resolve(f"{iid}#value", upstream_id="u_gh", slot="/a/b") == secret
+    with pytest.raises(SecretNotAllowed):  # bound elsewhere: refused, never retried
+        await res.resolve(f"{iid}/value", upstream_id="u_zz", slot="/value")
+    assert await res.resolve("fx/token", upstream_id="u_fx", slot="/value") == other
+    assert await res.resolve("fx/token", upstream_id="u_fx", slot="header:X") == other
+    with pytest.raises(SecretNotFound):
+        await VaultArgResolver(fake, None).resolve("v_nope/value", upstream_id="u_fx",
+                                                   slot="/value")
+    await fake.lock()
+    with pytest.raises(VaultLocked):
+        await res.resolve(f"{iid}/value", upstream_id="u_fx", slot="/value")
+
+
 async def test_reveal_is_two_calls_with_the_owner_in_between(provider, service, approvals,
                                                              auth, ctx, item, secret, fake):
     first = await provider.call("vault_reveal", {"item": item, "field": "password"}, ctx)

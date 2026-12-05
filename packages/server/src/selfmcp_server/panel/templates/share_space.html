@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block main %}
+<p><a href="/panel/share">{{ t("share.all_spaces") }}</a></p>
+<h1>{{ v(s.title) }}</h1>
+{% if s.description %}<p class="untrusted" data-v>{{ s.description }}</p>{% endif %}
+<details class="card">
+<summary>{{ t("share.edit_heading") }}</summary>
+<form method="post" action="/panel/share/{{ s.id }}/edit">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("share.f.title") }}<input name="title" maxlength="40" value="{{ s.title }}" required></label>
+<p class="muted">{{ t("share.f.title_rule") }}</p>
+<label>{{ t("share.f.description") }}<textarea name="description" maxlength="2000" rows="3" data-v>{{ s.description }}</textarea></label>
+<label>{{ t("share.f.conventions") }}<textarea name="conventions" maxlength="2000" rows="3" data-v>{{ s.conventions }}</textarea></label>
+<label>{{ t("share.f.who_is_who") }}<textarea name="who_is_who" maxlength="2000" rows="3" data-v>{{ s.who_is_who }}</textarea></label>
+<button>{{ t("common.save") }}</button>
+</form>
+</details>
+
+<section class="card">
+<h2>{{ t("share.items_heading") }}</h2>
+<p class="muted">{{ t("share.items_note") }}</p>
+{% if not items %}<p class="muted">{{ t("share.items_empty") }}</p>{% endif %}
+<ul class="plain">
+{% for it in items %}<li><span class="tag">{{ label("share_item", it.kind) }}</span> <code>{{ it.ref }}</code>
+<form method="post" action="/panel/share/{{ s.id }}/items/remove" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ it.kind }}"><input type="hidden" name="ref" value="{{ it.ref }}"><button class="link" data-confirm="{{ t('share.item_remove_confirm') }}">{{ t("share.item_remove") }}</button></form></li>{% endfor %}
+</ul>
+<form method="post" action="/panel/share/{{ s.id }}/items/add" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("share.f.kind") }}<select name="kind"><option value="notes">{{ label("share_item", "notes") }}</option><option value="file">{{ label("share_item", "file") }}</option></select></label>
+<label>{{ t("share.f.ref") }}<input name="ref" maxlength="300" required placeholder="{{ t('share.f.ref_hint') }}"></label>
+<button>{{ t("share.item_add") }}</button>
+</form>
+</section>
+
+<section class="card">
+<h2>{{ t("share.link_new_heading") }}</h2>
+<p class="muted">{{ t("share.link_new_note") }}</p>
+<form method="post" action="/panel/share/{{ s.id }}/links">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("share.f.label") }}<input name="label" maxlength="40" required></label>
+<p class="muted">{{ t("share.f.label_rule") }}</p>
+<label>{{ t("share.f.notes") }}<select name="notes">{% for x in ("none", "read", "write") %}<option value="{{ x }}"{% if x == default_notes %} selected{% endif %}>{{ label("share_notes", x) }}</option>{% endfor %}</select></label>
+<label>{{ t("share.f.files") }}<select name="files">{% for x in ("none", "read", "upload") %}<option value="{{ x }}">{{ label("share_files", x) }}</option>{% endfor %}</select></label>
+<label>{{ t("share.f.thread") }}<select name="thread">{% for x in ("none", "read", "post") %}<option value="{{ x }}"{% if x == "read" %} selected{% endif %}>{{ label("share_thread", x) }}</option>{% endfor %}</select></label>
+<p class="muted">{{ t("share.chats_not_shared") }}</p>
+<fieldset>
+<legend>{{ t("share.f.tools") }}</legend>
+<p class="muted">{{ t("share.tools_note") }}</p>
+{% if not tools %}<p class="muted">{{ t("share.tools_empty") }}</p>{% endif %}
+{% for x in tools %}
+<div class="row">
+<label><input type="checkbox" name="tool:{{ x.e.exposed_name }}" value="on"> <code>{{ x.e.exposed_name }}</code> <span class="tag">{{ label("effect", x.e.effect) }}</span>{% if x.instance %} {{ v(x.instance) }}{% endif %}{% if x.account %} · {{ v(x.account) }}{% endif %}</label>
+{% if x.facts.always_draft %}<span class="warn">{{ t("share.tool_always_draft") }}</span>{% elif x.e.effect != "read" %}<label><input type="checkbox" name="delegate:{{ x.e.exposed_name }}" value="on"> {{ t("share.f.delegate") }}</label>{% endif %}
+{% if secret_choices.get(x.e.exposed_name) %}<label>{{ t("share.f.secret") }}<select name="secret:{{ x.e.exposed_name }}"><option value="">{{ t("share.f.no_secret") }}</option>{% for m in secret_choices[x.e.exposed_name] %}<option value="{{ m.id }}">{{ t("share.secret_option", title=m.title) }}</option>{% endfor %}</select></label>{% endif %}
+</div>
+{% endfor %}
+<p class="muted">{{ t("share.delegate_note") }}</p>
+{% if not vault_ok %}<p class="muted">{{ t("share.secrets_unavailable") }}</p>{% else %}<p class="muted">{{ t("share.secrets_note") }}</p>{% endif %}
+</fieldset>
+<label>{{ t("share.f.days") }}<input name="days" type="number" min="1" max="{{ max_days }}" value="{{ default_days }}" required></label>
+<fieldset>
+<legend>{{ t("share.f.login") }}</legend>
+<label><input type="radio" name="login" value="on" checked> {{ t("share.f.login_on") }}</label>
+<label><input type="radio" name="login" value="off"> {{ t("share.f.login_off") }}</label>
+<p class="warn">{{ t("share.login_off_warn") }}</p>
+</fieldset>
+<label>{{ t("share.f.emails") }}<textarea name="emails" rows="2" maxlength="4000" placeholder="{{ t('share.f.emails_hint') }}"></textarea></label>
+<button class="primary">{{ t("share.link_create") }}</button>
+</form>
+</section>
+
+<section class="card">
+<h2>{{ t("share.links_heading") }}</h2>
+{% if not links %}<p class="muted">{{ t("share.links_empty") }}</p>{% endif %}
+{% for r in links %}
+<article class="card">
+<h3>{{ v(r.l.label) }} <span class="tag">{{ label("link_state", r.state) }}</span>{% if r.l.require_login %} <span class="tag">{{ t("share.login_required") }}</span>{% endif %}</h3>
+<p class="muted">{{ t("share.created") }} {{ dt(r.l.created_at) }} · {{ t("share.expires") }} {{ dt(r.l.expires_at) }}{% if r.l.last_used_at %} · {{ t("share.last_used") }} {{ dt(r.l.last_used_at) }}{% else %} · {{ t("share.never_used") }}{% endif %}</p>
+<dl>
+<dt>{{ t("share.f.notes") }}</dt><dd>{{ label("share_notes", r.l.perms.notes) }}</dd>
+<dt>{{ t("share.f.files") }}</dt><dd>{{ label("share_files", r.l.perms.files) }}</dd>
+<dt>{{ t("share.f.thread") }}</dt><dd>{{ label("share_thread", r.l.perms.thread) }}</dd>
+{% if r.tools %}<dt>{{ t("share.f.tools") }}</dt><dd>{% for n in r.tools %}<code>{{ n }}</code>{% if n in r.delegated %} <span class="tag">{{ t("share.delegated") }}</span>{% endif %} {% endfor %}</dd>{% endif %}
+{% if r.secrets %}<dt>{{ t("share.secrets") }}</dt><dd>{{ tn("share.secret_count", r.secrets) }}</dd>{% endif %}
+{% if r.l.allowed_emails %}<dt>{{ t("share.f.emails") }}</dt><dd>{% for e in r.l.allowed_emails %}<code>{{ e }}</code> {% endfor %}</dd>{% endif %}
+</dl>
+<p>{{ t("share.summary_heading") }}</p>
+<ul class="plain summary">{% for line in r.summary %}<li>{{ v(line) }}</li>{% endfor %}</ul>
+<p class="muted">{{ t("share.network_note") }}</p>
+{% if r.login_warn %}<p class="warn">{{ t("share.login_off_warn") }}</p>{% endif %}
+<p>{{ t("share.guests") }}</p>
+{% if not r.guests %}<p class="muted">{{ t("share.guests_none") }}</p>{% endif %}
+<ul class="plain">{% for g in r.guests %}<li>{{ v(g.label) }}{% if g.g.verified %} <span class="tag">{{ t("share.verified") }}</span>{% endif %} <code>{{ g.g.principal_id }}</code>{% if g.g.last_seen %} · {{ dt(g.g.last_seen) }}{% endif %}</li>{% endfor %}</ul>
+{% if r.state != "revoked" %}
+{% if r.state == "expired" %}<p class="warn">{{ t("share.renew_expired_note") }}</p>{% endif %}
+<div class="row">
+<form method="post" action="/panel/share/{{ s.id }}/links/{{ r.l.id }}/renew" class="row"><input type="hidden" name="csrf" value="{{ csrf }}"><label>{{ t("share.f.days") }}<input name="days" type="number" min="1" max="{{ max_days }}" value="{{ default_days }}" required></label><button>{{ t("share.renew") }}</button></form>
+{% if r.state == "active" %}<form method="post" action="/panel/share/{{ s.id }}/links/{{ r.l.id }}/rotate"><input type="hidden" name="csrf" value="{{ csrf }}"><button data-confirm="{{ t('share.rotate_confirm') }}">{{ t("share.rotate") }}</button></form>{% endif %}
+<form method="post" action="/panel/share/{{ s.id }}/links/{{ r.l.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" data-confirm="{{ t('share.revoke_confirm') }}">{{ t("share.revoke") }}</button></form>
+</div>
+{% endif %}
+</article>
+{% endfor %}
+</section>
+
+<section class="card">
+<h2>{{ t("share.provenance_heading") }}</h2>
+<p class="muted">{{ t("share.provenance_note") }}</p>
+{% if not guest_paths %}<p class="muted">{{ t("share.provenance_empty") }}</p>{% endif %}
+<ul class="plain">{% for path in guest_paths %}<li><code>{{ path }}</code>{% if provenance %}
+<form method="post" action="/panel/share/{{ s.id }}/provenance/clear" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ path }}"><button>{{ t("share.provenance_clear") }}</button></form>{% endif %}</li>{% endfor %}</ul>
+</section>
+
+<section class="card">
+<h2>{{ t("share.activity_heading") }}</h2>
+<p class="muted">{{ t("share.activity_note") }}</p>
+{% if not activity %}<p class="muted">{{ t("share.activity_empty") }}</p>{% endif %}
+<ul class="plain">{% for a in activity %}<li>{{ dt(a.c.ts) }} <code>{{ a.c.principal_id }}</code>{% if a.link %} ({{ v(a.link) }}){% endif %} <code>{{ a.c.tool }}</code> <span class="tag">{{ label("call_status", a.c.status) }}</span>{% if a.c.draft_id %} <a href="/panel/inbox">{{ t("share.activity_draft") }}</a>{% endif %}</li>{% endfor %}</ul>
+</section>
+
+<section class="card">
+<h2>{{ t("share.growth_heading") }}</h2>
+<p class="muted">{{ t("share.growth_note") }}</p>
+<pre>{{ installer }}</pre>
+</section>
+{% endblock %}

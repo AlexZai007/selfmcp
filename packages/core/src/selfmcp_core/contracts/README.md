@@ -23,7 +23,8 @@ Interface (import from `selfmcp_core.contracts`):
   `updater` (phases, `advance`, `rollback_plan`, maintenance, health gate, state, ports),
   `backups` (targets, sources, retention, `RESTORE_ORDER`), `bundle` (export archive
   format, table policy), `stats` (payload schema, buckets, relay check, send rule)
+- M7 `spaces` (links, `LinkPerms`, `SpaceScope`, guest surface, provenance, thread, login)
 
-Decisions: ADR 0003 (M1), 0022 (M2a), 0040 (M3), 0050 (M4), 0074 (M6). Changing a contract = foundation
+Decisions: ADR 0003 (M1), 0022 (M2a), 0040 (M3), 0050 (M4), 0074 (M6), 0088 (M7). Changing a contract = foundation
 change.
 Test: `uv run pytest packages/core/tests/test_contracts.py packages/core/tests/contracts -q`.

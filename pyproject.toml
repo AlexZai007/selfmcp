@@ -144,6 +144,7 @@ markers = [
     "m5: milestone M5 (installer: wizard, scan, filter, migration, clients, trash) tests",
     "fixtures: synthetic homes tests/fixtures/home (M5)",
     "m6: milestone M6 (updates, backups, export/import, statistics) tests",
+    "m7: milestone M7 (spaces, guest share links, thread) tests",
     "live: needs a real third-party account (B5); skipped unless SELFMCP_LIVE=1",
     "vault: vaultd / vault module tests",
     "approvals: approval factor tests (passkey, TOTP, CSRF)",

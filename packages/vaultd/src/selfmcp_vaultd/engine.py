@@ -958,6 +958,26 @@ class Engine:
             self._log("resolve_slots", role, row.id, upstream=upstream_id, slot=slot)
         return {"values": values}
 
+    def rpc_resolve_bound(self, role: str, upstream_id: str, item: str,
+                          field: str) -> dict[str, Any]:
+        """One field of an owner item for a tool argument (ADR 0093). Deny by default: the
+        instance must be in the item's ``bound_upstreams``; core-created slot items are
+        reached only through their slots. Not vault activity (no touch)."""
+        uid, name = _str(upstream_id, "upstream_id"), _str(field, "field")
+        row = self._get(item)
+        if row.core_created or uid not in row.bound_upstreams:
+            raise SecretNotAllowed("this item is not bound to this service")
+        self._need_class(row.cls)
+        now = self.clock.now()
+        if self._resolves.full(now):
+            raise VaultRateLimited("too many resolves")
+        self._resolves.hit(now)
+        fields, _slots = self._open(row)
+        if name not in fields:
+            raise SecretNotFound("no such field")
+        self._log("resolve_bound", role, row.id, upstream=uid, field=name)
+        return {"value": fields[name]}
+
     def rpc_unbind(self, role: str, upstream_id: str) -> dict[str, Any]:
         count = 0
         for decl in self._slot_map(upstream_id).values():

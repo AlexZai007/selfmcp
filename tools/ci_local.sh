@@ -5,14 +5,15 @@
 # test stack up (compose.test incl. the `registries` profile), unit tests of `packages`
 # and `connectors` natively with the Postgres-backed tests required, `db upgrade` +
 # `db check`, the same unit tests in a python:3.12 Linux container (against the same
-# test DB), integration `-m "m1 or m2a or m2b or m3 or m4 or m5 or m6"`, and the Telegram connector in its own
+# test DB), integration `-m "m1 or m2a or m2b or m3 or m4 or m5 or m6 or m7"`, and the Telegram connector in its own
 # locked environment (mypy strict + its tests with Telethon). Every step runs even if an earlier one fails;
 # logs and a summary go to build/ci-local/. Windows is never run here (owner-blocked: B1
 # GitHub CI, B7 Windows machine) and the summary says so. Only the compose services this
 # script started are stopped at the end.
 #
 # Env: CI_LOCAL_SKIP="unit-linux integration" skips steps (reported as "skipped").
-#      CI_LOCAL_LINUX_IMAGE (default python:3.12-bookworm), CI_LOCAL_KEEP_DB=1 keeps the
+#      CI_LOCAL_LINUX_IMAGE (default python:3.12-bookworm), CI_LOCAL_LINUX_NAME (container
+#      name, default selfmcp-ci-local-linux), CI_LOCAL_KEEP_DB=1 keeps the
 #      services this script started.
 set -uo pipefail
 
@@ -96,12 +97,25 @@ unit_native() {
 unit_linux() {
   # Read-only source mount, venv and caches inside the container (and build/ for reuse).
   # The Postgres-backed tests run here too, against the host's test DB.
-  local uv_version linux_db
+  # When the test DB is the compose.test `db` container, join its network and talk to it
+  # directly: connections through host.docker.internal now and then stall in the SSL
+  # handshake on Docker Desktop (ADR 0093), failing a random DB test with a timeout.
+  local uv_version linux_db db_id db_net="" net_args=()
   uv_version="$($UV --version | awk '{print $2}')"
   linux_db="${TEST_DB_URL/127.0.0.1/host.docker.internal}"
   linux_db="${linux_db/localhost/host.docker.internal}"
+  db_id="$("${COMPOSE_TEST[@]}" ps -q db 2>/dev/null | head -n 1)"
+  if [[ -n "$db_id" && "$TEST_DB_URL" == *"127.0.0.1:55432/"* ]]; then
+    db_net="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' \
+      "$db_id" 2>/dev/null | awk '{print $1}')"
+  fi
+  if [[ -n "$db_net" ]]; then
+    linux_db="${TEST_DB_URL/127.0.0.1:55432/db:5432}"
+    net_args=(--network "$db_net")
+  fi
+  echo "linux test DB: ${db_net:-host.docker.internal}"
   mkdir -p "$OUT/linux-cache"
-  docker run --rm --name selfmcp-ci-local-linux \
+  docker run --rm --name "${CI_LOCAL_LINUX_NAME:-selfmcp-ci-local-linux}" ${net_args[@]+"${net_args[@]}"} \
     --add-host=host.docker.internal:host-gateway \
     -v "$ROOT":/src:ro -v "$ROOT/$OUT/linux-cache":/cache -w /src \
     -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/cache/uv -e UV_LINK_MODE=copy \
@@ -121,7 +135,7 @@ integration() {
   # (`make playwright-install`) unless SELFMCP_REQUIRE_BROWSER=1.
   docker image inspect selfmcp-vaultd:dev >/dev/null 2>&1 ||
     make --no-print-directory vaultd-image || return 1
-  env "${DB_ENV[@]}" $UV run pytest tests/integration -m "m1 or m2a or m2b or m3 or m4 or m5 or m6" -q -p no:cacheprovider
+  env "${DB_ENV[@]}" $UV run pytest tests/integration -m "m1 or m2a or m2b or m3 or m4 or m5 or m6 or m7" -q -p no:cacheprovider
 }
 
 step lint        $UV run ruff check .

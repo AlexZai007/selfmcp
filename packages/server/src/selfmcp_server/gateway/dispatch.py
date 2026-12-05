@@ -43,7 +43,14 @@ from selfmcp_core.contracts import (
     VaultLocked,
 )
 from selfmcp_core.contracts import scopes as contract_scopes
+from selfmcp_core.contracts.connectors import is_reserved_tool
 from selfmcp_core.contracts.inbox import TaintReason, TaintTracker
+from selfmcp_core.contracts.spaces import (
+    NEVER_FOR_GUESTS,
+    NEVER_FOR_GUESTS_PREFIXES,
+    CatalogFacts,
+    LinkGone,
+)
 from selfmcp_core.ids import call_id as new_call_id
 from selfmcp_core.scrub import Scrubber, default_scrubber
 from selfmcp_server.auth.scopes import entry_missing
@@ -103,6 +110,11 @@ def _error(code: str, message: str, **extra: Any) -> ToolResult:
                                                           **extra}}, is_error=True)
 
 
+def _guest_unavailable(name: str) -> ToolResult:
+    """One answer for unknown, ungranted, changed and locked-vault tools (G12, G15)."""
+    return _error("unavailable", f"{name[:80]} is not available in this space.")
+
+
 def running_result(job_id: str) -> ToolResult:
     text = (f"Still running (job {job_id}). Tell the owner it is in progress; check "
             f"status(job_id={job_id}) in ~{JOB_ETA_S} s. Do not call the tool again.")
@@ -130,6 +142,12 @@ class Deps:
     # principal on every owner tool call that resolved to a live tool and passed the scope
     # checks (ADR 0051 #4). None = no vault in this process.
     activity: Callable[[], Callable[[Principal], Awaitable[Any]] | None] = lambda: None
+    # M7 (ADR 0088): ``contracts.spaces.SpaceService``. Guest calls are gated by its
+    # ``scope_for(principal)`` (read on every call, no cache); None = guests get nothing.
+    spaces: Callable[[], Any] = lambda: None
+    # M7: ``contracts.spaces.LinkRegistry``; a guest call's task is tracked per link so a
+    # revoke cancels it (G22). None = not tracked (no spaces module).
+    link_registry: Callable[[], Any] = lambda: None
 
 
 class GatewayDispatcher:
@@ -151,15 +169,17 @@ class GatewayDispatcher:
         self.scrubber = scrubber or default_scrubber
         self._notices: set[asyncio.Task[Any]] = set()
 
-    def _draft_notice(self, draft_id: str, entry: CatalogEntry, args: dict[str, Any]) -> None:
+    def _draft_notice(self, draft_id: str, entry: CatalogEntry, args: dict[str, Any], *,
+                      guest: bool = False) -> None:
         """Tell the owner's notify sinks about a new draft without holding the call: a slow
         sink must not delay the model-facing "not sent yet" answer, and a failing one must
-        not fail it."""
+        not fail it. A guest draft carries no preview (G16): guest text stays in the panel."""
         hook = self.deps.on_draft()
         if hook is None:
             return
-        preview = f"{entry.exposed_name}: " + json.dumps(args, ensure_ascii=False,
-                                                         sort_keys=True, default=str)[:2000]
+        preview = (f"guest draft: {entry.exposed_name}" if guest else
+                   f"{entry.exposed_name}: " + json.dumps(args, ensure_ascii=False,
+                                                          sort_keys=True, default=str)[:2000])
 
         async def go() -> None:
             try:
@@ -224,6 +244,11 @@ class GatewayDispatcher:
                         fixes: list[str]) -> tuple[CallOutcome, CatalogEntry | None, str | None]:
         catalog = self.deps.catalog()
         entry = await catalog.get(exposed_name)
+        if entry is None and ctx.principal.is_guest:
+            # No name repair and no candidates for guests: nothing is learned about tools
+            # outside the link's grants (G12).
+            return (CallOutcome(_guest_unavailable(exposed_name), "denied", exposed_name,
+                                None), None, "unavailable")
         if entry is None:
             res = await catalog.resolve(exposed_name)
             if res.entry is None:
@@ -245,6 +270,8 @@ class GatewayDispatcher:
             return (outcome(_error("tool_quarantined", f"Tool {name} is held for owner review "
                                    f"({entry.status}) and cannot be called now."),
                             "quarantined"), entry, "tool_" + entry.status)
+        if ctx.principal.is_guest:
+            return await self._dispatch_guest(entry, args, ctx, outcome)
         if not can_see(ctx.principal, entry):
             # Same gate as every view (F1, ADR 0024 #1): scopes, upstream allow-list and
             # reserved ``__*`` tools; the front checks first, this is defence in depth.
@@ -284,13 +311,18 @@ class GatewayDispatcher:
         # a live tool, passed every scope check and is about to run: a guessed name, a held
         # tool, a refused scope or a call that only became a draft is not the owner working.
         await self._touch(ctx.principal)
+        return await self._execute(entry, args, refs, ctx, outcome, provider)
 
+    async def _execute(self, entry: CatalogEntry, args: dict[str, Any],
+                       refs: list[tuple[str, Any]], ctx: CallContext,
+                       outcome: Callable[..., CallOutcome], provider: Any,
+                       ) -> tuple[CallOutcome, CatalogEntry | None, str | None]:
+        """Run a call that passed every gate: secrets in, soft deadline, scrub, taint."""
+        name, uid = entry.exposed_name, entry.upstream_id
         try:
             real_args = await self._inject(args, refs, uid)
         except VaultLocked:
-            return (outcome(_error("vault_locked", "The vault is locked. Ask the owner to "
-                                   "unlock it, then retry."), "vault_locked"), entry,
-                    "vault_locked")
+            return self._locked(entry, ctx, outcome)
         except SecretError as exc:
             return (outcome(_error(exc.code, self.scrubber.scrub(str(exc))), "denied"), entry,
                     exc.code)
@@ -305,14 +337,13 @@ class GatewayDispatcher:
             result, jid = await self.jobs.run(
                 provider.call(entry.name, real_args, ctx), call_id=ctx.call_id,
                 exposed_name=name, connection_id=ctx.principal.connection_id,
-                finalize=finalize_job)
+                finalize=finalize_job, principal_id=ctx.principal.principal_id,
+                on_task=self._guest_task_hook(ctx.principal))
         except TimeoutError:
             return (outcome(_error("timeout", "The tool did not answer in time."), "timeout"),
                     entry, "timeout")
         except VaultLocked:  # header secrets of a remote upstream
-            return (outcome(_error("vault_locked", "The vault is locked. Ask the owner to "
-                                   "unlock it, then retry."), "vault_locked"), entry,
-                    "vault_locked")
+            return self._locked(entry, ctx, outcome)
         except SecretError as exc:
             return (outcome(_error(exc.code, self.scrubber.scrub(str(exc))), "denied"), entry,
                     exc.code)
@@ -334,6 +365,90 @@ class GatewayDispatcher:
         commit = (final.structured or {}).get("note_commit")
         return outcome(final, "error" if final.is_error else "ok", tainted=marked,
                        note_commit=commit if isinstance(commit, str) else None), entry, code
+
+    @staticmethod
+    def _locked(entry: CatalogEntry, ctx: CallContext, outcome: Callable[..., CallOutcome],
+                ) -> tuple[CallOutcome, CatalogEntry | None, str | None]:
+        if ctx.principal.is_guest:
+            # G15: a guest never learns about the vault and gets no unlock hint.
+            return (outcome(_guest_unavailable(entry.exposed_name), "vault_locked"), entry,
+                    "vault_locked")
+        return (outcome(_error("vault_locked", "The vault is locked. Ask the owner to "
+                               "unlock it, then retry."), "vault_locked"), entry,
+                "vault_locked")
+
+    # ------------------------------------------------------------ guests (M7)
+    async def _dispatch_guest(self, entry: CatalogEntry, args: dict[str, Any],
+                              ctx: CallContext, outcome: Callable[..., CallOutcome],
+                              ) -> tuple[CallOutcome, CatalogEntry | None, str | None]:
+        """ARCH §15A.4 / ADR 0088 #6: the link's grants decide, never the owner gates.
+        A grant is pinned to the definition the owner saw; builtins, reserved names and
+        the never-for-guests families are unavailable; write/send become owner drafts
+        unless delegated; untrusted networked code drafts every call; a secret only for its
+        (item, tool) pair. Guest calls never count as owner (vault) activity."""
+        name = entry.exposed_name
+        gone = (outcome(_guest_unavailable(name), "denied"), entry, "unavailable")
+        spaces = self.deps.spaces()
+        if (spaces is None or is_reserved_tool(entry.name) or name in NEVER_FOR_GUESTS
+                or name.startswith(NEVER_FOR_GUESTS_PREFIXES)
+                or entry.namespace in ("vault", "connectors", "devices", "fed", "deploy")):
+            return gone
+        try:
+            scope = await spaces.scope_for(ctx.principal)
+        except LinkGone:
+            return (outcome(_error("link_gone", "This share link is no longer valid."),
+                            "denied"), entry, "link_gone")
+        provider = self.registry.provider(entry.upstream_id)
+        if provider is None:
+            await self.registry.load()
+            provider = self.registry.provider(entry.upstream_id)
+        if provider is None or taint_rules.is_builtin(provider):
+            # builtins (notes, vault, skills, ...) reach guests only through the scoped
+            # guest surface, never by a grant
+            return gone
+        trust = getattr(provider, "trust", None) or "community"  # unknown = untrusted
+        egress = getattr(provider, "egress", None) or "any"
+        facts = CatalogFacts(def_hash=entry.def_hash, status=entry.status,
+                             effect=entry.effect or "send",
+                             sensitive_output=entry.sensitive_output,
+                             trust=str(trust), egress=str(egress))
+        verdict = scope.tool_verdict(name, facts)
+        if verdict == "unavailable":
+            return gone
+        refs = secrets_inject.find_refs(args)
+        for _pointer, ref in refs:
+            item = ref.split("/", 1)[0] if isinstance(ref, str) else ""
+            if not item or not scope.secret_allowed(item, name):
+                return (outcome(_error("secret_not_allowed", "This link may not use that "
+                                       "secret with this tool."), "denied"), entry,
+                        "secret_not_allowed")
+        try:
+            secrets_inject.check_slots(refs, entry.secret_slots)
+        except SecretError as exc:
+            return (outcome(_error(exc.code, str(exc)), "denied"), entry, exc.code)
+        if verdict == "draft":
+            # guest calls count as tainted (§4.10): the owner approves; guests never do
+            return await self._draft(entry, args, ctx, outcome, provider=provider,
+                                     tainted=True)
+        return await self._execute(entry, args, refs, ctx, outcome, provider)
+
+    def _guest_task_hook(self, principal: Principal,
+                         ) -> Callable[[asyncio.Task[Any]], None] | None:
+        if not principal.is_guest or principal.link_id is None:
+            return None
+        registry = self.deps.link_registry()
+        link_id = principal.link_id
+        track = getattr(registry, "track_task", None)
+        if track is not None:
+            return lambda task: track(link_id, task)
+        register = getattr(registry, "register", None)  # contracts.spaces.LinkRegistry
+        if register is None:
+            return None
+
+        def hook(task: asyncio.Task[Any]) -> None:
+            unregister = register(link_id, task.cancel)
+            task.add_done_callback(lambda _t: unregister())
+        return hook
 
     async def _touch(self, principal: Principal) -> None:
         if principal.kind != "owner":
@@ -430,7 +545,7 @@ class GatewayDispatcher:
                                    "was done."), "denied"), entry, "outbox_unavailable")
         else:
             draft = await outbox.create_draft(entry, args, ctx)
-        self._draft_notice(draft.id, entry, args)
+        self._draft_notice(draft.id, entry, args, guest=ctx.principal.is_guest)
         return (outcome(self._pending(outbox, draft), "pending_confirmation",
                         draft_id=draft.id), entry, None)
 
@@ -465,7 +580,8 @@ class GatewayDispatcher:
                 draft_id=out.draft_id, job_id=out.job_id, note_commit=out.note_commit,
                 normalize_fixes=list(out.normalize_fixes), eval_run_id=p.eval_run_id,
                 principal_kind=p.kind, device_id=p.device_id, principal_id=p.principal_id,
-                client_verified=p.client_verified))
+                client_verified=p.client_verified, space_id=p.space_id,
+                link_id=p.link_id))
         except Exception:
             log.exception("call log record failed", extra={"fields": {"call_id": ctx.call_id}})
 

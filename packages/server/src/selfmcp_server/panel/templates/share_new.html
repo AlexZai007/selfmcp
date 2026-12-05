@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("share.new_heading") }}</h1>
+<p class="lead">{{ t("share.new_once") }}</p>
+<p class="muted">{{ t("share.new_for") }} {{ v(s.title) }} · {{ t("share.link_label") }} {{ v(link.label) }} · {{ t("share.expires") }} {{ dt(link.expires_at) }}</p>
+{% if login_warn %}<p class="warn">{{ t("share.login_off_warn") }}</p>{% endif %}
+<section class="card">
+<h2>{{ t("share.url_heading") }}</h2>
+<p class="muted">{{ t("share.url_note") }}</p>
+<pre id="share-url">{{ url }}</pre>
+<button type="button" data-copy="share-url" data-ok="{{ t('share.copied') }}">{{ t("share.copy") }}</button>
+</section>
+{% for key in ("claude_code", "codex", "claude_ai") %}
+<section class="card">
+<h2>{{ t("share.prompt_heading." + key) }}</h2>
+<pre id="prompt-{{ key }}">{{ prompts[key] }}</pre>
+<button type="button" data-copy="prompt-{{ key }}" data-ok="{{ t('share.copied') }}">{{ t("share.copy") }}</button>
+</section>
+{% endfor %}
+<p class="muted">{{ t("share.new_secret_note") }}</p>
+<p><a href="/panel/share/{{ s.id }}">{{ t("share.back_to_space") }}</a></p>
+{% endblock %}

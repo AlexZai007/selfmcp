@@ -48,20 +48,31 @@ class JobManager:
     async def run(self, coro: Coroutine[Any, Any, ToolResult], *, call_id: str,
                   exposed_name: str, connection_id: uuid.UUID | None,
                   finalize: Finalize, soft_deadline_s: float | None = None,
+                  principal_id: str | None = None,
+                  on_task: Callable[[asyncio.Task[Any]], None] | None = None,
                   ) -> tuple[ToolResult | None, str | None]:
         """Returns ``(result, None)`` when done in time, else ``(None, job_id)``.
-        Exceptions raised within the soft deadline propagate to the caller."""
+        Exceptions raised within the soft deadline propagate to the caller. ``on_task``
+        gets the call's task at once (a guest call registers it with the link registry,
+        so a revoke cancels it in the foreground and in the background, G22)."""
         task: asyncio.Task[ToolResult] = asyncio.ensure_future(
             asyncio.wait_for(coro, self.hard_timeout_s))
+        if on_task is not None:
+            on_task(task)
         soft = self.soft_deadline_s if soft_deadline_s is None else soft_deadline_s
         done, _ = await asyncio.wait({task}, timeout=soft)
         if done:
+            if task.cancelled():
+                return ToolResult.text("Error (cancelled): the call was cancelled before "
+                                       "it finished.", structured={"error": "cancelled"},
+                                       is_error=True), None
             return task.result(), None
         now = self.clock.now()
         jid = new_job_id()
         await self.store.create_job(JobRecord(
             id=jid, call_id=call_id, exposed_name=exposed_name, connection_id=connection_id,
-            status="running", created_at=now, expires_at=now + self.ttl))
+            status="running", created_at=now, expires_at=now + self.ttl,
+            principal_id=principal_id))
         waiter = asyncio.get_running_loop().create_task(self._complete(jid, task, finalize))
         self._tasks.add(waiter)
         waiter.add_done_callback(self._tasks.discard)

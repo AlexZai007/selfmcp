@@ -39,6 +39,8 @@ class Job(Base):
                                                  server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # M7 (0011): whose job it is; guests read only their own (G14). NULL = before M7.
+    principal_id: Mapped[str | None] = mapped_column(Text)
 
 
 class OutboxDraft(Base):
@@ -61,6 +63,8 @@ class OutboxDraft(Base):
     # M3 real outbox (migration 0005, ADR 0040). All nullable / defaulted: M1 drafts stay.
     upstream_id: Mapped[str | None] = mapped_column(Text)  # instance (no FK: history)
     principal_id: Mapped[str] = mapped_column(Text, server_default="owner")
+    # M7 (0011): the share link a guest draft came from; revoke rejects them (G16, G22)
+    link_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     exposed_name: Mapped[str | None] = mapped_column(Text)  # as approved; guards renames
     def_hash: Mapped[str | None] = mapped_column(Text)  # tool definition at draft time
     title: Mapped[str | None] = mapped_column(Text)  # core-written, safe for notify sinks

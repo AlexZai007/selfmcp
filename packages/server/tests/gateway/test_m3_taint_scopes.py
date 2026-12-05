@@ -549,3 +549,27 @@ async def test_only_resolved_and_permitted_calls_touch_the_vault(env, monkeypatc
 
 async def _entry_any(catalog, name):
     return catalog.entries.get(name)
+
+
+def test_thread_posts_guests_read_count_as_send_under_taint():
+    # ADR 0091: an owner post to a space thread leaves the server (guests read it)
+    b = _Prov("builtin")
+    assert rules.must_draft(_entry("write", "spaces", "spaces_thread_post"), b)
+    assert not rules.must_draft(_entry("read", "spaces", "spaces_thread_read"), b)
+
+
+async def test_finished_job_status_is_not_overwritten():
+    # G22: a job a revoke (or restart) marked interrupted keeps that status
+    from datetime import UTC, datetime, timedelta
+
+    from selfmcp_server.gateway.store import JobRecord, MemoryGatewayStore
+
+    store = MemoryGatewayStore()
+    now = datetime.now(UTC)
+    await store.create_job(JobRecord("j1", "c", "x", None, "running", now,
+                                     now + timedelta(hours=1), principal_id="guest:g"))
+    store.jobs["j1"].status = "interrupted"
+    await store.finish_job("j1", "ok", result={"late": True}, error=None, finished_at=now)
+    got = await store.get_job("j1")
+    assert got is not None and got.status == "interrupted" and got.result is None
+    assert got.principal_id == "guest:g"

@@ -126,6 +126,15 @@ def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
         d.local_entries = LocalEntryStore.for_data_dir(ctx.settings.data_dir)
     if d.catalog_store is None:
         d.catalog_store = _slot(ctx, "catalog")
+    spaces_mod = _slot(ctx, "spaces")  # M7: WS-Spaces' SpacesModule
+    if d.spaces is None and getattr(spaces_mod, "service", None) is not None:
+        from selfmcp_server.panel.routes.share import ModuleAdmin
+
+        d.spaces = ModuleAdmin(spaces_mod)
+    if d.provenance is None:
+        d.provenance = getattr(spaces_mod, "provenance", None)
+    if d.upstreams is None:
+        d.upstreams = _slot(ctx, "upstreams")
     if d.effects_review is None and d.catalog_store is not None and not ctx.settings.use_fakes:
         from selfmcp_server.catalog.effects import PgEffectsReview
 

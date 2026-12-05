@@ -35,12 +35,10 @@ class NotesWebSettings(BaseSettings):
 
 
 def notes_service(ctx: AppContext) -> NotesService | None:
-    from selfmcp_server.modules.notes import NotesProvider
+    from selfmcp_server.modules.notes import find_notes_provider
 
-    for p in ctx.services.builtin_providers:
-        if isinstance(p, NotesProvider):
-            return p.service
-    return None
+    p = find_notes_provider(ctx.services.builtin_providers)  # may be wrapped (NotesGuard)
+    return p.service if p is not None else None
 
 
 def push_log_path(ctx: AppContext) -> Any:

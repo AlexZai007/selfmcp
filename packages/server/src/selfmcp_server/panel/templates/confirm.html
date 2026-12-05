@@ -3,9 +3,14 @@
 <section class="card narrow">
 <h1>{{ t("confirm.heading") }}</h1>
 <p class="lead">{{ p.summary }}</p>
-{% if p.details %}
+{% set rows = p.details %}
+{% if rows and rows[0][0] == t("confirm.d.requested_by") %}
+<p class="guest-origin" role="note"><strong>{{ rows[0][0] }}</strong> {{ v(rows[0][1]) }}</p>
+{% set rows = rows[1:] %}
+{% endif %}
+{% if rows %}
 <dl>
-{% for name, value in p.details %}<dt>{{ name }}</dt><dd>{{ v(value) }}</dd>{% endfor %}
+{% for name, value in rows %}<dt>{{ name }}</dt><dd>{{ v(value) }}</dd>{% endfor %}
 </dl>
 {% endif %}
 {% if p.preview %}<p class="muted">{{ t("inbox.draft.preview") }}</p><pre class="untrusted" data-v>{{ p.preview }}</pre>{% endif %}

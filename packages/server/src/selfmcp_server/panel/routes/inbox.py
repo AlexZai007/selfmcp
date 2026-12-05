@@ -13,6 +13,7 @@ from selfmcp_core.contracts.connectors import ConnectorError
 from selfmcp_core.contracts.outbox import Approval
 from selfmcp_server.panel.core import Panel, Rq
 from selfmcp_server.panel.data import PREVIEW_CHARS, accept_effects, inbox_data
+from selfmcp_server.panel.routes.share import draft_details
 
 BACK = "/panel/inbox"
 
@@ -52,11 +53,14 @@ def add(p: Panel) -> None:
             pv = None
         preview = json.dumps(pv, indent=1, ensure_ascii=False,
                              default=str)[:PREVIEW_CHARS] if pv else None
+        # a guest's draft starts with the server-rendered "Requested by GUEST ..." (G16)
+        guest = await draft_details(p, draft.principal_id)
         # the outbox is the acting module: it consumes the token (ADR 0040 #1)
         return await p.confirm(
             rq, "draft.approve", draft_id, back=BACK, run=run, consume=False,
-            summary=p.t("confirm.draft"), preview=preview,
-            details=[(p.t("confirm.d.tool"), draft.exposed_name),
+            summary=p.t("confirm.guest_draft") if guest else p.t("confirm.draft"),
+            preview=preview,
+            details=[*guest, (p.t("confirm.d.tool"), draft.exposed_name),
                      (p.t("inbox.draft.id"), draft.id)])
 
     @p.post("/panel/inbox/draft/{draft_id}/reject")

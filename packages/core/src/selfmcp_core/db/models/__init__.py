@@ -45,6 +45,16 @@ from selfmcp_core.db.models.panel import (
     UpstreamOAuthState,
 )
 from selfmcp_core.db.models.settings import SettingRow
+from selfmcp_core.db.models.spaces import (
+    GuestLoginRow,
+    GuestRow,
+    GuestToken,
+    NoteProvenanceRow,
+    ShareLinkRow,
+    SpaceItemRow,
+    SpaceMessageRow,
+    SpaceRow,
+)
 from selfmcp_core.db.models.vault import Passkey, VaultBlob, VaultItem, VaultMeta, VaultSlot
 
 __all__ = [
@@ -65,9 +75,13 @@ __all__ = [
     "Device",
     "DeviceFactRow",
     "FileRow",
+    "GuestLoginRow",
+    "GuestRow",
+    "GuestToken",
     "InboxItemRow",
     "Job",
     "NoteChunk",
+    "NoteProvenanceRow",
     "NotificationRuleRow",
     "OAuthClient",
     "OciRegistryAllow",
@@ -81,6 +95,10 @@ __all__ = [
     "ScaffoldProjectRow",
     "ScaffoldTestRunRow",
     "SettingRow",
+    "ShareLinkRow",
+    "SpaceItemRow",
+    "SpaceMessageRow",
+    "SpaceRow",
     "StatsReportRow",
     "Token",
     "ToolCall",

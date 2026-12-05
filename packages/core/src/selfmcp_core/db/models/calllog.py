@@ -62,3 +62,6 @@ class ToolCall(Base):
     client_verified: Mapped[bool] = mapped_column(Boolean, server_default="false")
     # set once per row by the call-log writer; NULL on rows from before 0009
     write_key: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # M7 (migration 0011, ADR 0088): guest calls name their space and link
+    space_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    link_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))

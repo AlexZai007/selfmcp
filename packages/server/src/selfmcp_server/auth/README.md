@@ -21,10 +21,10 @@ Interface:
 - Settings: `AuthConfig`, env `SELFMCP_AUTH_*` (TTLs, limits, Argon2, CIMD, verified hosts).
   Store: `sql` (Postgres), `memory` when `SELFMCP_USE_FAKES=1` (refused in prod).
 
-Files: `service.py`, `routes.py`, `clients.py` (CIMD/DCR, badge, family), `cimd.py` (SSRF
-guard), `owner.py`, `ratelimit.py`, `guard.py`, `clientip.py`, `store[_sql].py`, `verifier.py`.
+Files: `service.py`, `routes.py`, `clients.py` (CIMD/DCR, badge, family), `cimd.py` (SSRF guard), `owner.py`, `ratelimit.py`, `guard.py`, `clientip.py`, `store[_sql].py`, `verifier.py`,
+`guest.py`: guest sign-in (8-digit mailed code, `smcp_gat_`/`smcp_grt_`) under `/s/<token>/oauth/*`.
 
 Test:
 `uv run pytest packages/server/tests/auth -q` (memory store; Postgres cases skip), and with
-`SELFMCP_TEST_DATABASE_URL=postgresql://selfmcp:selfmcp@127.0.0.1:55432/selfmcp` for both.
-`-m perf` checks p95 of `/oauth/token` < 200 ms.
+`SELFMCP_TEST_DATABASE_URL=postgresql://selfmcp:selfmcp@127.0.0.1:55432/selfmcp` for both;
+`-m perf`: p95 of `/oauth/token` < 200 ms. Guest sign-in: `packages/server/tests/guest_front`.

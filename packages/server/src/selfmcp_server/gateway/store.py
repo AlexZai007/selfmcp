@@ -46,6 +46,7 @@ class JobRecord:
     result: dict[str, Any] | None = None
     error: str | None = None
     finished_at: datetime | None = None
+    principal_id: str | None = None  # M7: revoke interrupts a guest's jobs by it (G22)
 
 
 class GatewayStore(Protocol):
@@ -54,7 +55,10 @@ class GatewayStore(Protocol):
     async def set_upstream_state(self, uid: str, state: str, last_error: str | None) -> None: ...
     async def create_job(self, job: JobRecord) -> None: ...
     async def finish_job(self, job_id: str, status: str, *, result: dict[str, Any] | None,
-                         error: str | None, finished_at: datetime) -> None: ...
+                         error: str | None, finished_at: datetime) -> None:
+        """Only a ``running`` job is finished: an ``interrupted`` one (link revoke,
+        restart) keeps its status and the late result is dropped."""
+        ...
     async def get_job(self, job_id: str) -> JobRecord | None: ...
 
 
@@ -79,6 +83,8 @@ class MemoryGatewayStore:
     async def finish_job(self, job_id: str, status: str, *, result: dict[str, Any] | None,
                          error: str | None, finished_at: datetime) -> None:
         j = self.jobs[job_id]
+        if j.status != "running":
+            return
         j.status, j.result, j.error, j.finished_at = status, result, error, finished_at
 
     async def get_job(self, job_id: str) -> JobRecord | None:
@@ -127,12 +133,14 @@ class PgGatewayStore:
             await conn.execute(insert(Job).values(
                 id=job.id, call_id=job.call_id, exposed_name=job.exposed_name,
                 client_connection_id=job.connection_id, status=job.status,
-                created_at=job.created_at, expires_at=job.expires_at))
+                created_at=job.created_at, expires_at=job.expires_at,
+                principal_id=job.principal_id))
 
     async def finish_job(self, job_id: str, status: str, *, result: dict[str, Any] | None,
                          error: str | None, finished_at: datetime) -> None:
         async with self._engine().begin() as conn:
-            await conn.execute(update(Job).where(Job.id == job_id).values(
+            await conn.execute(update(Job).where(Job.id == job_id,
+                                                 Job.status == "running").values(
                 status=status, result_json=safe_json(result), error_scrubbed=safe_opt(error),
                 finished_at=finished_at))
 
@@ -145,4 +153,4 @@ class PgGatewayStore:
                          connection_id=r.client_connection_id, status=r.status,
                          created_at=r.created_at, expires_at=r.expires_at,
                          result=r.result_json, error=r.error_scrubbed,
-                         finished_at=r.finished_at)
+                         finished_at=r.finished_at, principal_id=r.principal_id)

@@ -131,11 +131,11 @@ class Deps:
             except (KeyError, ImportError):
                 pass
         if self.notes is None:
-            from selfmcp_server.modules.notes import NotesProvider
+            from selfmcp_server.modules.notes import find_notes_provider
 
-            for p in ctx.services.builtin_providers:
-                if isinstance(p, NotesProvider):
-                    self.notes = p.service
+            found = find_notes_provider(ctx.services.builtin_providers)  # may be wrapped
+            if found is not None:
+                self.notes = found.service
         if self.skills_root is None:
             try:
                 from selfmcp_server.modules.skills import get_store

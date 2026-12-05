@@ -85,7 +85,8 @@ def test_caddyfile_render(cfg_data: dict[str, Any]) -> None:
     assert "acme_ca https://pebble:14000/dir" in out
     assert f"acme_ca_root {render.CADDY_ACME_ROOT}" in out
     assert "email ops@example.org" in out
-    assert 'request>uri regexp "\\?.*" ""' in out        # access log drops query strings
+    # access log drops query strings and share-link tokens (ADR 0088)
+    assert 'request>uri regexp "(/s/)[^/?#]+|\\?.*" "${1}?"' in out
     assert "request>headers>Authorization delete" in out
     assert "flush_interval -1" in out                       # /mcp streams unbuffered
     plain = render.render_caddyfile(tmpl, make(cfg_data, acme_ca=None, acme_root=None))

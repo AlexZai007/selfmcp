@@ -156,6 +156,19 @@ class NotesProvider:
         return await self.service.revert(ctx, _str(a, "sha"))
 
 
+def find_notes_provider(providers: Any) -> NotesProvider | None:
+    """The builtin ``NotesProvider`` in a provider list, also when another module wrapped
+    it (e.g. ``modules.spaces.NotesGuard``, which keeps the wrapped one as ``inner``)."""
+    for p in providers or ():
+        for _ in range(4):
+            if isinstance(p, NotesProvider):
+                return p
+            p = getattr(p, "inner", None)
+            if p is None:
+                break
+    return None
+
+
 def _str(a: dict[str, Any], key: str, *, empty: bool = False) -> str:
     value = a.get(key)
     if not isinstance(value, str) or (not empty and not value.strip()):

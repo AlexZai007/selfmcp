@@ -36,7 +36,10 @@ IMAGES = {
     "selfmcp-runner-node:dev": ("runner-node.Dockerfile", []),
     "selfmcp-egress-proxy:dev": ("egress-proxy.Dockerfile", []),
 }
-UPSTREAM_SUBNET = "10.215.77.0/24"
+# another session's run may hold the default range: the bed then tries the next ones
+# (10.215.77-86.0/24, never the registries range); the env var pins one.
+UPSTREAM_SUBNET = os.environ.get("SELFMCP_TEST_UPSTREAM_SUBNET", "10.215.77.0/24")
+UPSTREAM_FALLBACKS = tuple(f"10.215.{n}.0/24" for n in range(78, 87))
 APP_UID = 10001  # the app image's user
 REGISTRIES_NET = "selfmcp-registries"     # deploy/compose.test.yaml --profile registries
 REGISTRIES_SUBNET = "10.215.88.0/24"
@@ -91,6 +94,18 @@ def _tarball(src: Path) -> bytes:
     return buf.getvalue()
 
 
+def create_upstream_network(name: str, prefix: str) -> str:
+    pinned = "SELFMCP_TEST_UPSTREAM_SUBNET" in os.environ
+    for subnet in (UPSTREAM_SUBNET,) + (() if pinned else UPSTREAM_FALLBACKS):
+        res = subprocess.run(["docker", "network", "create", "--subnet", subnet, "--label",
+                              f"selfmcp.prefix={prefix}", name], capture_output=True, text=True)
+        if res.returncode == 0:
+            return subnet
+        if "overlaps" not in res.stderr:
+            raise RuntimeError(f"docker network create {name}: {res.stderr.strip()}")
+    raise RuntimeError("no free upstream subnet; set SELFMCP_TEST_UPSTREAM_SUBNET")
+
+
 @pytest.fixture(scope="session")
 def bed() -> Iterator[Bed]:
     sock = docker_socket()
@@ -103,14 +118,13 @@ def bed() -> Iterator[Bed]:
                "-t", image, str(ROOT))
     prefix = "selfmcp-t" + secrets.token_hex(3)
     upstream = f"{prefix}-upstream"
-    sh("docker", "network", "create", "--subnet", UPSTREAM_SUBNET, "--label",
-       f"selfmcp.prefix={prefix}", upstream)
+    subnet = create_upstream_network(upstream, prefix)
     web = f"{prefix}-web"
     sh("docker", "run", "-d", "--name", web, "--network", upstream, "--label",
        f"selfmcp.prefix={prefix}", "--entrypoint", "python3", "selfmcp-runner-python:dev",
        "-m", "http.server", "8000", "--directory", "/usr/share/doc")
     sh("docker", "volume", "create", f"{prefix}-data")
-    extra, private, hosts = (upstream,), (UPSTREAM_SUBNET,), ("pypi.org", "files.pythonhosted.org")
+    extra, private, hosts = (upstream,), (subnet,), ("pypi.org", "files.pythonhosted.org")
     if registries_up():
         extra += (REGISTRIES_NET,)
         private += (REGISTRIES_SUBNET,)

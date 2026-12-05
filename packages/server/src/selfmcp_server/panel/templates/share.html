@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("share.heading") }}</h1>
+<p class="muted">{{ t("share.note") }}</p>
+{% if not available %}<p class="warn">{{ t("share.unavailable") }}</p>{% else %}
+{% if not rows %}<p class="muted">{{ t("share.empty") }}</p>{% endif %}
+{% for r in rows %}
+<article class="card">
+<h2><a href="/panel/share/{{ r.s.id }}">{{ v(r.s.title) }}</a></h2>
+{% if r.s.description %}<p class="untrusted" data-v>{{ r.s.description }}</p>{% endif %}
+<p class="muted">{{ tn("share.active_links", r.active) }}</p>
+</article>
+{% endfor %}
+<section class="card">
+<h2>{{ t("share.create_heading") }}</h2>
+<p class="muted">{{ t("share.create_note") }}</p>
+<form method="post" action="/panel/share/spaces">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("share.f.title") }}<input name="title" maxlength="40" required></label>
+<p class="muted">{{ t("share.f.title_rule") }}</p>
+<label>{{ t("share.f.description") }}<textarea name="description" maxlength="2000" rows="3"></textarea></label>
+<label>{{ t("share.f.conventions") }}<textarea name="conventions" maxlength="2000" rows="3"></textarea></label>
+<label>{{ t("share.f.who_is_who") }}<textarea name="who_is_who" maxlength="2000" rows="3"></textarea></label>
+<button class="primary">{{ t("share.create") }}</button>
+</form>
+</section>
+{% endif %}
+<section class="card">
+<h2>{{ t("share.growth_heading") }}</h2>
+<p class="muted">{{ t("share.growth_note") }}</p>
+<pre>{{ installer }}</pre>
+</section>
+{% endblock %}

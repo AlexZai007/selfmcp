@@ -720,6 +720,16 @@ class FakeVault:
         return self._fresh(upstream_id, slot, value, f"setup:{upstream_id}/{slot}")
 
     @_rpc
+    async def resolve_bound(self, upstream_id: str, item: str, field: str) -> str:
+        it = self._item(item)
+        if it.core_created or upstream_id not in it.meta.bound_upstreams:
+            raise SecretNotAllowed(f"{item} is not bound to {upstream_id}")
+        self._need_class(it.meta.cls)
+        if field not in it.fields:
+            raise SecretNotFound(f"{item}#{field}")
+        return it.fields[field]
+
+    @_rpc
     async def resolve_slots(self, upstream_id: str,
                             refs: Mapping[str, str]) -> dict[str, str]:
         s = self.state

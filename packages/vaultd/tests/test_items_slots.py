@@ -209,6 +209,38 @@ def test_resolve_only_declared_slots_bound_refs_of_that_instance(unlocked, passw
         app(unlocked, "declare_slots", upstream_id=UP, inputs=["x"], outputs=["x"])
 
 
+def test_resolve_bound_only_for_instances_in_bound_upstreams(unlocked):
+    """ADR 0093: a tool-argument ref to an owner item reaches only an instance the item
+    is bound to; core-created slot items never answer it; not vault activity."""
+    secret = val("tok")
+    item = app(unlocked, "add_item", type="token", cls="personal", title="Svc",
+               fields={"value": secret}, bound_upstreams=[UP])["id"]
+    loose = app(unlocked, "add_item", type="token", cls="personal", title="Loose",
+                fields={"value": val()})["id"]
+    before = unlocked.status().last_activity if hasattr(unlocked, "status") else None
+    assert app(unlocked, "resolve_bound", upstream_id=UP, item=item,
+               field="value") == {"value": secret}
+    assert unlocked.audit_log[-1]["method"] == "resolve_bound"
+    for kw, exc in (({"item": item, "upstream_id": "up_other"}, SecretNotAllowed),
+                    ({"item": loose, "upstream_id": UP}, SecretNotAllowed),
+                    ({"item": "v_missing", "upstream_id": UP}, SecretNotFound)):
+        with pytest.raises(exc):
+            app(unlocked, "resolve_bound", field="value", **kw)
+    with pytest.raises(SecretNotFound):
+        app(unlocked, "resolve_bound", upstream_id=UP, item=item, field="nope")
+    app(unlocked, "declare_slots", upstream_id=UP, inputs=["key"], outputs=[])
+    core = app(unlocked, "set_slot", upstream_id=UP, slot="key", value=val())["ref"]
+    with pytest.raises((SecretNotAllowed, SecretNotFound)):
+        app(unlocked, "resolve_bound", upstream_id=UP, item=core, field="value")
+    with pytest.raises(VaultError):  # the worker never resolves argument refs
+        unlocked.handle("worker", "resolve_bound",
+                        {"upstream_id": UP, "item": item, "field": "value"})
+    app(unlocked, "lock", reason="manual")
+    with pytest.raises(VaultLocked):
+        app(unlocked, "resolve_bound", upstream_id=UP, item=item, field="value")
+    del before
+
+
 def test_unbind_and_redeclare_trash_core_items_keep_owner_items(unlocked, store):
     owner = app(unlocked, "add_item", type="token", cls="service", title="mine",
                 fields={"value": val()})["id"]

@@ -14,7 +14,13 @@ from typing import Any, Literal, Protocol
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from selfmcp_core.db.models import ClientConnection, OutboxDraft, ToolCatalog
+from selfmcp_core.db.models import (
+    ClientConnection,
+    OutboxDraft,
+    ShareLinkRow,
+    SpaceRow,
+    ToolCatalog,
+)
 from selfmcp_server.calllog.pgsafe import safe_json
 
 Notice = Literal["expiring", "expired"]
@@ -49,6 +55,8 @@ class DraftRow:
     sent_at: datetime | None = None
     expiring_notified_at: datetime | None = None
     expired_notified_at: datetime | None = None
+    # M7 (migration 0011): the share link of a guest draft; revoke rejects by it (G22)
+    link_id: uuid.UUID | None = None
 
 
 Rows = list[DraftRow]  # the stores have a ``list`` method, which shadows the builtin
@@ -86,6 +94,10 @@ class DraftStore(Protocol):
     async def connection_revoked(self, connection_id: uuid.UUID) -> bool: ...
     async def pending_of(self, connection_id: uuid.UUID, limit: int = 200) -> Rows: ...
     async def pending_revoked(self, limit: int = 200) -> Rows: ...  # of revoked connections
+    async def link_active(self, link_id: uuid.UUID, now: datetime) -> bool:
+        """A guest draft's share link is still live (not revoked, not expired, space not
+        archived). Checked again at approve time (G22, defence in depth)."""
+        ...
 
 
 def _interrupted(result: dict[str, Any] | None) -> bool:
@@ -96,6 +108,10 @@ class MemoryDraftStore:
     def __init__(self) -> None:
         self.rows: dict[str, DraftRow] = {}
         self.revoked: set[uuid.UUID] = set()  # connections revoked (tests set this)
+        self.dead_links: set[uuid.UUID] = set()  # share links revoked (tests set this)
+
+    async def link_active(self, link_id: uuid.UUID, now: datetime) -> bool:
+        return link_id not in self.dead_links
 
     async def settle_interrupted(self, draft_id: str, to_status: str,
                                  result: dict[str, Any], sent_at: datetime | None) -> bool:
@@ -213,7 +229,7 @@ class PgDraftStore:
             idempotency_key=row.idempotency_key, expires_at=row.expires_at,
             upstream_id=row.upstream_id, principal_id=row.principal_id,
             exposed_name=row.exposed_name, def_hash=row.def_hash, title=row.title,
-            key_id=row.key_id, tainted=row.tainted)
+            key_id=row.key_id, tainted=row.tainted, link_id=row.link_id)
 
     async def insert(self, row: DraftRow, *, dedupe: bool = False,
                      now: datetime | None = None) -> DraftRow:
@@ -245,7 +261,7 @@ class PgDraftStore:
              OutboxDraft.key_id, OutboxDraft.tainted, OutboxDraft.approval_id,
              OutboxDraft.approval_method, OutboxDraft.attempts, OutboxDraft.sending_at,
              OutboxDraft.sent_at, OutboxDraft.expiring_notified_at,
-             OutboxDraft.expired_notified_at)
+             OutboxDraft.expired_notified_at, OutboxDraft.link_id)
 
     def _select(self) -> Any:
         # M1 rows have no ``exposed_name`` of their own: fall back to the catalog's.
@@ -267,7 +283,7 @@ class PgDraftStore:
             approval_method=r.approval_method, attempts=r.attempts or 0,
             sending_at=r.sending_at, sent_at=r.sent_at,
             expiring_notified_at=r.expiring_notified_at,
-            expired_notified_at=r.expired_notified_at)
+            expired_notified_at=r.expired_notified_at, link_id=r.link_id)
 
     async def _rows(self, stmt: Any) -> Rows:
         async with self._e().connect() as conn:
@@ -379,3 +395,12 @@ class PgDraftStore:
         return await self._rows(self._select().where(
             OutboxDraft.status == "pending",
             OutboxDraft.client_connection_id.in_(revoked)).limit(limit))
+
+    async def link_active(self, link_id: uuid.UUID, now: datetime) -> bool:
+        async with self._e().connect() as conn:
+            row = (await conn.execute(
+                select(ShareLinkRow.id).join(SpaceRow, SpaceRow.id == ShareLinkRow.space_id)
+                .where(ShareLinkRow.id == link_id, ShareLinkRow.revoked_at.is_(None),
+                       ShareLinkRow.expires_at > now, SpaceRow.archived_at.is_(None))
+            )).first()
+        return row is not None

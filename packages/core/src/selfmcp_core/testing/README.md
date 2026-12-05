@@ -18,6 +18,8 @@ Interface (`selfmcp_core.testing.fakes`):
   embedder, tagger (no paid calls), skills, profile, files, pre-receive, scaffold, builder
 - M6 (`m6_fakes.py`, ADR 0074): release feed/signature (keyed hash), updater ports, restic,
   pg_dump, statistics collector
+- M7 (`m7_fakes.py`, ADR 0088): `FakeSpaceService` (`guest_for(link)`), `FakeLinkRegistry`,
+  `FakeThread`, `FakeProvenanceStore`, `FakeLoginMailer`
 - factories: `principal(...)` (`kind="guest"` → `guest:<uuid>` + space/link ids,
   `client_verified=`), `guest(...)`, `call_context(..., device=)`, `tool_def(...)`
 - `FakeServices.build()` — all of the above wired together
@@ -25,6 +27,4 @@ Interface (`selfmcp_core.testing.fakes`):
 Fixtures (`testing/plugin.py`, loaded by the root `conftest.py`): `settings`, `fakes`,
 `migrated_db_url` (fresh DB per session at head), `db_settings`, `db_engine`, `db_session`.
 `live` tests skip unless `SELFMCP_LIVE=1` (B5). DB fixtures skip without `SELFMCP_TEST_DATABASE_URL`; `SELFMCP_REQUIRE_DB=1` makes that a failure.
-
-Fakes are deterministic and simple: they are not a spec of ranking, trust or lifecycle.
-Test: `uv run pytest packages/core/tests/test_fakes.py packages/core/tests/contracts -q`.
+Fakes are deterministic and simple, not a spec of ranking, trust or lifecycle. Test: `uv run pytest packages/core/tests/test_fakes.py packages/core/tests/contracts -q`.

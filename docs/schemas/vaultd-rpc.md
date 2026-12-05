@@ -45,6 +45,7 @@ fails when they differ. Decisions: [ADR 0040](../decisions/0040-ws-m3-foundation
 | `bind_slot` | app | by_class | `upstream_id`, `slot`, `item`, `field?`, `password?`, `approval?` | `{}` | vault.bind |
 | `set_slot` | app | none | `upstream_id`, `slot`, `value` | `{ref}` | — |
 | `resolve_slots` | app, worker, orchestrator | by_class | `upstream_id`, `refs` | `{values:{slot:value}}` | — |
+| `resolve_bound` | app | by_class | `upstream_id`, `item`, `field` | `{value}` | — |
 | `write_output` | app | none | `upstream_id`, `slot`, `value` | `{ref}` | — |
 | `unbind` | app | none | `upstream_id` | `{count}` | — |
 | `seal` | app, worker | none | `purpose`, `aad`, `data` | `{data}` | — |

@@ -7,6 +7,7 @@ second (with ``request_id``) returns the value once the owner approved with a pa
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal, get_args
 
 from selfmcp_core.contracts import CallContext, ToolDef, ToolResult
@@ -61,6 +62,10 @@ TOOLS: list[ToolDef] = [
             "fields": {"type": "object", "additionalProperties": {"type": "string"},
                        "description": "Field name -> secret value."},
             "tags": {"type": "array", "items": {"type": "string"}},
+            "use_with": {"type": "array", "items": {"type": "string"},
+                         "description": "Services (namespaces from search_tools) that may "
+                         "receive this item as a {\"$secret\": \"<id>/<field>\"} tool "
+                         "argument. Only set at creation; empty = no service."},
         }, ["title", "type", "fields"]),
         effect="write", annotations={"readOnlyHint": False, "destructiveHint": False}),
     ToolDef(
@@ -79,6 +84,9 @@ TOOLS: list[ToolDef] = [
         input_schema=_obj({"item": _ITEM, "request_id": _REQ}, ["item"]),
         effect="read", annotations={"readOnlyHint": True}, sensitive_output=True),
 ]
+
+
+SERVICE_RE = re.compile(r"^(u_)?[a-z0-9][a-z0-9_]{0,31}$")
 
 
 def _error(code: str, message: str, **extra: Any) -> ToolResult:
@@ -151,7 +159,13 @@ class VaultProvider:
         if tags is not None and not (isinstance(tags, list)
                                      and all(isinstance(t, str) for t in tags)):
             raise VaultToolError("invalid_argument", "'tags' must be a list of strings")
-        d = await self.service.add(ctx.principal, _req(a, "title"), _type(a, True), fields, tags)
+        use_with = a.get("use_with")
+        if use_with is not None and not (isinstance(use_with, list) and all(
+                isinstance(u, str) and SERVICE_RE.match(u) for u in use_with)):
+            raise VaultToolError("invalid_argument", "'use_with' must list service names")
+        d = await self.service.add(ctx.principal, _req(a, "title"), _type(a, True), fields, tags,
+                                   bound_upstreams=[u if u.startswith("u_") else f"u_{u}"
+                                                    for u in use_with or []])
         return ToolResult.text(f"Stored {d['id']} \"{d['title']}\" "
                                f"(fields: {', '.join(d['fields'])}).", structured=d)
 

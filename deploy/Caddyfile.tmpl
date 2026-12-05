@@ -5,13 +5,14 @@
 		protocols h1 h2
 	}
 	# Every non-access log line (e.g. http.log.error when the app is restarting) carries
-	# the request too: same rules as the access log, no query string, no credentials.
+	# the request too: same rules as the access log, no query string, no share-link token
+	# (one regexp: Caddy applies one filter per field), no credentials.
 	log default {
 		output stdout
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "\?.*" ""
+				request>uri regexp "(/s/)[^/?#]+|\?.*" "$${1}?"
 				request>headers>Authorization delete
 				request>headers>Cookie delete
 				request>headers>Mcp-Session-Id delete
@@ -21,13 +22,14 @@
 }
 
 $site_address {
-	# Access log without query strings and without credentials (ARCH §12.1).
+	# Access log without query strings, share-link tokens (/s/<token> -> /s/?, ADR 0088)
+	# and credentials (ARCH §12.1).
 	log {
 		output stdout
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "\?.*" ""
+				request>uri regexp "(/s/)[^/?#]+|\?.*" "$${1}?"
 				request>headers>Authorization delete
 				request>headers>Cookie delete
 				request>headers>Mcp-Session-Id delete
@@ -40,6 +42,13 @@ $site_address {
 	# MCP: Streamable HTTP + SSE must pass through unbuffered and survive reloads.
 	@mcp path /mcp /mcp/*
 	reverse_proxy @mcp app:8000 {
+		flush_interval -1
+		stream_close_delay 5m
+	}
+
+	# Guest share links (ARCH §15A): the same streaming MCP endpoint per link.
+	@guest path /s/*
+	reverse_proxy @guest app:8000 {
 		flush_interval -1
 		stream_close_delay 5m
 	}

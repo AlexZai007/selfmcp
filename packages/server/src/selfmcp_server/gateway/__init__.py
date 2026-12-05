@@ -46,8 +46,20 @@ def build_gateway(ctx: AppContext, *, store: GatewayStore,
     # Every secret lookup of this gateway goes through the deny-by-default binding check.
     bound = BoundSecretResolver(lambda: svc.secrets, mine.secret_bindings)
 
+    arg_resolver: list[Any] = []  # (vault client, resolver) once the vault module is there
+
     def secrets() -> SecretResolver | None:
-        return bound if svc.secrets is not None else None
+        base = bound if svc.secrets is not None else None
+        vault = getattr(ctx, "vault_module", None)
+        if vault is None:
+            return base
+        # tool-argument refs to owner items go to vaultd, which checks the item's
+        # ``bound_upstreams`` (ADR 0093); everything else keeps the binding-checked path
+        if not arg_resolver or arg_resolver[0] is not vault.client:
+            from selfmcp_core.vault_secrets import VaultArgResolver
+
+            arg_resolver[:] = [vault.client, VaultArgResolver(vault.client, base)]
+        return arg_resolver[1]  # type: ignore[no-any-return]
 
     registry = GatewayRegistry(store=store, settings=mine,
                                catalog=lambda: svc.require("catalog"),
@@ -110,9 +122,16 @@ def build_gateway(ctx: AppContext, *, store: GatewayStore,
 
         return touch
 
+    def spaces() -> Any:
+        """``SpaceService``: the slot holds it bare (fakes) or inside the spaces module."""
+        mod = getattr(svc, "spaces", None)
+        inner = getattr(mod, "service", None)
+        return inner if inner is not None and hasattr(inner, "scope_for") else mod
+
     deps = Deps(catalog=lambda: svc.require("catalog"), calllog=lambda: svc.calllog,
                 secrets=secrets, outbox=lambda: svc.outbox, on_draft=on_draft, taint=taint,
-                activity=activity)
+                activity=activity, spaces=spaces,
+                link_registry=lambda: getattr(svc, "link_registry", None))
     dispatcher = GatewayDispatcher(deps, registry, jobs,
                                    hasher=lambda: args_hasher(ctx.settings),
                                    max_result_bytes=mine.max_result_bytes, clock=ctx.clock)

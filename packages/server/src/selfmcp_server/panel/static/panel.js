@@ -133,10 +133,24 @@
     });
   }
 
+  // ---- "Copy" next to a share link or a mini-prompt (Share screen)
+  function copies() {
+    document.addEventListener("click", function (ev) {
+      var el = ev.target.closest ? ev.target.closest("[data-copy]") : null;
+      if (!el || !navigator.clipboard) return;
+      var src = document.getElementById(el.dataset.copy);
+      if (!src) return;
+      navigator.clipboard.writeText(src.textContent).then(function () {
+        if (el.dataset.ok) el.textContent = el.dataset.ok;
+      });
+    });
+  }
+
   function init() {
     passkey();
     confirms();
     push();
+    copies();
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

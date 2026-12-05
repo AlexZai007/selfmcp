@@ -9,7 +9,7 @@ it hands out or stores, and mapping ``VaultUnavailable`` to ``VaultLocked`` for 
 
 from __future__ import annotations
 
-from selfmcp_core.contracts.secrets import SecretNotFound, VaultLocked
+from selfmcp_core.contracts.secrets import SecretNotFound, SecretResolver, VaultLocked
 from selfmcp_core.contracts.vault import VaultClient, VaultStatus, VaultUnavailable
 from selfmcp_core.scrub import Scrubber, default_scrubber
 
@@ -76,3 +76,39 @@ class VaultSecrets:
             self.locked = (await self._client.touch()).locked
         except VaultUnavailable:
             self.locked = True
+
+
+class VaultArgResolver:
+    """``SecretResolver`` for tool-argument ``$secret`` refs over vaultd (ADR 0093).
+
+    A ref ``<item>/<field>`` (or ``<item>#<field>``) at an argument slot (a JSON pointer)
+    is answered by vaultd's ``resolve_bound``: the item must be bound to the calling
+    instance, which vaultd checks, so this adapter adds no policy. Refs vaultd does not
+    know (``SecretNotFound``) and every non-argument slot go to ``fallback`` (the M1
+    ``dev.env`` resolver behind the gateway's binding check). A bound-but-wrong instance
+    is refused, never retried elsewhere."""
+
+    def __init__(self, client: VaultClient, fallback: SecretResolver | None, *,
+                 scrubber: Scrubber | None = None) -> None:
+        self._client = client
+        self._fallback = fallback
+        self._scrubber = scrubber if scrubber is not None else default_scrubber
+
+    async def resolve(self, ref: str, *, upstream_id: str, slot: str) -> str:
+        item, sep, name = ref.partition("/")
+        if not sep:
+            item, sep, name = ref.partition("#")
+        if slot.startswith("/") and item and name:
+            try:
+                value = await self._client.resolve_bound(upstream_id, item, name)
+            except VaultUnavailable as e:
+                raise VaultLocked("vault is not reachable") from e
+            except SecretNotFound:
+                if self._fallback is None:
+                    raise
+            else:
+                self._scrubber.add_secret(value)
+                return value
+        if self._fallback is None:
+            raise SecretNotFound(slot)
+        return await self._fallback.resolve(ref, upstream_id=upstream_id, slot=slot)

@@ -63,3 +63,5 @@ vertical-align:top}
 meter{width:100%;min-width:4rem}
 details{margin-top:.75rem}summary{cursor:pointer}
 [hidden]{display:none!important}
+/* G16: who asked for a guest draft, above the draft content, in its own colour */
+.guest-origin{border-left:4px solid var(--warn);background:var(--untrusted);color:var(--warn);padding:.5em .75em;margin:.5em 0 1em}

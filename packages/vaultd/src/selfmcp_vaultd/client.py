@@ -297,6 +297,10 @@ class VaultdClient:
         r = await self.call("resolve_slots", upstream_id=upstream_id, refs=dict(refs))
         return dict(r["values"])
 
+    async def resolve_bound(self, upstream_id: str, item: str, field: str) -> str:
+        r = await self.call("resolve_bound", upstream_id=upstream_id, item=item, field=field)
+        return str(r["value"])
+
     async def write_output(self, upstream_id: str, slot: str, value: str) -> str:
         return str((await self.call("write_output", upstream_id=upstream_id, slot=slot,
                                     value=value))["ref"])

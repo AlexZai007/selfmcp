@@ -131,13 +131,18 @@ class VaultService:
         return {"items": items, "vault": st.state, "truncated": len(metas) > 200}
 
     async def add(self, principal: Principal, title: str, type: ItemType,
-                  fields: dict[str, str], tags: list[str] | None = None) -> dict[str, Any]:
+                  fields: dict[str, str], tags: list[str] | None = None, *,
+                  bound_upstreams: list[str] | None = None) -> dict[str, Any]:
         self._owner(principal)
         for v in fields.values():
             if isinstance(v, str):
                 self.scrubber.add_secret(v)  # before anything is logged about this call
-        m = await self.client.add_item(type, "personal", title, fields, tags=tags or [])
-        return {"id": m.id, "title": m.title, "type": m.type, "fields": list(m.fields)}
+        # the caller typed the value itself, so binding it at creation lets nothing out
+        # that the caller did not already hold (ADR 0093)
+        m = await self.client.add_item(type, "personal", title, fields, tags=tags or [],
+                                       bound_upstreams=sorted(set(bound_upstreams or [])))
+        return {"id": m.id, "title": m.title, "type": m.type, "fields": list(m.fields),
+                "use_with": list(m.bound_upstreams)}
 
     async def request(self, principal: Principal, action: RevealAction, item: str,
                       field_name: str | None) -> RevealRequest:

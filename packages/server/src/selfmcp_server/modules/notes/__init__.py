@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from selfmcp_server.modules.notes.index import MemoryNoteIndex, NoteIndex, PgNoteIndex
 from selfmcp_server.modules.notes.paths import PathError, PathValidator
-from selfmcp_server.modules.notes.provider import NotesProvider
+from selfmcp_server.modules.notes.provider import NotesProvider, find_notes_provider
 from selfmcp_server.modules.notes.service import NotesError, NotesService
 from selfmcp_server.modules.notes.settings import NotesSettings
 
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from selfmcp_server.app import AppContext
 
 __all__ = ["NotesError", "NotesProvider", "NotesService", "NotesSettings", "PathError",
-           "PathValidator", "build_service", "register"]
+           "PathValidator", "build_service", "find_notes_provider", "register"]
 
 
 def build_service(ctx: AppContext, settings: NotesSettings | None = None) -> NotesService:

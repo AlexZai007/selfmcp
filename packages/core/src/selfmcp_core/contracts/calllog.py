@@ -38,6 +38,9 @@ class CallRecord:  # mirrors the tool_call table
     # v3 (fix F8, ARCH §5.5): "owner" | "guest:<uuid>"; None only for M1-era rows.
     principal_id: str | None = None
     client_verified: bool = False
+    # M7 (ADR 0088): set for guest calls from the guest principal, never from input.
+    space_id: UUID | None = None
+    link_id: UUID | None = None
 
 
 class CallLog(Protocol):

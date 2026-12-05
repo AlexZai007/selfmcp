@@ -84,6 +84,9 @@ DEFAULT_MODULES: tuple[str, ...] = (
     "selfmcp_server.ops.backup",       # WS-Backup -> `selfmcp backup ...` (M6, ADR 0078)
     "selfmcp_server.modules.telemetry",  # WS-Stats -> daily statistics via the relay (ADR 0075)
     "selfmcp_server.ops.update",       # WS-Updater -> maintenance guard, `selfmcp ops`
+    # M7 (ADR 0088): spaces before the guest front, which consumes them
+    "selfmcp_server.modules.spaces",   # WS-Spaces -> spaces, thread, provenance
+    "selfmcp_server.guest_front",      # WS-GuestFront -> /s/<token>, guest login (WS-Auth)
     "selfmcp_server.mcp_front",        # WS1  -> /mcp (last: consumes everything)
 )
 
@@ -123,6 +126,13 @@ class Services:
     files: Any = None  # contracts.files.FileStore
     # M6 (ADR 0076): ``ops.update.MaintenanceGuard``; the front refuses calls while on
     maintenance: Any = None
+    # M7 (ADR 0088): contracts.spaces SpaceService / Thread / ProvenanceStore / LinkRegistry,
+    # and the guest login + token service (``auth.guest.GuestAuth``)
+    spaces: Any = None
+    thread: Any = None
+    provenance: Any = None
+    link_registry: Any = None
+    guest_auth: Any = None
     builtin_providers: list[ToolProvider] = field(default_factory=list)
     # Live provider lists that change at run time (connector instances, F7); the gateway
     # reads them on every lookup.

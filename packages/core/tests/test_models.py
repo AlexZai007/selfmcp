@@ -15,9 +15,12 @@ M3_TABLES = {"vault_meta", "vault_item", "vault_blob", "vault_slot", "passkey", 
 M4_TABLES = {"registry_snapshot", "registry_entry", "catalog_annotation", "file",
              "scaffold_project", "scaffold_test_run", "oci_registry_allow"}
 M6_TABLES = {"update_run", "backup_run", "stats_report"}
+M7_TABLES = {"space", "space_item", "share_link", "guest", "space_message", "note_provenance",
+             "guest_login", "guest_token"}
 
 def test_all_tables_in_metadata():
-    assert set(Base.metadata.tables) == M1_TABLES | M2A_TABLES | M3_TABLES | M4_TABLES | M6_TABLES
+    assert set(Base.metadata.tables) == M1_TABLES | M2A_TABLES | M3_TABLES | M4_TABLES | M6_TABLES \
+        | M7_TABLES
 
 
 def test_tool_call_partitioned_and_argless():
@@ -28,4 +31,4 @@ def test_tool_call_partitioned_and_argless():
 
 
 def test_single_linear_head():
-    assert migrate.heads(Settings()) == ["0010_m6_ops_history"]
+    assert migrate.heads(Settings()) == ["0011_m7_spaces"]

@@ -9,7 +9,8 @@ Interface (slots provided by `register(ctx)`): `dispatcher` (`GatewayDispatcher`
 - `effects.py` — unclassified = send; annotations only raise; owner globs per upstream.
 - `secrets_inject.py` — `{"$secret": "item/field"}` only at declared JSON-pointer slots;
   deny by default: a ref reaches only upstreams bound to it (`SELFMCP_GATEWAY_SECRET_BINDINGS`)
-  or the upstream it is named after (`<ns>/...`), for args and header secrets alike.
+  or the upstream it is named after (`<ns>/...`), for args and header secrets alike. With
+  vaultd, argument refs to owner items go to `resolve_bound` first (ADR 0093).
 - `upstream_remote.py` — SDK `Client`, dual era, circuit breaker, list_changed watcher.
 - `jobs.py` — 25 s soft deadline, then `running` + `job_id`; result stored in `job`.
 - WS-C6 (ADR 0024): hidden tools never named in hints (F1); `$secret` needs `vault:use`

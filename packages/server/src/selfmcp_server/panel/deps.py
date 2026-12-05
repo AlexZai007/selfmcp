@@ -138,3 +138,10 @@ class PanelDeps:
     backups: Any = None
     # ADR 0085: how each device runs its local MCPs (``devices.local_entries``)
     local_entries: Any = None
+    # M7 (ADR 0089): the Share screen (``routes.share.SpacesAdmin``) and note provenance
+    # (``contracts.spaces.ProvenanceStore``), both from WS-Spaces
+    spaces: Any = None
+    provenance: Any = None
+    # the upstream registry (``contracts.tools.UpstreamRegistry``): a catalog row's provider
+    # kind, trust and egress, read the same way the guest front reads them (ADR 0089 #4)
+    upstreams: Any = None
