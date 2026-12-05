@@ -78,6 +78,7 @@ DEFAULT_MODULES: tuple[str, ...] = (
     "selfmcp_server.modules.files",    # WS-Content -> files (/files/<id>, GC job)
     # after auth + devices (wraps token_verifier), before mcp_front (consumes it)
     "selfmcp_server.modules.approvals",  # WS-Approve -> approvals, panel_sessions, /i/*
+    "selfmcp_server.modules.owner_bot",  # ADR 0102 -> owner_bot (Telegram approvals)
     "selfmcp_server.panel",            # WS-Panel -> /panel
     # after notes + panel (panel session, notes lock): /notes/*, /git/notes.git
     "selfmcp_server.modules.notes_web",  # WS-Content -> notes viewer, owner git remote
@@ -138,6 +139,8 @@ class Services:
     permissions: Any = None
     # ADR 0099: per-device / per-client MCP access (``modules.permissions.access``)
     access: Any = None
+    # ADR 0102: the owner's own Telegram bot (``modules.owner_bot.OwnerBot``)
+    owner_bot: Any = None
     builtin_providers: list[ToolProvider] = field(default_factory=list)
     # Live provider lists that change at run time (connector instances, F7); the gateway
     # reads them on every lookup.
