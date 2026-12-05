@@ -439,3 +439,56 @@ border-radius:999px;color:var(--ink);font-size:13px;background:var(--card)}
 .guest-tag{background:var(--warn-soft);color:var(--warn);border-radius:6px;padding:1px 7px;font-size:12.5px}
 .empty-state.big{padding:72px 16px}
 .empty-state.big svg.i{width:28px;height:28px;color:var(--ok)}
+/* ---- Vault as a password manager (ADR 0101) */
+.js-only{display:none!important}.js .js-only{display:inline-flex!important}
+.pm{display:grid;grid-template-columns:200px 300px minmax(0,1fr);border:1px solid var(--line);
+border-radius:var(--r-lg);background:var(--card);min-height:560px;overflow:hidden}
+.pm-cats{background:var(--side);border-right:1px solid var(--line);padding:10px 8px;display:flex;
+flex-direction:column;gap:1px}
+.pm-cat{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:7px;color:var(--ink);font-size:13px}
+.pm-cat svg.i{color:var(--muted);width:15px;height:15px}
+.pm-cat .n{margin-left:auto;color:var(--faint);font-size:12px;font-variant-numeric:tabular-nums}
+.pm-cat:hover{background:var(--hover);text-decoration:none}
+.pm-cat[aria-current="page"]{background:var(--bg);box-shadow:var(--shadow);font-weight:550}
+.pm-sep{height:1px;background:var(--line);margin:6px 4px}
+.pm-list{border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
+.pm-search{margin:10px;min-width:0}
+ul.pm-items{list-style:none;margin:0;padding:0 6px 10px;overflow:auto}
+ul.pm-items a{display:flex;gap:10px;align-items:center;padding:8px;border-radius:8px;color:var(--ink)}
+ul.pm-items a:hover{background:var(--hover);text-decoration:none}
+ul.pm-items a[aria-current="true"]{background:var(--accent-soft)}
+.pm-ic{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;
+background:var(--soft);color:var(--muted);border:1px solid var(--line)}
+.pm-ic svg.i{width:15px;height:15px}
+.pm-ic.big{width:44px;height:44px;border-radius:11px}.pm-ic.big svg.i{width:20px;height:20px}
+.pm-txt{min-width:0;display:flex;flex-direction:column}
+.pm-title{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+.pm-sub{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pm-detail{padding:20px 24px;min-width:0}
+.pm-head{display:flex;gap:14px;align-items:center;margin:0 0 18px}
+.pm-head h2{font-size:18px;margin:0}.pm-head p{margin:2px 0 0}
+.fields{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.field{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:12px;align-items:center;
+padding:10px 14px;border-top:1px solid var(--line)}
+.field:first-child{border-top:0}
+.f-name{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.f-value{margin:0;font-family:var(--mono);font-size:13px;min-width:0}
+.f-value.masked{color:var(--faint);letter-spacing:.1em}
+pre.f-value.shown{background:var(--ok-soft);padding:6px 8px;border-radius:6px;white-space:pre-wrap;
+overflow-wrap:anywhere;max-height:12rem}
+.f-act{display:flex;gap:6px;align-items:center}
+.f-act button,.f-act .button{padding:4px 10px;font-size:12.5px}
+p.small,.small{font-size:12.5px}
+.pm-detail h3{color:var(--ink);font-size:13px;margin:22px 0 6px}
+.pm-detail dl.cols{grid-template-columns:max-content 1fr}
+.pm-danger{margin-top:26px;padding-top:16px;border-top:1px solid var(--line)}
+.pm-form{max-width:560px}
+.type-pick{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
+.type-pick a{padding:5px 11px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12.5px}
+.type-pick a[aria-current="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink);text-decoration:none}
+.pm-detail>.empty-state{min-height:400px;justify-content:center}
+@media (max-width:1100px){.pm{grid-template-columns:180px minmax(0,1fr)}.pm-detail{grid-column:1/-1;border-top:1px solid var(--line)}}
+@media (max-width:700px){.pm{grid-template-columns:1fr}.pm-cats{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line)}
+.pm-sep{display:none}.pm-list{border-right:0}.field{grid-template-columns:1fr;gap:4px}}
+.type-pick a{display:inline-block}.type-pick a::first-letter{text-transform:uppercase}
+.fields+p.small{margin-top:8px}

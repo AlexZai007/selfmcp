@@ -334,7 +334,35 @@
     });
   }
 
+  // ---- Vault "Copy" (ADR 0101): the value goes from the server to the clipboard and is
+  // never put into the page. The server answers only when the owner's Permissions let
+  // values show without a factor; otherwise the button says to use Show.
+  function vaultCopy() {
+    document.addEventListener("click", function (ev) {
+      var el = ev.target.closest ? ev.target.closest("[data-vault-copy]") : null;
+      if (!el || !navigator.clipboard) return;
+      ev.preventDefault();
+      var body = new URLSearchParams();
+      body.set("field", el.dataset.vaultCopy);
+      fetch("/panel/vault/" + encodeURIComponent(el.dataset.item) + "/copy", {
+        method: "POST", credentials: "same-origin",
+        headers: { "X-CSRF-Token": document.body.dataset.csrf || "" },
+        body: body
+      }).then(function (resp) {
+        return resp.json();
+      }).then(function (reply) {
+        if (!reply.ok) throw new Error("refused");
+        return navigator.clipboard.writeText(reply.value);
+      }).then(function () {
+        el.textContent = el.dataset.ok;
+      }).catch(function () {
+        el.textContent = el.dataset.failed;
+      });
+    });
+  }
+
   function init() {
+    vaultCopy();
     charts();
     uploads();
     autosubmit();

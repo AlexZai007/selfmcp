@@ -118,7 +118,9 @@ async def test_vault_list_never_shows_values(owner: Env) -> None:
     secret = "-".join(["qz", "vault", "value"])
     page = await _add_item(owner, secret)
     text = (await owner.get("/panel/vault")).text
-    assert "QzMail" in text and "password" in text and secret not in text
+    assert "QzMail" in text and secret not in text
+    # ADR 0101: categories, list and the item pane on one screen
+    assert 'href="/panel/vault?cat=login"' in text and 'href="/panel/vault/new"' in text
     assert "QzMail" in (await owner.get("/panel/vault?q=qzmail")).text
     text = (await owner.get(page)).text
     assert secret not in text and 'name="field" value="password"' in text
@@ -149,7 +151,11 @@ async def test_vault_edit_delete_restore(owner: Env) -> None:
     secret = "-".join(["qz", "edit", "me"])
     page = await _add_item(owner, secret)
     item = page.rsplit("/", 1)[1]
-    assert flash_of(await owner.post(page + "/edit", {"title": "QzMail", "tags": "mail, qz"})) \
+    # with Full access (the default) the owner's own edit needs no factor (ADR 0101)
+    assert flash_of(await owner.post(page + "/edit", {"title": "QzMailX", "tags": "mail, qz"})) == \
+        "vault_item_saved"
+    await owner.post("/panel/permissions", {"preset": "strict"})
+    assert flash_of(await owner.post(page + "/edit", {"title": "QzMailX", "tags": "mail, qz"})) \
         == "vault_nothing"
     r = await owner.post(page + "/edit", {"title": "QzMail2", "tags": "mail, qz",
                                           "remove.user": "1"})
@@ -157,9 +163,13 @@ async def test_vault_edit_delete_restore(owner: Env) -> None:
     assert flash_of(await owner.approve(r)) == "vault_item_saved"
     (m,) = [m for m in await owner.vault.list_meta() if m.id == item]
     assert m.title == "QzMail2" and "user" not in m.fields and "password" in m.fields
+    text = (await owner.get(page + "?edit=1")).text
+    assert f'action="/panel/vault/{item}/edit"' in text and "leave empty to keep" in text
     r = await owner.post(page + "/delete")
     assert flash_of(await owner.approve(r)) == "vault_item_trashed"
-    text = (await owner.get("/panel/vault")).text
+    text = (await owner.get("/panel/vault?cat=trash")).text
+    assert "QzMail2" in text
+    text = (await owner.get(page)).text
     assert f'action="/panel/vault/{item}/restore"' in text
     assert flash_of(await owner.post(page + "/restore")) == "vault_item_restored"
     assert item in [m.id for m in await owner.vault.list_meta()]
@@ -246,3 +256,31 @@ async def test_mcp_args_env_files_data_and_copy_forms(full: Env) -> None:
     assert "mcp_copied" in done.headers["location"]
     copy = next(i for i in await full.mod.registry.instances() if i.ns == "qzcopy")
     assert "/config/a.json" in (await full.get(f"/panel/mcp/{copy.id}/settings")).text
+
+
+async def test_vault_new_item_by_type_and_direct_reveal(owner: Env) -> None:
+    """ADR 0101: a clean form per type; with the vault open for reveals and Full access,
+    Show and Copy need no factor; the copied value never lands in the page."""
+    text = (await owner.get("/panel/vault/new?type=card")).text
+    for token in ('name="f.number"', 'name="f.holder"', "Card number", 'value="card"'):
+        assert token in text, token
+    secret = "-".join(["qz", "card", "4242"])
+    r = await owner.post("/panel/vault/add", {"title": "QzCard", "type": "card",
+                                              "f.number": secret, "f.holder": "Qz Owner"})
+    assert flash_of(r) == "vault_item_added"
+    page = r.headers["location"].split("?", 1)[0]
+    item = page.rsplit("/", 1)[1]
+    owner.vault.state.reveal_open = True
+    text = (await owner.get(page)).text
+    assert secret not in text and 'data-vault-copy="number"' in text
+    shown = await owner.post(page + "/show", {"field": "number"})
+    assert shown.headers["location"].startswith(page + "?shown=")
+    assert secret in (await owner.get(shown.headers["location"])).text
+    got = await owner.post(page + "/copy", {"field": "number"})
+    assert got.json() == {"ok": True, "value": secret}
+    await owner.post("/panel/permissions", {"preset": "strict"})
+    assert (await owner.post(page + "/copy", {"field": "number"})).status_code == 403
+    assert (await owner.post(page + "/show", {"field": "number"})).headers[
+        "location"].startswith("/panel/confirm/")
+    text = (await owner.get("/panel/vault?cat=card")).text
+    assert "QzCard" in text and item in text
