@@ -409,3 +409,18 @@ async def test_memory_token_store() -> None:
     assert await s.get() == "x"
     await s.forget()
     assert await s.get() is None
+
+
+async def test_a_scan_never_overwrites_panel_changes_made_meanwhile(env: Env) -> None:
+    await env.bind()
+    env.outbox.add("d_mail7", {"args": {"to": "f@example.test"}})
+    real = env.bot.sources.pending
+
+    async def pending_while_owner_saves() -> Any:
+        env.bot.set_classes({"send": "factor"})  # the panel, while the scan waits
+        return await real()
+
+    env.bot.sources.pending = pending_while_owner_saves  # type: ignore[method-assign]
+    await env.bot.scan_once()
+    st = env.bot.state
+    assert st.choice("send") == "factor" and "d_mail7" in st.pushed

@@ -213,6 +213,17 @@ class OwnerBot:
         st.pushed[item.id] = {"mid": mid, "ref": ref, "exp": exp, "state": "open",
                               "at": self._now()}
 
+    def _save_messages(self, st: BotState) -> None:
+        """Save what a scan or ``/pending`` owns (pushed messages, button refs, errors)
+        onto the current state: panel changes made while it waited on Telegram (classes,
+        a new code, disconnect) are never overwritten; after a rebind they are dropped."""
+        fresh = self.state
+        if (fresh.bot_id, fresh.chat_id) != (st.bot_id, st.chat_id):
+            return
+        fresh.pushed, fresh.refs, fresh.used = st.pushed, st.refs, st.used
+        fresh.last_error = st.last_error
+        self.store.save(fresh)
+
     # ---------------------------------------------------------------- loop parts
     async def scan_once(self) -> int:
         """Push new Inbox items, close the ones decided elsewhere, retire old buttons."""
@@ -230,6 +241,8 @@ class OwnerBot:
                     await self._push(api, st, item)
                     sent += 1
                 for iid, row in list(st.pushed.items()):
+                    if row.get("state") == "deciding":
+                        continue
                     if row.get("state") == "closed":
                         if now - float(row.get("at", 0)) > KEEP_CLOSED_S:
                             del st.pushed[iid]
@@ -252,7 +265,7 @@ class OwnerBot:
             except BotApiError as exc:
                 st.last_error = str(exc)[:200]
             finally:
-                self.store.save(st)
+                self._save_messages(st)
             return sent
 
     async def poll_once(self, wait_s: int = 0) -> None:
@@ -366,7 +379,7 @@ class OwnerBot:
                                        "Sent again below with fresh buttons.")
                     st.refs.pop(str(row.get("ref")), None)
                     del st.pushed[iid]
-            self.store.save(st)
+            self._save_messages(st)
         sent = await self.scan_once()
         if not sent:
             await api.send(self.state.chat_id or 0, "Nothing waits in your Inbox.")
@@ -412,6 +425,8 @@ class OwnerBot:
                 op, ref = got
                 item_id = str(st.refs.pop(ref)["item"])
                 st.used[ref] = float(int(data.split("|")[2], 16))
+                if item_id in st.pushed:  # a scan meanwhile must not edit this message
+                    st.pushed[item_id]["state"] = "deciding"
                 self.store.save(st)  # single use from here, whatever happens next
                 reason = ""
         if reason:
@@ -421,16 +436,21 @@ class OwnerBot:
             }.get(reason, "This button is not valid."))
             return
         mid = msg.get("message_id")
-        result = await self.decide(item_id, OPS[op])
-        await api.answer(cid, result["short"])
-        if isinstance(mid, int):
-            await api.edit(st.chat_id or 0, mid, result["text"], result.get("keyboard"))
-        async with self._lock:
-            st = self.state
-            row = st.pushed.get(item_id)
-            if row is not None and result["final"]:
-                row["state"], row["at"] = "closed", self._now()
-                self.store.save(st)
+        final = True
+        try:
+            result = await self.decide(item_id, OPS[op])
+            final = bool(result["final"])
+            await api.answer(cid, result["short"])
+            if isinstance(mid, int):
+                await api.edit(st.chat_id or 0, mid, result["text"], result.get("keyboard"))
+        finally:
+            async with self._lock:
+                st = self.state
+                row = st.pushed.get(item_id)
+                if row is not None:
+                    row["state"] = "closed" if final else "stale"
+                    row["at"] = self._now()
+                    self.store.save(st)
 
     # ---------------------------------------------------------------- decisions
     async def decide(self, item_id: str, op: str) -> dict[str, Any]:
