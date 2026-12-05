@@ -19,7 +19,7 @@ Interface (slot `owner_bot` = `OwnerBot`):
   `SELFMCP_TELEGRAM_ENABLED=0` turns the module off.
 - Decisions: `Approvals.grant_by_bot` (only `BOT_ACTIONS`) -> the subject decides as on
   `/i/<id>`; activity row family/via `telegram`.
-- Key: `selfmcp/telegram/v1` from `server.key`, derived on first use, never at setup:
+- The button sub-key comes from `server.key` on first use, never at setup:
   the worker (uid 10002, ADR 0051 #5) cannot read the key and must still start.
 - Panel: Settings -> Notifications & Telegram (`panel/routes/telegram.py`).
 
