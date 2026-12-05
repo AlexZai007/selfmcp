@@ -6,7 +6,7 @@
 {% set base = "/panel/mcp/" ~ iid %}
 <a class="back" href="/panel/mcp">{{ icon("chevron", "flip") }}{{ t("mcp.all") }}</a>
 <div class="page-head">
-<span class="mcp-icon" aria-hidden="true" data-v>{{ (inst.title or inst.ns)[:1]|upper }}</span>
+<span class="mcp-icon" aria-hidden="true" data-v>{{ (inst.title or inst.ns).lstrip("@")[:1]|upper }}</span>
 <div class="grow"><h1 data-v>{{ inst.title }}</h1>
 <div class="facts"><span class="dot state-{{ inst.state }}">{{ label("mcp_state", inst.state) }}</span><span><code>{{ inst.ns }}</code></span><span>{{ tn("mcp.tools_n", tools|length) }}</span><span>{{ label("trust", inst.trust) }}</span></div></div>
 <div class="actions">
