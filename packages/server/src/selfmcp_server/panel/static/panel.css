@@ -492,3 +492,19 @@ p.small,.small{font-size:12.5px}
 .pm-sep{display:none}.pm-list{border-right:0}.field{grid-template-columns:1fr;gap:4px}}
 .type-pick a{display:inline-block}.type-pick a::first-letter{text-transform:uppercase}
 .fields+p.small{margin-top:8px}
+/* ---- Settings: one page, left sub-nav (ADR 0101) */
+.set-shell{display:grid;grid-template-columns:220px minmax(0,1fr);gap:28px;align-items:start}
+.set-nav{position:sticky;top:20px;display:flex;flex-direction:column;gap:1px}
+.set-nav a{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--muted);font-size:13.5px}
+.set-nav a svg.i{width:16px;height:16px}
+.set-nav a:hover{background:var(--hover);color:var(--ink);text-decoration:none}
+.set-nav a[aria-current="page"]{background:var(--card);color:var(--ink);font-weight:550;box-shadow:var(--shadow);border:1px solid var(--line)}
+.set-body{min-width:0;max-width:880px}
+.set-body>h1,.set-body>.row.head h1{font-size:18px;margin-top:0}
+.set-body>.back{display:none}
+.set-body section.card{margin:0 0 16px}
+.set-body section.card>h2{font-size:15px;margin:0 0 4px}
+.set-body section.card>h2+p.muted{margin-top:0}
+.set-body form.row{align-items:flex-end}
+@media (max-width:860px){.set-shell{grid-template-columns:1fr;gap:12px}
+.set-nav{position:static;flex-direction:row;flex-wrap:wrap}.set-nav a span{white-space:nowrap}}

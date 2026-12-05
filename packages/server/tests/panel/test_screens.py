@@ -493,8 +493,10 @@ async def test_analytics(full: Env) -> None:
 
 async def test_settings_relock_relay_and_push_list(full: Env) -> None:
     text = (await full.get("/panel/advanced/settings")).text
-    for token in ("Vault lock timer", "QzBrowser", "fcm.googleapis.com", "8 hours",
-                  "Sign out everywhere"):
+    for token in ("Vault lock timer", "8 hours", "Sign out everywhere"):
+        assert token in text, token
+    text = (await full.get("/panel/telegram")).text  # ADR 0101: beside Telegram
+    for token in ("QzBrowser", "fcm.googleapis.com", 'id="push"'):
         assert token in text, token
     r = await full.post("/panel/advanced/settings/relock", {"relock_after_s": "3600"})
     assert flash_of(r) == "settings_saved"

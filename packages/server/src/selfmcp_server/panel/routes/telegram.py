@@ -34,8 +34,10 @@ def add(p: Panel) -> None:
         msg = rq.query("tg")
         view = b.view() if b is not None else None
         code = b.shown_code() if b is not None else None
+        subs = list(await p.d.push.subscriptions()) if p.d.push is not None else []
         return p.page(rq, "telegram.html", section="telegram", title_key="telegram.title",
-                      bot=view, code=code, classes=tuple(CLASSES),
+                      subs=subs, push=p.d.push is not None, bot=view, code=code,
+                      classes=tuple(CLASSES),
                       start_link=(f"https://t.me/{view['username']}?start={code}"
                                   if view and code and view["username"] else ""),
                       msg=msg if msg in MESSAGES else None,

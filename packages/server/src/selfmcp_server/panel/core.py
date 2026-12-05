@@ -67,11 +67,11 @@ NAV_PATHS = {"home": "/panel/", "inbox": "/panel/inbox", "mcp": "/panel/mcp",
              "vault": "/panel/vault", "notes": "/notes/", "skills": "/panel/skills",
              "sharing": "/panel/share", "settings": "/panel/devices"}
 TABS = {
+    # ADR 0101: one Settings page with a left sub-nav, in this order
     "settings": (("devices", "/panel/devices"), ("permissions", "/panel/permissions"),
-                 ("activity", "/panel/activity"), ("telegram", "/panel/telegram"),
-                 ("security", "/panel/advanced/security"),
-                 ("backups", "/panel/backups"), ("updates", "/panel/updates"),
-                 ("advanced", "/panel/advanced")),
+                 ("security", "/panel/advanced/security"), ("telegram", "/panel/telegram"),
+                 ("activity", "/panel/activity"), ("backups", "/panel/backups"),
+                 ("updates", "/panel/updates"), ("advanced", "/panel/advanced")),
     "sharing": (("groups", "/panel/share"), ("public", "/notes/public")),
 }
 SECTION_NAV = {"share": "sharing", "activity": "settings", "devices": "settings",
@@ -87,7 +87,8 @@ def nav_state(section: str, here: str) -> dict[str, Any]:
     tabs = TABS.get(item, ())
     best = max((t for t in tabs if here == t[1] or here.startswith(t[1].rstrip("/") + "/")),
                key=lambda t: len(t[1]), default=None)
-    return {"item": item, "tabs": tabs, "tab": best[0] if best else ""}
+    return {"item": item, "tabs": tabs, "tab": best[0] if best else "",
+            "side": item == "settings"}
 
 
 def origin_of(url: str) -> str:

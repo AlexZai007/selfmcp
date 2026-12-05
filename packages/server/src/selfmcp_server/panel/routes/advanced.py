@@ -29,6 +29,7 @@ from selfmcp_server.panel.core import Panel, Rq
 from selfmcp_server.panel.push import PushError
 
 CONN = "/panel/advanced/connections"
+NOTIFY = "/panel/telegram"  # ADR 0101: browser notifications live beside Telegram
 SETTINGS = "/panel/advanced/settings"
 SPANS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 DAY = 24 * 3600
@@ -300,12 +301,12 @@ def add(p: Panel) -> None:
             try:
                 await push.subscribe(owner_id, sub, label=label)
             except PushError:
-                return SETTINGS + "?m=push_refused"
-            return SETTINGS + "?m=push_added"
+                return NOTIFY + "?m=push_refused"
+            return NOTIFY + "?m=push_added"
 
         target = "webpush:" + hashlib.sha256(endpoint.encode()).hexdigest()[:16]
         resp = await p.confirm(
-            rq, "notify.enable", target, back=SETTINGS, run=run,
+            rq, "notify.enable", target, back=NOTIFY, run=run,
             summary=p.t("confirm.push"),
             details=[(p.t("confirm.d.push_host"), push.host_of(endpoint)),
                      (p.t("confirm.d.browser"), label or "-")])
@@ -318,16 +319,16 @@ def add(p: Panel) -> None:
         try:
             sid = uuid.UUID(rq.path("sub_id"))
         except ValueError:
-            return p.go(SETTINGS, "settings_bad")
+            return p.go(NOTIFY, "settings_bad")
         if p.d.push is not None:
             await p.d.push.unsubscribe(sid)
-        return p.go(SETTINGS, "push_removed")
+        return p.go(NOTIFY, "push_removed")
 
     @p.post("/panel/push/test")
     async def push_test(rq: Rq) -> Response:
         if p.d.push is None:
-            return p.go(SETTINGS, "settings_bad")
+            return p.go(NOTIFY, "settings_bad")
         got = await p.d.push.send(p.t("push.test_title"),
                                   p.d.public_url.rstrip("/") + "/panel/")
-        return p.go(SETTINGS, "push_test_ok" if got and all(r.ok for r in got)
+        return p.go(NOTIFY, "push_test_ok" if got and all(r.ok for r in got)
                     else "push_test_failed")

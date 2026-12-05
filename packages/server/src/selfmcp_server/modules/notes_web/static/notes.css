@@ -108,3 +108,4 @@ svg.i.folder-i{color:var(--accent)}
 .share-card details>summary{list-style:none;cursor:pointer;display:inline-flex;margin-top:8px}
 .share-card details>summary::-webkit-details-marker{display:none}
 .note-head h1{overflow-wrap:anywhere}
+.share-card details[open]>summary{display:none}

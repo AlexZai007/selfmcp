@@ -1582,7 +1582,7 @@ other = "{n} files"
 [telegram]
 title = "Notifications & Telegram"
 heading = "Notifications & Telegram"
-intro = "Your own Telegram bot sends you everything that waits in your Inbox, with Approve and Reject buttons. Only your chat is listened to; everything else is ignored. Browser notifications are under Settings -> Advanced."
+intro = "Your own Telegram bot sends you everything that waits in your Inbox, with Approve and Reject buttons. Only your chat is listened to; everything else is ignored. Browser notifications are below."
 unavailable = "Telegram is not available on this server."
 bot = "Your bot"
 steps_intro = "Three steps, about a minute:"

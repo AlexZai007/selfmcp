@@ -65,7 +65,7 @@ async def test_sidebar_skills_and_area_redirects(full: Env) -> None:
     skills = await full.get("/panel/skills")
     assert skills.status_code == 200 and "Skills" in skills.text
     devices = (await full.get("/panel/devices")).text
-    assert 'class="tabs"' in devices and "Devices &amp; access" in devices
+    assert 'class="set-nav"' in devices and "Devices &amp; access" in devices
 
 
 async def test_connections_page_sets_client_modes(full: Env) -> None:

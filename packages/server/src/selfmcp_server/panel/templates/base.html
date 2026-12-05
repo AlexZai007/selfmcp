@@ -19,6 +19,7 @@
 {% block head %}{% endblock %}
 </head>
 {% set ns = nav_state(section, here | default("")) %}
+{% set set_icons = {"devices": "device", "permissions": "shield", "security": "fingerprint", "telegram": "inbox", "activity": "activity", "backups": "file", "updates": "refresh", "advanced": "settings"} %}
 <body class="{{ 'app' if signed_in else 'bare' }}{% block body_class %}{% endblock %}"{% if csrf %} hx-headers='{"X-CSRF-Token":"{{ csrf }}"}' data-csrf="{{ csrf }}"{% endif %}>
 {% if signed_in %}
 <aside class="side" id="side">
@@ -34,7 +35,12 @@
 </aside>
 {% endif %}
 <main class="main">
-{% if signed_in and ns.tabs %}
+{% if signed_in and ns.tabs and ns.side %}
+<div class="area-head"><h1 class="area-title">{{ t("nav." + ns.item) }}</h1></div>
+<div class="set-shell"><nav class="set-nav" aria-label="{{ t('nav.' + ns.item) }}">
+{% for key, path in ns.tabs %}<a href="{{ path }}"{% if key == ns.tab %} aria-current="page"{% endif %}>{{ icon(set_icons[key]) }}<span>{{ t("tab." + key) }}</span></a>{% endfor %}
+</nav><div class="set-body">
+{% elif signed_in and ns.tabs %}
 <div class="area-head"><h1 class="area-title">{{ t("nav." + ns.item) }}</h1></div>
 <nav class="tabs" aria-label="{{ t('nav.' + ns.item) }}">
 {% for key, path in ns.tabs %}<a class="tab" href="{{ path }}"{% if key == ns.tab %} aria-current="page"{% endif %}>{{ t("tab." + key) }}</a>{% endfor %}
@@ -43,6 +49,7 @@
 {% if flash %}<p class="flash" role="status">{{ icon("check") }}<span>{{ t("flash." + flash, n=flash_n) }}</span></p>{% endif %}
 {% if failure_reason is defined and failure_reason %}<div class="card problem"><p class="err">{{ icon("warn") }} {{ t("common.reason") }}</p><div class="untrusted" data-v>{{ failure_reason }}</div></div>{% endif %}
 {% block main %}{% endblock %}
+{% if signed_in and ns.tabs and ns.side %}</div></div>{% endif %}
 <footer class="foot"><small>{{ t("app.footer") }}</small></footer>
 </main>
 </body>

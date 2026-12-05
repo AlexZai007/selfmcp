@@ -225,7 +225,7 @@ async def test_push_routes(owner: Env) -> None:
     r2 = await owner.client.post("/panel/push/subscribe", json={"subscription": sub},
                                  headers={**SAME_ORIGIN, "X-CSRF-Token": "0" * 64})
     assert r2.status_code == 403
-    assert "QzBrowser/1" in (await owner.get("/panel/advanced/settings")).text
+    assert "QzBrowser/1" in (await owner.get("/panel/telegram")).text  # ADR 0101
     assert flash_of(await owner.post("/panel/push/test")) == "push_test_ok"
     data = json.loads(decrypt(owner.wire.sent[0][1], key, auth))
     assert data == {"title": "SelfMCP test notification", "url": ORIGIN + "/panel/"}
@@ -245,7 +245,7 @@ async def test_push_routes(owner: Env) -> None:
     assert not await service.subscriptions()
     owner.deps.push = None
     assert "Browser notifications are not available" in (await owner.get(
-        "/panel/advanced/settings")).text
+        "/panel/telegram")).text
 
 
 def test_service_worker_only_opens_own_pages() -> None:

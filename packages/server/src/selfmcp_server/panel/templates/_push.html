@@ -1,0 +1,18 @@
+{# Browser notifications (ADR 0101: in Settings -> Notifications) #}
+<section class="card" id="push">
+<h2>{{ t("settings.push") }}</h2>
+{% if not push %}<p class="muted">{{ t("settings.push_unavailable") }}</p>{% else %}
+<p class="muted">{{ t("home.push_note") }}</p>
+{% if not subs %}<p class="muted">{{ t("settings.push_none") }}</p>{% endif %}
+<ul class="plain">
+{% for s in subs %}
+<li><form method="post" action="/panel/push/{{ s.id }}/remove" class="row"><input type="hidden" name="csrf" value="{{ csrf }}"><span>{{ v(s.label or s.host) }} <span class="muted" data-v>{{ s.host }}</span>{% if s.last_ok_at %} · {{ dt(s.last_ok_at) }}{% endif %}</span><button>{{ t("settings.push_remove") }}</button></form></li>
+{% endfor %}
+</ul>
+<div class="row">
+<button type="button" id="push-enable" data-key="{{ push_key }}" data-failed="{{ t('home.push_failed') }}">{{ t("home.push_enable") }}</button>
+{% if subs %}<form method="post" action="/panel/push/test"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("settings.push_test") }}</button></form>{% endif %}
+</div>
+<p id="push-status" role="status" class="muted" hidden></p>
+{% endif %}
+</section>

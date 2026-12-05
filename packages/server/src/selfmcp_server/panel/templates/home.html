@@ -93,12 +93,4 @@
 </section>
 </div>
 
-{% if push_key %}
-<section class="card">
-<h2>{{ icon("inbox") }} {{ t("home.push") }}</h2>
-<p class="muted">{{ t("home.push_note") }}</p>
-<button type="button" id="push-enable" data-key="{{ push_key }}" data-failed="{{ t('home.push_failed') }}">{{ t("home.push_enable") }}</button>
-<p id="push-status" role="status" class="muted" hidden></p>
-</section>
-{% endif %}
 {% endblock %}
