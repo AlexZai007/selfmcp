@@ -95,8 +95,8 @@ class ActivityStats:
 
 
 class ActivitySource(Protocol):
-    async def recent(self, *, limit: int = 50,
-                     before: datetime | None = None) -> Sequence[ActivityRow]: ...
+    async def recent(self, *, limit: int = 50, before: datetime | None = None,
+                     upstreams: Sequence[str] | None = None) -> Sequence[ActivityRow]: ...
     async def stats(self, since: datetime) -> ActivityStats: ...
 
 
