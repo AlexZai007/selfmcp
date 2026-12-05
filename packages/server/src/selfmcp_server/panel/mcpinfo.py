@@ -90,3 +90,52 @@ def slots_of(mj: Mapping[str, Any]) -> list[str]:
     raw = mj.get("secrets")
     secrets: list[Any] = raw if isinstance(raw, list) else []
     return [str(s.get("name")) for s in secrets if isinstance(s, Mapping) and s.get("name")]
+
+
+_VERBS = {"get", "list", "create", "update", "delete", "remove", "add", "set", "change",
+          "search", "find", "read", "write", "send", "fetch", "show", "describe", "enable",
+          "disable", "attach", "detach", "assign", "unassign", "start", "stop", "restart",
+          "reset", "power", "on", "off", "edit", "move", "copy", "rename", "check", "run",
+          "convert", "upload", "download", "mark", "request", "rebuild", "resize", "apply",
+          "rotate", "retry", "test", "by", "all", "my", "me", "info", "details", "a", "the",
+          "to", "from", "for", "of"}
+
+
+def tool_topics(names: list[str], ns: str = "", *, limit: int = 6) -> list[str]:
+    """What a set of tools is about, from their names (ADR 0098): ``hz_list_servers``,
+    ``hz_create_server`` -> ``servers``. Most frequent topics first."""
+    count: dict[str, int] = {}
+    for raw in names:
+        name = raw[len(ns) + 1:] if ns and raw.startswith(ns + "_") else raw
+        words = [w for w in re.split(r"[_\-.\s]+|(?<=[a-z])(?=[A-Z])", name) if w]
+        rest = [w.lower() for w in words if w.lower() not in _VERBS]
+        if not rest:
+            continue
+        topic = rest[-1]
+        if topic.endswith("ies") and len(topic) > 4:
+            topic = topic[:-3] + "y"
+        elif topic.endswith("s") and not topic.endswith(("ss", "us")) and len(topic) > 2:
+            topic = topic[:-1]
+        count[topic] = count.get(topic, 0) + 1
+    ranked = sorted(count, key=lambda k: (-count[k], k))
+    return ranked[:limit]
+
+
+def describe(mj: Mapping[str, Any], tool_names: list[str], ns: str = "") -> dict[str, Any]:
+    """The line under an MCP's name: its own description when it has a real one, else the
+    topics of its tools (ADR 0098). ``text`` is data for ``v()``; ``topics`` a list."""
+    from selfmcp_core.connectors.infer import generic_description
+
+    text = " ".join(str(mj.get("description") or "").split())
+    if not generic_description(text):
+        return {"text": text, "topics": []}
+    return {"text": "", "topics": tool_topics(tool_names, ns)}
+
+
+def short_digest(digest: str | None) -> str:
+    """``sha256:0123…`` shortened to 12 hex digits; anything else (a package pin that
+    repeats the source) is not shown."""
+    d = str(digest or "")
+    if d.startswith("sha256:") and len(d) > 19:
+        return d[:19]
+    return ""

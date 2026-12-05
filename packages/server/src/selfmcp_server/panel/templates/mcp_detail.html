@@ -3,7 +3,7 @@
 <p><a href="/panel/mcp">{{ t("common.back") }}</a></p>
 <div class="row head">
 <span class="mcp-icon" aria-hidden="true" data-v>{{ (inst.title or inst.ns)[:1]|upper }}</span>
-<h1 class="grow"><span data-v>{{ inst.title }}</span> <span class="tag state-{{ inst.state }}">{{ label("mcp_state", inst.state) }}</span> <span class="tag">{{ label("trust", inst.trust) }}</span></h1>
+<h1 class="grow"><span data-v>{{ inst.title }}</span> <span class="tag state-{{ inst.state }}">{{ label("mcp_state", inst.state) }}</span></h1>
 </div>
 {% if inst.last_error %}<p class="err" role="alert">{{ t("setup.last_error") }} {{ v(inst.last_error) }}</p>{% endif %}
 {% if why %}<p class="warn">{{ t("setup.not_running") }} {{ v(why) }}</p>{% endif %}
@@ -11,8 +11,9 @@
 
 <section class="card">
 <h2>{{ t("mcp.what") }}</h2>
-{% if description %}<p data-v>{{ description }}</p>{% else %}<p class="muted">{{ t("mcp.no_description") }}</p>{% endif %}
+{% if about.text %}<p data-v>{{ about.text }}</p>{% elif about.topics %}<p>{{ t("mcp.works_with") }} <span data-v>{{ about.topics|join(", ") }}</span></p>{% else %}<p class="muted">{{ t("mcp.no_description") }}</p>{% endif %}
 <dl>
+<dt>{{ t("mcp.trust") }}</dt><dd>{{ label("trust", inst.trust) }}</dd>
 <dt>{{ t("mcp.name") }}</dt><dd><code>{{ inst.ns }}</code></dd>
 <dt>{{ t("mcp.source") }}</dt><dd>{{ label("source_kind", source.kind) }} {% if source.what %}<code>{{ source.what }}</code>{% endif %}</dd>
 <dt>{{ t("mcp.version") }}</dt><dd>{% if source.version %}<code>{{ source.version }}</code>{% else %}{{ t("mcp.unknown") }}{% endif %}{% if digest %} · <code>{{ digest }}</code>{% endif %}</dd>
@@ -36,22 +37,20 @@
 </section>
 
 <section class="card">
-<h2>{{ t("mcp.runs") }}</h2>
+<h2>{{ t("mcp.usage") }}</h2>
+{% if not usage %}<p class="muted">{{ t("activity.unavailable") }}</p>{% else %}
 <dl>
-<dt>{{ t("mcp.run_mode") }}</dt><dd>{{ label("run_mode", runs.mode) }}</dd>
-<dt>{{ t("mcp.memory") }}</dt><dd>{% if runs.memory_mb %}<span data-v>{{ runs.memory_mb }}</span> {{ t("mcp.mb") }}{% else %}{{ t("mcp.unknown") }}{% endif %}</dd>
-<dt>{{ t("review.egress") }}</dt><dd>{{ label("egress", runs.egress) }}{% if runs.hosts %}: {% for h in runs.hosts %}<code>{{ h }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</dd>
+<dt>{{ t("mcp.calls_30d") }}</dt><dd>{{ v(usage.total) }}</dd>
+<dt>{{ t("mcp.error_rate") }}</dt><dd>{{ v((usage.error_rate * 100)|round(1)) }} %</dd>
+<dt>{{ t("mcp.avg_ms") }}</dt><dd>{{ v(usage.avg_ms) }} {{ t("mcp.ms") }}</dd>
 </dl>
-<h3>{{ t("mcp.network") }}</h3>
-<form method="post" action="/panel/mcp/{{ iid }}/network">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<label class="check"><input type="radio" name="egress" value="none"{% if runs.egress == "none" %} checked{% endif %}> {{ t("mcp.net_none") }}</label>
-<label class="check"><input type="radio" name="egress" value="public"{% if runs.egress == "public" %} checked{% endif %}> {{ t("mcp.net_public") }}</label>
-<label class="check"><input type="radio" name="egress" value="allow"{% if runs.egress == "allow" %} checked{% endif %}> {{ t("mcp.net_allow") }}</label>
-<label>{{ t("mcp.net_hosts") }}<textarea name="hosts" rows="3" maxlength="4000">{{ runs.hosts|join("\n") }}</textarea></label>
-<p class="muted">{{ t("mcp.net_note") }}</p>
-<button>{{ t("mcp.net_save") }}</button>
-</form>
+<svg class="chart" viewBox="0 0 {{ chart.w }} {{ chart.h }}" role="img" aria-label="{{ t('mcp.chart_label') }}" preserveAspectRatio="none">
+{% for b in chart.bars %}<rect class="bar" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.day }}: {{ b.n }}</title></rect>{% if b.bad %}<rect class="bar-err" x="{{ b.x }}" y="{{ b.ey }}" width="{{ b.w }}" height="{{ b.eh }}"></rect>{% endif %}{% endfor %}
+</svg>
+<p class="muted">{{ t("mcp.chart_note", top=chart.top) }}</p>
+{% if usage.top_tools %}<h3>{{ t("mcp.top_tools") }}</h3><ul class="plain">{% for r in usage.top_tools %}<li><code>{{ r.tool }}</code> {{ tn("mcp.calls_n", r.calls) }}{% if r.errors %} · <span class="err">{{ tn("mcp.errors_n", r.errors) }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if usage.recent_errors %}<h3>{{ t("mcp.recent_errors") }}</h3><ul class="plain">{% for r in usage.recent_errors %}<li>{{ dt(r.ts) }} <code>{{ r.tool }}</code> {{ label("call_status", r.status) }}{% if r.error_code %} <code>{{ r.error_code }}</code>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% endif %}
 </section>
 
 <section class="card">
@@ -79,33 +78,49 @@
 </section>
 
 <section class="card">
-<h2>{{ t("mcp.tools") }} <span class="tag">{{ tools|length }}</span></h2>
-{% if not tools %}<p class="muted">{{ t("mcp.tools_none") }}</p>{% else %}
-<table>
-<thead><tr><th>{{ t("mcp.col_tool") }}</th><th>{{ t("mcp.col_does") }}</th><th>{{ t("mcp.col_effect") }}</th><th>{{ t("mcp.col_pinned") }}</th></tr></thead>
-<tbody>
-{% for e in tools %}<tr><td><code>{{ e.exposed_name }}</code></td><td>{{ v(e.purpose_line) }}</td><td>{{ label("effect", e.effect) }}</td><td>{{ t("common.yes") if e.pinned_manual or e.pinned_auto else t("common.no") }}</td></tr>{% endfor %}
-</tbody>
-</table>
-{% endif %}
+<h2>{{ t("mcp.runs") }}</h2>
+<dl>
+<dt>{{ t("mcp.run_mode") }}</dt><dd>{{ label("run_mode", runs.mode) }}</dd>
+<dt>{{ t("mcp.memory") }}</dt><dd>{% if runs.memory_mb %}<span data-v>{{ runs.memory_mb }}</span> {{ t("mcp.mb") }}{% else %}{{ t("mcp.unknown") }}{% endif %}</dd>
+<dt>{{ t("review.egress") }}</dt><dd>{{ label("egress", runs.egress) }}{% if runs.hosts %}: {% for h in runs.hosts %}<code>{{ h }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</dd>
+</dl>
+<h3>{{ t("mcp.network") }}</h3>
+<form method="post" action="/panel/mcp/{{ iid }}/network">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="check"><input type="radio" name="egress" value="none"{% if runs.egress == "none" %} checked{% endif %}> {{ t("mcp.net_none") }}</label>
+<label class="check"><input type="radio" name="egress" value="public"{% if runs.egress == "public" %} checked{% endif %}> {{ t("mcp.net_public") }}</label>
+<label class="check"><input type="radio" name="egress" value="allow"{% if runs.egress == "allow" %} checked{% endif %}> {{ t("mcp.net_allow") }}</label>
+<label>{{ t("mcp.net_hosts") }}<textarea name="hosts" rows="3" maxlength="4000">{{ runs.hosts|join("\n") }}</textarea></label>
+<p class="muted">{{ t("mcp.net_note") }}</p>
+<button>{{ t("mcp.net_save") }}</button>
+</form>
 </section>
 
-<section class="card">
-<h2>{{ t("mcp.usage") }}</h2>
-{% if not usage %}<p class="muted">{{ t("activity.unavailable") }}</p>{% else %}
-<dl>
-<dt>{{ t("mcp.calls_30d") }}</dt><dd>{{ v(usage.total) }}</dd>
-<dt>{{ t("mcp.error_rate") }}</dt><dd>{{ v((usage.error_rate * 100)|round(1)) }} %</dd>
-<dt>{{ t("mcp.avg_ms") }}</dt><dd>{{ v(usage.avg_ms) }} {{ t("mcp.ms") }}</dd>
-</dl>
-<svg class="chart" viewBox="0 0 {{ chart.w }} {{ chart.h }}" role="img" aria-label="{{ t('mcp.chart_label') }}" preserveAspectRatio="none">
-{% for b in chart.bars %}<rect class="bar" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.day }}: {{ b.n }}</title></rect>{% if b.bad %}<rect class="bar-err" x="{{ b.x }}" y="{{ b.ey }}" width="{{ b.w }}" height="{{ b.eh }}"></rect>{% endif %}{% endfor %}
-</svg>
-<p class="muted">{{ t("mcp.chart_note", top=chart.top) }}</p>
-{% if usage.top_tools %}<h3>{{ t("mcp.top_tools") }}</h3><ul class="plain">{% for r in usage.top_tools %}<li><code>{{ r.tool }}</code> {{ tn("mcp.calls_n", r.calls) }}{% if r.errors %} · <span class="err">{{ tn("mcp.errors_n", r.errors) }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
-{% if usage.recent_errors %}<h3>{{ t("mcp.recent_errors") }}</h3><ul class="plain">{% for r in usage.recent_errors %}<li>{{ dt(r.ts) }} <code>{{ r.tool }}</code> {{ label("call_status", r.status) }}{% if r.error_code %} <code>{{ r.error_code }}</code>{% endif %}</li>{% endfor %}</ul>{% endif %}
+<section class="card" id="tools">
+<details class="tools">
+<summary><h2 class="inline-h">{{ t("mcp.tools") }}</h2> <span class="tag">{{ tools|length }}</span>{% for eff, rows in groups %} <span class="muted">· {{ label("effect", eff) }} {{ rows|length }}</span>{% endfor %}</summary>
+{% if not tools %}<p class="muted">{{ t("mcp.tools_none") }}</p>{% else %}
+<label>{{ t("mcp.tools_search") }}<input type="search" data-filter="tool-row" autocomplete="off"></label>
+{% for eff, rows in groups %}
+<h3>{{ label("effect", eff) }} <span class="tag">{{ rows|length }}</span></h3>
+<table class="tool-table">
+<tbody>
+{% for e in rows[:shown] %}<tr class="tool-row"><td><code>{{ e.exposed_name }}</code>{% if e.pinned_manual or e.pinned_auto %} <span class="tag">{{ t("mcp.col_pinned") }}</span>{% endif %}</td><td>{{ v(e.purpose_line) }}</td></tr>{% endfor %}
+</tbody>
+</table>
+{% if rows|length > shown %}<details class="more"><summary>{{ t("mcp.tools_more", n=rows|length - shown) }}</summary>
+<table class="tool-table"><tbody>
+{% for e in rows[shown:] %}<tr class="tool-row"><td><code>{{ e.exposed_name }}</code>{% if e.pinned_manual or e.pinned_auto %} <span class="tag">{{ t("mcp.col_pinned") }}</span>{% endif %}</td><td>{{ v(e.purpose_line) }}</td></tr>{% endfor %}
+</tbody></table></details>{% endif %}
+{% endfor %}
 {% endif %}
+</details>
 </section>
+
+
+
+
+
 
 {% if multiple %}
 <section class="card">

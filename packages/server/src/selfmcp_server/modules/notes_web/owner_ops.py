@@ -49,6 +49,25 @@ class Entry:
     name: str
     is_dir: bool
     ai_hidden: bool  # ``read: none`` for every AI client
+    notes: int = 0  # folders: text notes inside, at any depth (ADR 0098; capped)
+
+
+COUNT_CAP = 10000
+
+
+def count_notes(folder: Path) -> int:
+    """Visible text notes under ``folder`` (hidden names and symlinks skipped)."""
+    n = 0
+    stack = [folder]
+    while stack and n < COUNT_CAP:
+        for child in stack.pop().iterdir():
+            if not is_visible_name(child.name) or child.is_symlink():
+                continue
+            if child.is_dir():
+                stack.append(child)
+            elif child.name.lower().endswith(TEXT_SUFFIXES):
+                n += 1
+    return n
 
 
 @dataclass(frozen=True)
@@ -140,7 +159,8 @@ class OwnerNotes:
                     continue
                 path = f"{rel}/{child.name}" if rel else child.name
                 out.append(Entry(path, child.name, child.is_dir(),
-                                 not perms.readable_for_someone(path)))
+                                 not perms.readable_for_someone(path),
+                                 count_notes(child) if child.is_dir() else 0))
             return out
 
         return await asyncio.to_thread(walk)

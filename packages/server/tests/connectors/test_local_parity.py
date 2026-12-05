@@ -185,3 +185,19 @@ async def test_popular_token_mcps_install_with_zero_extra_steps(mod, text, env) 
     assert env in {s.get("env") for s in mj["secrets"]}
     assert set(await mod.registry.bound_slots(inst.id)) & {
         s["name"] for s in mj["secrets"] if s.get("env") == env}
+
+
+@pytest.mark.parametrize("text", ["npx -y @lazyants/hetzner-mcp-server",
+                                  "npx -y @lazyants/hetzner-mcp-server@1.4.2"])
+async def test_registry_summary_replaces_the_placeholder_description(mod, text) -> None:
+    """ADR 0098: the package's own one-line description, not "pasted; not reviewed"."""
+
+    async def lookup(kind: str, ident: str) -> PackageMeta:
+        return PackageMeta("1.4.2", (), "Manage Hetzner Cloud servers.")
+
+    mod.review.lookup = lookup
+    (d,) = await mod.review.paste(text, channel="owner")
+    inst = await mod.review.approve(d.id)
+    mj = (await mod.registry.connector(inst.connector_id)).manifest_json
+    assert mj["description"] == "Manage Hetzner Cloud servers."
+    assert mj["source"]["version"] == "1.4.2"

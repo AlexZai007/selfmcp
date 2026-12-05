@@ -18,8 +18,8 @@ pytestmark = [pytest.mark.m3, pytest.mark.panel]
 
 async def test_home_shows_what_waits_and_the_vault(full: Env) -> None:
     text = (await full.get("/panel/")).text
-    for line in ("1 draft to approve", "2 questions from services", "1 connector update",
-                 "1 connector with tool labels to review", "1 new service to review",
+    for line in ("1 draft to approve", "2 questions from MCPs", "1 MCP update",
+                 "1 MCP with tool labels to review", "1 new MCP to review",
                  "3 notices", "Unlocked", "QzLaptop" if False else "mail_send"):
         assert line in text, line
     assert "needs settings" in text  # the login fixture waits for its setup
@@ -32,7 +32,7 @@ async def test_home_vault_lock_and_unlock(owner: Env) -> None:
     assert flash_of(await owner.post("/panel/vault/lock")) == "vault_locked"
     text = (await owner.get("/panel/")).text
     assert "Locked" in text and 'action="/panel/vault/unlock"' in text
-    assert "Background services keep running" in text
+    assert "MCPs keep running" in text
     assert flash_of(await owner.post("/panel/vault/unlock", {"password": "nope"})) \
         == "vault_wrong"
     assert (await owner.vault.status()).locked
@@ -84,7 +84,7 @@ async def test_inbox_lists_everything_and_marks_untrusted_text(full: Env) -> Non
     for token in ("QzHello", "QzPerson", "QzWhich folder?", "qz.example.org", "QzFolder",
                   "A draft expired unsent", "An AI client connected from a new network",
                   "198.51.100.0/24", "this AI session had just read private content",
-                  "community, not reviewed", "sha256:bbbbbbbbbbbb"):
+                  "community", "sha256:bbbbbbbbbbbb"):
         assert token in text, token
     assert '<pre class="untrusted" data-v>' in text
     assert 'href="https://qz.example.org/finish" rel="noopener noreferrer"' in text
@@ -220,10 +220,10 @@ async def test_review_discard_and_model_channel_warning(owner: Env) -> None:
     (draft,) = await owner.mod.review.paste("uvx qz-tool-mcp", channel="model")
     text = (await owner.get(f"/panel/connect/review/{draft.id}")).text
     assert "An AI client suggested this, not you" in text
-    assert "New services to review" in (await owner.get("/panel/inbox")).text
+    assert "New MCPs to review" in (await owner.get("/panel/inbox")).text
     r = await owner.post(f"/panel/connect/review/{draft.id}/reject")
     assert flash_of(r) == "draft_discarded"
-    assert "New services to review" not in (await owner.get("/panel/inbox")).text
+    assert "New MCPs to review" not in (await owner.get("/panel/inbox")).text
 
 
 async def test_another_account_of_a_multi_instance_connector(full: Env) -> None:
@@ -274,7 +274,7 @@ async def test_generic_setup_walks_config_and_steps(full: Env) -> None:
                                    "cfg.leak_to_stderr": "false"})).status_code == 303
     text = (await full.get(page)).text
     assert secret not in text and 'name="ans.phone"' in text
-    assert "The connector asks:" in text and '<div class="untrusted" data-v>' in text
+    assert "The MCP asks:" in text and '<div class="untrusted" data-v>' in text
     await full.post(page, {"action": "step", "ans.phone": "+15551230000"})
     assert 'name="ans.code"' in (await full.get(page)).text
     await full.post(page, {"action": "step", "ans.code": "00000"})
@@ -303,7 +303,7 @@ async def test_setup_unknown_instance_and_bad_action(full: Env) -> None:
 async def test_notify_sink_needs_the_warning_and_the_factor(full: Env) -> None:
     svc = full.seeded["svc"]  # type: ignore[attr-defined]
     path = f"/panel/setup/{svc.id}/notify"
-    assert "This service will learn when you have drafts" in (await full.get(
+    assert "This MCP will learn when you have drafts" in (await full.get(
         f"/panel/mcp/{svc.id}")).text
     assert flash_of(await full.post(path, {"action": "enable"})) == "notify_confirm"
     login = full.seeded["login"]  # type: ignore[attr-defined]

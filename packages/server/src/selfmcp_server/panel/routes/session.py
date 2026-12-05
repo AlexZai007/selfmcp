@@ -3,11 +3,14 @@ files. Passkey sign-in is the approvals workstream's page; this is the fallback 
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import time
 
 from fastapi.responses import FileResponse, Response
 
+from selfmcp_core.contracts.vault import VaultBadCredentials, VaultError
 from selfmcp_server.panel.core import HERE, Panel, Rq
 
 MAX_FAILURES_IP = 5  # per client address, 15 min
@@ -30,6 +33,7 @@ class Limiter:
 
 def add(p: Panel) -> None:
     lim = Limiter()
+    salt = os.urandom(16)
 
     def login_page(rq: Rq, *, error: str | None = None, status: int = 200) -> Response:
         return p.page(rq, "login.html", status=status, title_key="login.title", error=error,
@@ -61,9 +65,33 @@ def add(p: Panel) -> None:
         value, _sess = await p.d.sessions.create(
             owner_id, "password+totp", ip=rq.ip,
             user_agent=rq.request.headers.get("user-agent", "")[:200] or None)
-        resp = p.go("/panel/")
+        flash = await auto_unlock(rq.field("password"))
+        resp = p.go("/panel/", flash)
         p.set_cookie(resp, value)
         return resp
+
+    tried: set[bytes] = set()  # salted digests of sign-in passwords the vault refused
+
+    async def auto_unlock(password: str) -> str | None:
+        """ADR 0098: signing in also unlocks a locked vault when the vault password is the
+        sign-in password. A password the vault refused once is not tried again (until a
+        restart), so differing passwords never use up the vault's unlock attempts."""
+        if p.d.vault is None or not password:
+            return None
+        mark = hashlib.sha256(salt + password.encode()).digest()
+        if mark in tried:
+            return None
+        try:
+            st = await p.d.vault.status()
+            if getattr(st, "state", None) != "locked":
+                return None
+            await p.d.vault.unlock(password=password)
+        except VaultBadCredentials:
+            tried.add(mark)
+            return None
+        except VaultError:
+            return None
+        return "vault_unlocked_signin"
 
     @p.post("/panel/logout")
     async def logout(rq: Rq) -> Response:

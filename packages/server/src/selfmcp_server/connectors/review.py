@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from selfmcp_core.clock import Clock, system_clock
+from selfmcp_core.connectors.infer import generic_description
 from selfmcp_core.contracts.auth import Principal
 from selfmcp_core.contracts.connectors import (
     ConnectorError,
@@ -310,17 +311,32 @@ class ReviewBackend:
         env names become optional secret slots (ADR 0096). Saved on the draft."""
         src = (d.manifest or {}).get("source") or {}
         if self.lookup is None or src.get("kind") not in ("npm", "pypi") \
-                or src.get("version") or not src.get("identifier"):
+                or not src.get("identifier"):
+            return
+        pinned = bool(src.get("version"))
+        if pinned and not generic_description((d.manifest or {}).get("description")):
             return
         try:
             meta = await self.lookup(src["kind"], src["identifier"])
         except Exception as exc:
+            if pinned:  # only the description was wanted (ADR 0098)
+                return
             raise ConnectorError(f"could not look up the current version of "
                                  f"{src['identifier']} ({type(exc).__name__}); paste it "
                                  "with a version") from None
+        man = dict(d.manifest or {})
+        if meta.summary and generic_description(man.get("description")):
+            old, man["description"] = man.get("description"), meta.summary
+            try:
+                self._parse(man)
+            except Exception:  # odd characters: keep the placeholder
+                man["description"] = old
+        if pinned:
+            d.inference = {**d.inference, "draft": man}
+            await self.drafts.put(d)
+            return
         if not meta.version:
             raise ConnectorError(f"{src['identifier']} has no published version")
-        man = dict(d.manifest or {})
         man["source"] = {**src, "version": meta.version}
         have = {str(x.get("env")) for x in man.get("secrets") or [] if isinstance(x, Mapping)}
         extra = [{"name": e.lower(), "label": e, "inject": "env", "env": e, "required": False,

@@ -205,7 +205,22 @@
     });
   }
 
+  // ---- a search box that filters rows by their text (MCP tools, ADR 0098)
+  function filters() {
+    document.addEventListener("input", function (ev) {
+      var box = ev.target;
+      if (!box.dataset || !box.dataset.filter) return;
+      var q = box.value.trim().toLowerCase();
+      var scope = box.closest("section") || document;
+      scope.querySelectorAll("tr." + box.dataset.filter).forEach(function (row) {
+        row.hidden = q !== "" && row.textContent.toLowerCase().indexOf(q) < 0;
+      });
+      scope.querySelectorAll("details.more").forEach(function (d) { d.open = q !== ""; });
+    });
+  }
+
   function init() {
+    filters();
     passkey();
     passkeyCreate();
     confirms();

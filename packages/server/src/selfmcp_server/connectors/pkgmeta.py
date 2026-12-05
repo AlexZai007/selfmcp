@@ -21,6 +21,7 @@ MAX_HINTS = 8
 class PackageMeta:
     version: str | None
     env_hints: tuple[str, ...] = ()
+    summary: str = ""  # the package's one-line description (ADR 0098)
 
 
 def env_hints(text: str) -> tuple[str, ...]:
@@ -31,6 +32,11 @@ def env_hints(text: str) -> tuple[str, ...]:
         if len(out) >= MAX_HINTS:
             break
     return tuple(out)
+
+
+def _line(text: object) -> str:
+    """One plain line, at most 200 characters."""
+    return " ".join(str(text or "").split())[:200]
 
 
 class RegistryLookup:
@@ -60,10 +66,12 @@ class RegistryLookup:
             if not readme and version:
                 readme = str(((doc.get("versions") or {}).get(version) or {}).get("readme")
                              or "")
-            return PackageMeta(str(version) if version else None, env_hints(readme))
+            return PackageMeta(str(version) if version else None, env_hints(readme),
+                               _line(doc.get("description")))
         if kind == "pypi":
             doc = await self._get(f"{self.pypi}{quote(ident)}/json")
             info = doc.get("info") or {}
             return PackageMeta(str(info.get("version") or "") or None,
-                               env_hints(str(info.get("description") or "")))
+                               env_hints(str(info.get("description") or "")),
+                               _line(info.get("summary")))
         return PackageMeta(None)

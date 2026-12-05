@@ -235,6 +235,17 @@ class _Secrets:
             self.values[slot] = value
 
 
+GENERIC_DESCRIPTION = re.compile(
+    r"^(?:Imported from a pasted .*; not reviewed\.|(?:npm|pypi) package \S+\.|"
+    r"Container image \S+\.|Repository on \S+\.|Remote MCP server at \S+?(?:; not reviewed)?\.)$")
+
+
+def generic_description(text: object) -> bool:
+    """True for the placeholder description inference writes for a pasted source (ADR
+    0098): screens show something better (registry summary or tool topics) instead."""
+    return not str(text or "").strip() or bool(GENERIC_DESCRIPTION.match(str(text).strip()))
+
+
 def redact(text: str) -> str:
     """Belt and braces for reasons and notes (they reach the model): any word that looks
     like a secret, or a URL carrying credentials, becomes ``<redacted>``. Reasons are
@@ -517,7 +528,7 @@ def _package(ctx: _Ctx, kind: Literal["npm", "pypi"], spec: str, args: Sequence[
     if known is not None:
         return _placed(known, advice)
     b = DraftBuilder(id=_id(ctx, ident), title=ident,
-                     description=f"Imported from a pasted {kind} package; not reviewed.")
+                     description=f"{kind} package {ident}.")
     b.source = {"kind": kind, "identifier": ident}
     if version:
         b.source["version"] = version
@@ -560,7 +571,7 @@ def _docker(ctx: _Ctx, argv: Sequence[str], env: Mapping[str, str],
     if known is not None:
         return known
     b = DraftBuilder(id=_id(ctx, image), title=image,
-                     description="Imported from a pasted docker run command; not reviewed.")
+                     description=f"Container image {image}.")
     b.source = {"kind": "oci", "image": image}
     if tag:
         b.source["version"] = tag
@@ -597,7 +608,7 @@ def _git(ctx: _Ctx, url: str, name: str | None) -> Inference:
     if known is not None:
         return known
     b = DraftBuilder(id=_id(ctx, repo), title=repo,
-                     description=f"Imported from a pasted repository URL ({host}); not reviewed.")
+                     description=f"Repository on {host}.")
     b.source = {"kind": "git", "url": clean}
     notes = ["branch or path in the URL ignored; review pins a commit"] if len(segs) > 2 else []
     return _done(ctx, b, _Secrets(ctx), "git", name, probes, notes)
@@ -625,7 +636,7 @@ def _remote(ctx: _Ctx, url: str, headers: Mapping[str, str], name: str | None,
     # the client config entry name wins over a host label (ADR 0096)
     b = DraftBuilder(id=_id(ctx, name if name and T.slug(name) else
                             (labels[0] if labels else host)), title=name or host,
-                     description=f"Remote MCP server at {host}; not reviewed.")
+                     description=f"Remote MCP server at {host}.")
     for slot_raw, value in removed.items():
         slot = b.add_secret(slot_raw, inject="arg")
         clean = clean.replace(f"{{secret.{slot_raw}}}", f"{{secret.{slot}}}")

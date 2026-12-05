@@ -89,3 +89,11 @@ svg.chart .bar{fill:var(--accent)}svg.chart .bar-err{fill:var(--err)}
 .card.shown pre{background:var(--bg);padding:.5rem;border-radius:6px;white-space:pre-wrap;
 overflow-wrap:anywhere}
 input[type=radio]{display:inline-block;width:auto;margin:0}
+/* ADR 0098: layout fixes only (a full restyle comes later) */
+.row>span.mcp-icon{flex:none;min-width:0}
+.mcp-body .tag{align-self:flex-start}
+.mcp-title{overflow-wrap:anywhere}
+.grid.mcp-grid{margin-bottom:1rem}
+summary h2.inline-h{display:inline}
+details.tools>summary{list-style-position:inside}
+.tool-table td:first-child{width:40%}

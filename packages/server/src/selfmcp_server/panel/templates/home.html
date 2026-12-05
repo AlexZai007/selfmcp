@@ -1,6 +1,17 @@
 {% extends "base.html" %}
 {% block main %}
 <h1>{{ t("home.heading") }}</h1>
+{% if vault is not none and vault != "unavailable" and vault.state == "locked" %}
+<section class="card unlock-prompt" id="vault-unlock">
+<h2>{{ t("home.unlock_heading") }}</h2>
+<p class="muted">{{ t("home.vault_locked_note") }}</p>
+<form method="post" action="/panel/vault/unlock" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="grow">{{ t("home.vault_password") }}<input type="password" name="password" autocomplete="current-password" required autofocus></label>
+<button class="primary">{{ t("home.vault_unlock") }}</button>
+</form>
+</section>
+{% endif %}
 <div class="grid">
 <section class="card">
 <h2>{{ t("home.waiting") }}</h2>
@@ -26,14 +37,7 @@
 <p class="warn">{{ t("home.vault_unavailable") }}</p>
 {% elif vault.locked %}
 <p class="warn">{{ label("vault_state", vault.state) }}</p>
-{% if vault.state == "locked" %}
-<p class="muted">{{ t("home.vault_locked_note") }}</p>
-<form method="post" action="/panel/vault/unlock">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<label>{{ t("home.vault_password") }}<input type="password" name="password" autocomplete="current-password" required></label>
-<button>{{ t("home.vault_unlock") }}</button>
-</form>
-{% endif %}
+{% if vault.state == "locked" %}<p><a href="#vault-unlock">{{ t("home.vault_unlock_above") }}</a></p>{% endif %}
 {% else %}
 <p class="ok">{{ label("vault_state", vault.state) }}</p>
 {% if vault.relock_at %}<p class="muted">{{ t("home.vault_relock") }} {{ dt(vault.relock_at) }}</p>{% endif %}
@@ -58,7 +62,7 @@
 {% endfor %}
 </ul>
 {% endif %}
-<p><a href="/panel/mcp/add">{{ t("home.connect") }}</a></p>
+<p><a href="/panel/mcp/add">{{ t("home.add_mcp") }}</a></p>
 </section>
 <section class="card">
 <h2>{{ t("home.recent") }}</h2>

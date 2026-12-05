@@ -48,7 +48,9 @@ search_title = "Search notes"
 no_hits = "No note matches."
 folder_actions = "Rename, move, delete or share this folder"
 in_group = "In group:"
-new_folder = "New folder here"
+new_folder = "New folder"
+new_folder_name = "Name of the new folder"
+help_more = "More help"
 new_folder_hint = "Folder name"
 create_folder = "Create folder"
 select_all = "Select all"
@@ -123,7 +125,12 @@ graph_empty = "No notes to show here."
 graph_truncated = "Only the first 1500 notes are shown. Pick a folder or a group to see the rest."
 graph_failed = "The graph could not be loaded. Reload the page."
 
+[notes_web.notes_n]
+one = "{n} note"
+other = "{n} notes"
+
 [notes_web.help]
+manager_short = "Tick items to move or delete them, or drag a row onto a folder. Every change can be undone."
 manager = "Your notes as files and folders. Tick notes and folders to delete or move several at once, or drag one onto a folder (or onto a folder name in the path above). Every change is one git commit, so Recent changes can undo it. Folders that only accept new notes (append-only, such as Inbox) never lose notes here. Actions opens rename, move, delete, groups and the public link of one item."
 drag = "Tip: drag a row onto a folder row or a folder in the path. Dragging a ticked row moves every ticked row."
 item = "Everything you can do with this one note or folder. Moves and deletes are one git commit each and can be undone from Recent changes."

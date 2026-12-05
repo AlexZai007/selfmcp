@@ -127,6 +127,9 @@ async def test_manager_page_explains_itself_and_lists_items(m: M) -> None:
     assert r.status_code == 200
     assert "Every change is one git commit" in r.text  # notes_web.help.manager
     assert 'name="sel_0" value="Work"' in r.text and 'data-folder="Work"' in r.text
+    # ADR 0098: a one-line help with a "?" toggle, a New folder button, note counts
+    assert '<details class="help">' in r.text and '<details class="new-folder">' in r.text
+    assert "1 note<" in r.text
     assert '/notes/static/notes.js' in r.text
     js = await m.client.get("/notes/static/notes.js")
     assert js.status_code == 200 and "javascript" in js.headers["content-type"]

@@ -133,8 +133,8 @@ async def test_confirm_page_shows_what_is_decided(full: Env) -> None:
     r = await full.post(f"/panel/connect/review/{draft.id}/install",
                         {"namespace": "qznotes", "enable_hints": "1"})
     page = (await full.get(r.headers["location"])).text
-    for token in ("Short name", "qznotes", "Use the labels the connector declares",
-                  "Turn on the connector&#39;s tool hints", "Network access"):
+    for token in ("Short name", "qznotes", "Use the labels the MCP declares",
+                  "Turn on the MCP&#39;s tool hints", "Network access"):
         assert token in page, token
     assert "<dd><span data-v>no</span></dd>" in page  # tool labels: not ticked
     assert "<dd><span data-v>yes</span></dd>" in page  # hints: ticked
@@ -210,6 +210,6 @@ async def test_setup_error_keeps_connector_text_out_of_panel_wording(full: Env) 
     # a refusal by the setup driver: the panel's sentence and the driver's text apart
     r = await full.post(page, {"action": "step", "ans.phone": "+15551230000"})
     assert r.status_code == 409
-    assert ('<p class="err" role="alert">Setup could not continue. The connector reported:'
+    assert ('<p class="err" role="alert">Setup could not continue. The MCP reported:'
             '</p><div class="untrusted" data-v>setup is not waiting for step</div>') in r.text
     assert not [s for s in visible(r.text) if "not waiting" in s]

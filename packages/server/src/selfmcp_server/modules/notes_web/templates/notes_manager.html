@@ -3,7 +3,10 @@
 <link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
 <script src="/notes/static/notes.js?v={{ css_v }}" defer></script>
 <h1>{{ t("notes_web.heading") }}</h1>
+<details class="help"><summary><span class="muted">{{ t("notes_web.help.manager_short") }}</span> <span class="help-q" aria-label="{{ t('notes_web.help_more') }}">?</span></summary>
 <p class="muted">{{ t("notes_web.help.manager") }}</p>
+<p class="muted">{{ t("notes_web.help.drag") }}</p>
+</details>
 <nav class="tools" aria-label="{{ t('notes_web.tools') }}">
 <a href="/notes/new?folder={{ folder | urlencode }}">{{ t("notes_web.new") }}</a>
 <a href="/notes/graph{% if folder %}?folder={{ folder | urlencode }}{% endif %}">{{ t("notes_web.graph") }}</a>
@@ -22,12 +25,14 @@
 {% for m in here_spaces %} <a class="tag space" href="/panel/share/{{ m.s.id }}">{{ t("notes_web.in_group") }} {{ v(m.s.title) }}</a>{% endfor %}
 </p>
 {% endif %}
+<details class="new-folder"><summary class="button">{{ t("notes_web.new_folder") }}</summary>
 <form method="post" action="/notes/folder/new" class="row">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="parent" value="{{ folder }}">
-<span><label>{{ t("notes_web.new_folder") }}<input name="name" required maxlength="200" placeholder="{{ t('notes_web.new_folder_hint') }}"></label></span>
+<span><label>{{ t("notes_web.new_folder_name") }}<input name="name" required maxlength="200" placeholder="{{ t('notes_web.new_folder_hint') }}"></label></span>
 <button>{{ t("notes_web.create_folder") }}</button>
 </form>
+</details>
 <form method="post" action="/notes/bulk" id="bulk">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="back" value="{{ folder }}">
@@ -38,7 +43,7 @@
 {% for r in rows %}
 <tr draggable="true" data-path="{{ r.e.path }}"{% if r.e.is_dir %} data-folder="{{ r.e.path }}"{% endif %}>
 <td><input type="checkbox" class="sel" name="sel_{{ loop.index0 }}" value="{{ r.e.path }}" aria-label="{{ t('notes_web.select') }}"></td>
-<td>{% if r.e.is_dir %}<span class="tag">{{ t("notes_web.folder") }}</span> <a href="/notes/tree/{{ r.e.path | urlencode }}">{{ v(r.e.name) }}</a>{% else %}<a href="/notes/view/{{ r.e.path | urlencode }}">{{ v(r.e.name) }}</a>{% endif %}{% if r.e.ai_hidden %} <span class="tag">{{ t("notes_web.ai_hidden") }}</span>{% endif %}{% if r.public %} <span class="tag public">{{ t("notes_web.is_public") }}</span>{% endif %}</td>
+<td>{% if r.e.is_dir %}<span class="tag">{{ t("notes_web.folder") }}</span> <a href="/notes/tree/{{ r.e.path | urlencode }}">{{ v(r.e.name) }}</a> <span class="muted count">{{ tn("notes_web.notes_n", r.e.notes) }}</span>{% else %}<a href="/notes/view/{{ r.e.path | urlencode }}">{{ v(r.e.name) }}</a>{% endif %}{% if r.e.ai_hidden %} <span class="tag">{{ t("notes_web.ai_hidden") }}</span>{% endif %}{% if r.public %} <span class="tag public">{{ t("notes_web.is_public") }}</span>{% endif %}</td>
 <td>{% for m in r.spaces %}<a class="tag space" href="/panel/share/{{ m.s.id }}">{{ v(m.s.title) }}</a> {% endfor %}</td>
 <td><a href="/notes/item/{{ r.e.path | urlencode }}">{{ t("notes_web.actions") }}</a></td>
 </tr>
@@ -50,7 +55,6 @@
 <span><label>{{ t("notes_web.move_to") }}<select name="dest"><option value="">{{ t("notes_web.root") }}</option>{% for f in folders %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select></label></span>
 <button name="op" value="move">{{ t("notes_web.move_selected") }}</button>
 </div>
-<p class="muted">{{ t("notes_web.help.drag") }}</p>
 {% endif %}
 </form>
 <form method="post" action="/notes/bulk" id="dnd" hidden>

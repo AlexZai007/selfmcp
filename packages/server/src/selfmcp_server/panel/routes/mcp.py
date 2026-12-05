@@ -14,6 +14,7 @@ from fastapi.responses import Response
 
 from selfmcp_core.contracts.approvals import ApprovalToken
 from selfmcp_core.contracts.connectors import ConnectorError
+from selfmcp_core.contracts.devices import safe_fact_value
 from selfmcp_server.panel import mcpinfo
 from selfmcp_server.panel.core import Panel, Rq
 
@@ -21,6 +22,8 @@ log = logging.getLogger("selfmcp.panel")
 LIST = "/panel/mcp"
 SETUP_STATES = ("needs_config", "authenticating", "auth_required")
 CHART_W, CHART_H = 600, 120
+TOOL_GROUPS = ("read", "write", "send")
+TOOLS_SHOWN = 10  # rows per effect group before "show more" (ADR 0098)
 
 
 async def _tools_by_upstream(p: Panel) -> dict[str, list[Any]]:
@@ -78,19 +81,24 @@ def add(p: Panel) -> None:
                     continue
                 conn = await reg.connector(i.connector_id)
                 mj = conn.manifest_json if conn is not None else {}
+                tool_names = [e.exposed_name for e in tools.get(i.id, [])]
                 cards.append({
-                    "i": i, "initial": (i.title or i.ns or "?")[:1].upper(),
-                    "description": str(mj.get("description") or "")[:200],
+                    "i": i, "initial": (i.title or i.ns or "?").lstrip("@")[:1].upper(),
+                    "about": mcpinfo.describe(mj, tool_names, i.ns),
                     "source": mcpinfo.source_of(mj), "setup": i.state in SETUP_STATES,
                     "tools": len(tools.get(i.id, [])),
                     "calls": calls.get(i.id, 0) + calls.get(i.ns, 0)})
         local: list[dict[str, Any]] = []
         store, devs = p.d.local_entries, p.d.devices
-        if store is not None and devs is not None:
+        if devs is not None:
+            # what each device reports (``local_mcps`` facts, ADR 0098) plus what the
+            # installer recorded about how it runs them (ADR 0085)
             try:
                 for d in await devs.list("owner"):
-                    for name in sorted(store.get(d.id)):
-                        local.append({"name": name, "device": d.name})
+                    names = {v for v in d.values("local_mcps") if safe_fact_value(v)}
+                    if store is not None:
+                        names |= set(store.get(d.id))
+                    local += [{"name": n, "device": d.name} for n in sorted(names)]
             except Exception:
                 local = []
         return p.page(rq, "mcp_list.html", section="mcp", title_key="mcp.title",
@@ -139,8 +147,12 @@ def add(p: Panel) -> None:
 
         why = ConnectorFront(p.d.connectors).not_running(inst, conn) \
             if p.d.connectors is not None else None
+        groups = {eff: [e for e in tools if (e.effect if e.effect in TOOL_GROUPS else "unknown")
+                        == eff] for eff in (*TOOL_GROUPS, "unknown")}
         return {"inst": inst, "conn": conn, "mj": mj,
-                "description": str(mj.get("description") or ""),
+                "about": mcpinfo.describe(mj, [e.exposed_name for e in tools], inst.ns),
+                "groups": [(eff, rows) for eff, rows in groups.items() if rows],
+                "shown": TOOLS_SHOWN,
                 "source": mcpinfo.source_of(mj), "links": mcpinfo.links_of(mj),
                 "runs": mcpinfo.runs_of(mj), "slots": mcpinfo.slots_of(mj), "bound": bound,
                 "envs": mcpinfo.env_of(mj),
@@ -148,7 +160,7 @@ def add(p: Panel) -> None:
                 "chart": chart(usage["days"]) if usage else None,
                 "installed_at": added[0] if added else None,
                 "changed_at": changed[-1] if changed else None,
-                "digest": (conn.artifact_digest or "")[:19] if conn is not None else "",
+                "digest": mcpinfo.short_digest(conn.artifact_digest if conn else None),
                 "update": bool(pending), "why": why, "sink": sink,
                 "setup": inst.state in SETUP_STATES,
                 "multiple": mj.get("instances") == "multiple"}

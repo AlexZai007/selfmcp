@@ -28,3 +28,9 @@ padding:.5rem;border:1px solid var(--line);border-radius:6px;background:var(--ca
 #graph a:hover circle{stroke:var(--ink);stroke-width:2}
 #graph .g0{fill:#1d4ed8}#graph .g1{fill:#0a8f4a}#graph .g2{fill:#c2410c}#graph .g3{fill:#7c3aed}
 #graph .g4{fill:#0e7490}#graph .g5{fill:#be185d}#graph .g6{fill:#a16207}#graph .g7{fill:#4b5563}
+/* ADR 0098: one-line help with a "?" toggle, New folder reveals its field */
+details.help>summary,details.new-folder>summary{list-style:none;cursor:pointer}
+details.help>summary::-webkit-details-marker,details.new-folder>summary::-webkit-details-marker{display:none}
+.help-q{display:inline-block;width:1.3em;height:1.3em;line-height:1.3em;text-align:center;
+border:1px solid currentColor;border-radius:50%;font-size:.8em}
+details.new-folder{margin:.5rem 0}
