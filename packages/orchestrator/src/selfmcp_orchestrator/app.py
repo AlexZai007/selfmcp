@@ -182,6 +182,10 @@ def build_app(orch: Orchestrator, token: str, *, manage_lifecycle: bool = True) 
         n = await orch.volume_usage(path_instance(req), name)
         return _json({"bytes": n})
 
+    async def clear(req: Request) -> Response:
+        name = checked(str(req.path_params["name"]), VOLUME_NAME_RE, "volume name")
+        return _json(await orch.clear_volume(path_instance(req), name))
+
     async def healthz(req: Request) -> Response:
         return _json({"ok": True, "engine": orch.docker.engine_version,
                       "api": ".".join(map(str, orch.docker.api)),
@@ -215,6 +219,7 @@ def build_app(orch: Orchestrator, token: str, *, manage_lifecycle: bool = True) 
         Route(f"{i}/stats", guarded(stats), methods=["GET"]),
         Route(f"{i}/scrub", guarded(scrub), methods=["POST"]),
         Route(f"{i}/volumes/{{name}}/usage", guarded(usage), methods=["GET"]),
+        Route(f"{i}/volumes/{{name}}/clear", guarded(clear), methods=["POST"]),
         Route("/healthz", healthz, methods=["GET"]),
     ]
     return Starlette(routes=routes, lifespan=lifespan)

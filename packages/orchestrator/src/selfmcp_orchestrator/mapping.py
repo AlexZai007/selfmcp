@@ -48,10 +48,18 @@ def runtime_of(manifest: Mapping[str, Any]) -> str:
 def run_spec(manifest: Mapping[str, Any], *, instance: str, artifact: str | None,
              image: str | None = None, config: Mapping[str, Any] | None = None,
              secrets: Mapping[str, str] | None = None, launcher: str | None = None,
-             approved_registries: tuple[str, ...] | list[str] = ()) -> RunSpec:
+             approved_registries: tuple[str, ...] | list[str] = (),
+             run: Any = None) -> RunSpec:
     """``launcher``: what the install found as the package's default program (its single
     bin / console script, the npx/uvx rule), used when ``entrypoint.command`` is empty.
-    ``approved_registries``: owner-approved third-party OCI hosts (ADR 0057)."""
+    ``approved_registries``: owner-approved third-party OCI hosts (ADR 0057).
+    ``run``: this copy's ``selfmcp_core.connectors.runconf.RunConf`` (ADR 0100): its own
+    args, env, vault env and config files; every runner also gets a data folder (HOME)."""
+    import base64
+
+    from selfmcp_core.connectors import runconf as RC
+
+    run = run if run is not None else RC.RunConf()
     config, secrets = dict(config or {}), dict(secrets or {})
     if manifest.get("transport", "stdio") != "stdio":
         raise MappingError("only stdio connectors run behind the bridge in M2a")
@@ -61,15 +69,31 @@ def run_spec(manifest: Mapping[str, Any], *, instance: str, artifact: str | None
         raise MappingError("no entrypoint.command and the install found no single "
                            "launcher in the package")
     command = [program]
-    command += [fill(str(a), config, secrets) for a in ep.get("args") or []]
+    args = (ep.get("args") or []) if run.args is None else run.args
+    command += [fill(str(a), config, secrets) for a in args]
     # entrypoint.env: plain values (config templates allowed, secrets go through slots)
     env: dict[str, str] = {str(k): fill(str(v), config, {})
                            for k, v in (ep.get("env") or {}).items()}
+    env.update(run.env)
     secret_env: dict[str, str] = {}
     for slot in manifest.get("secrets") or []:
         name = slot.get("name")
         if slot.get("inject", "env") == "env" and slot.get("env") and name in secrets:
             secret_env[str(slot["env"])] = secrets[name]
+    for var, slot_name in run.secret_env.items():
+        if slot_name not in secrets:
+            raise MappingError(f"{var} has no value yet: set it on the MCP page")
+        secret_env[var] = secrets[slot_name]
+    for var in secret_env:
+        env.pop(var, None)  # a vault value wins over a plain one of the same name
+    files = []
+    for f in run.files:
+        text = secrets.get(f.slot or RC.file_slot(f.path)) if f.secret else f.content
+        if text is None:
+            raise MappingError(f"the file {f.path} has no content yet: add it on the MCP "
+                               "page")
+        files.append({"path": f.path, "content_b64": base64.b64encode(
+            text.encode()).decode()})
     run = manifest.get("run") or {}
     mode = run.get("mode", "on_demand")
     limits = {**ON_DEMAND_LIMITS, **(run.get("limits") or {})}
@@ -90,6 +114,14 @@ def run_spec(manifest: Mapping[str, Any], *, instance: str, artifact: str | None
         if problem:
             raise MappingError(f"network host {entry!r} = {value!r}: {problem}")
         hosts.append(value)
+    volumes = [{"name": v["name"], "path": v["path"], "size_mb": v.get("size_mb", 200)}
+               for v in manifest.get("volumes") or []]
+    home = None
+    if len(volumes) < 8 and not any(v["name"] == RC.DATA_VOLUME or v["path"] == RC.DATA_DIR
+                                    for v in volumes):
+        volumes.append({"name": RC.DATA_VOLUME, "path": RC.DATA_DIR,
+                        "size_mb": RC.DATA_VOLUME_MB})
+        home = RC.DATA_DIR
     return RunSpec.model_validate({
         "instance": instance, "connector": manifest["id"], "mode": mode,
         "runtime": runtime_of(manifest), "artifact": artifact, "image": image,
@@ -97,8 +129,7 @@ def run_spec(manifest: Mapping[str, Any], *, instance: str, artifact: str | None
         "command": command, "env": env, "secret_env": secret_env,
         "limits": limits, "tmpfs_mb": run.get("tmpfs_mb", 64),
         "idle_stop_min": run.get("idle_stop_min") or 15,
-        "volumes": [{"name": v["name"], "path": v["path"], "size_mb": v.get("size_mb", 200)}
-                    for v in manifest.get("volumes") or []],
+        "volumes": volumes, "home": home, "files": files,
         "network": {"egress": egress, "hosts": hosts if egress == "allow" else [],
                     "cidrs": cidrs if egress == "allow" else []},
         "event_types": [e["type"] for e in manifest.get("events") or []] if mode == "service"

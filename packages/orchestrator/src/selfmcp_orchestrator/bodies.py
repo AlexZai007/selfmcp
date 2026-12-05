@@ -7,10 +7,11 @@ in the API models maps to them.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from selfmcp_orchestrator.config import Settings
-from selfmcp_orchestrator.models import RunSpec
+from selfmcp_orchestrator.models import FILES_DIR, RunSpec
 
 CONNECTOR_UID = 10001
 BRIDGE_UID = 10002
@@ -74,11 +75,20 @@ def artifact_volume(s: Settings, key: str) -> str:
     return s.name("art", key)
 
 
+def file_env(spec: RunSpec) -> dict[str, str]:
+    """``SELFMCP_BRIDGE_FILE_<n>`` = JSON {path, b64}: the bridge writes each file before it
+    starts the MCP and never passes these to it (ADR 0100). One variable per file keeps
+    every env string under the kernel's 128 KB limit."""
+    return {f"SELFMCP_BRIDGE_FILE_{n}": json.dumps({"p": f.path, "b": f.content_b64})
+            for n, f in enumerate(spec.files)}
+
+
 def run_body(s: Settings, spec: RunSpec, *, image: str, network: str, subpath: bool,
              app_token: str, connector_token: str, proxy_ip: str | None) -> dict[str, Any]:
     env: dict[str, str] = {**spec.env, **spec.secret_env}
+    env.update(file_env(spec))
     env.update({
-        "HOME": HOME, "PATH": RUN_PATH, "PYTHONPATH": "/app/src",
+        "HOME": spec.home or HOME, "PATH": RUN_PATH, "PYTHONPATH": "/app/src",
         "SELFMCP_BRIDGE_SOCKET": BRIDGE_SOCKET,
         "SELFMCP_BRIDGE_LISTEN": BRIDGE_LOOPBACK,
         "SELFMCP_BRIDGE_APP_TOKEN": app_token,
@@ -89,6 +99,8 @@ def run_body(s: Settings, spec: RunSpec, *, image: str, network: str, subpath: b
         "SELFMCP_BRIDGE_UID": str(BRIDGE_UID),
         "SELFMCP_INSTANCE": spec.instance,
     })
+    if spec.home:
+        env["SELFMCP_DATA_DIR"] = spec.home
     if spec.network.egress == "allow" and proxy_ip:
         env.update(proxy_env(proxy_ip))
     mounts: list[dict[str, Any]] = [bridge_mount(s, spec.instance, subpath=subpath)]
@@ -112,7 +124,11 @@ def run_body(s: Settings, spec: RunSpec, *, image: str, network: str, subpath: b
         "Memory": mem,
         "MemorySwap": mem,
         "NanoCpus": int(spec.limits.cpus * 1e9),
-        "Tmpfs": tmpfs(spec.tmpfs_mb),
+        "Tmpfs": {**tmpfs(spec.tmpfs_mb), **(
+            # root-owned, connector group, setgid: the bridge (still root, no CAP_CHOWN)
+            # writes the files 0440 and they land in the connector's group (ADR 0100)
+            {FILES_DIR: f"rw,nosuid,nodev,noexec,size=2m,uid=0,gid={CONNECTOR_UID},"
+                        "mode=2750"} if spec.files else {})},
         "Mounts": mounts,
         "RestartPolicy": {"Name": "no"},
         "LogConfig": LOG_CONFIG,
@@ -123,7 +139,7 @@ def run_body(s: Settings, spec: RunSpec, *, image: str, network: str, subpath: b
         host["Runtime"] = s.runtime
     lab = labels(s, "runner", **{INSTANCE: spec.instance, CONNECTOR: spec.connector,
                                  MODE: spec.mode, MEMORY: str(spec.limits.memory_mb),
-                                 SPEC: spec.model_dump_json(exclude={"secret_env", "env"}),
+                                 SPEC: spec.model_dump_json(exclude={"secret_env", "env", "files"}),
                                  SECRET_KEYS: ",".join(sorted(spec.secret_env))})
     return {"Image": image, "User": "0:0", "WorkingDir": "/app",
             "Entrypoint": ["selfmcp-bridge", "--"], "Cmd": list(spec.command),

@@ -690,6 +690,32 @@ class Orchestrator:
                                  timeout_s=self.s.quota_volume_timeout_s)
         return int(res.get("bytes", 0))
 
+    async def clear_volume(self, instance: str, name: str) -> dict[str, object]:
+        """The owner's "Clear" of an MCP's data folder (ADR 0100): stop the runner, copy the
+        volume into the server trash, verify, then remove it; the next start creates an
+        empty one. A failed verify keeps the volume (never delete user data)."""
+        async with self._lock(instance):
+            r = self.runners.get(instance)
+            if r and r.state not in ("stopped", "error", "needs_start"):
+                await self._stop_locked(r, "stopped")
+            vol = B.conn_volume(self.s, instance, name)
+            if await self.docker.volume_inspect(vol) is None:
+                return {"volume": vol, "trash": None, "verified": True, "removed": False,
+                        "bytes": 0}
+            if not self.s.trash_volume:
+                raise Conflict("no trash volume configured; refusing to remove data")
+            ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(self.wall()))
+            dest = f"/t/{self.s.trash_dir}/{ts}/{vol}"
+            res = await self._helper(
+                ["copy-verify", "/src", dest],
+                [{"Type": "volume", "Source": vol, "Target": "/src", "ReadOnly": True},
+                 {"Type": "volume", "Source": self.s.trash_volume, "Target": "/t"}])
+            verified = bool(res.get("verified"))
+            if verified:
+                await self.docker.volume_remove(vol)
+            return {"volume": vol, "trash": dest[len("/t/"):], "verified": verified,
+                    "removed": verified, "bytes": res.get("bytes")}
+
     # ================================================================== remove
     async def remove(self, instance: str) -> RemoveResult:
         """Stop, copy every volume of the instance into the server trash, verify, and only

@@ -502,3 +502,38 @@ def test_firewall_script_renders_rules(tmp_path):
     assert "-C DOCKER-USER -j SELFMCP-ALLOW" in lines  # dry run: the check "succeeds"
     acks = [ln for ln in lines if ln.startswith("ack ")]
     assert len(acks) == 2 and lines.index(acks[0]) > lines.index("-C DOCKER-USER -j SELFMCP-ALLOW")
+
+
+async def test_config_files_and_data_folder(tmp_path):
+    """ADR 0100: files reach the bridge as private env, never a label; HOME is the data
+    volume; clearing it copies to the trash first and keeps the runner's other volumes."""
+    from selfmcp_core.connectors import runconf as RC
+    from selfmcp_orchestrator.mapping import run_spec
+
+    secret = "pw-Gq83nVz1xKe5mTr0"
+    conf = RC.RunConf(args=("--config", "/config/a.json"), env={"LEVEL": "debug"},
+                      files=(RC.RunFile(path="/config/a.json", secret=True,
+                                        slot="file_a_json"),))
+    s = run_spec({"id": "mail", "source": {"kind": "npm"}, "entrypoint": {"args": ["x"]}},
+                 instance="mail", artifact=ART, launcher="mail-mcp",
+                 secrets={"file_a_json": f'{{"password": "{secret}"}}'}, run=conf)
+    assert list(s.command) == ["mail-mcp", "--config", "/config/a.json"]
+    assert s.home == RC.DATA_DIR and secret not in repr(s)
+    o, d, _ = await orch()
+    await o.start(s)
+    body = next(c.body for c in d.containers_.values() if c.name == "selfmcp-run-mail")
+    env = dict(e.split("=", 1) for e in body["Env"])
+    f0 = json.loads(env["SELFMCP_BRIDGE_FILE_0"])
+    assert f0["p"] == "/config/a.json" and secret in base64.b64decode(f0["b"]).decode()
+    assert env["HOME"] == RC.DATA_DIR and env["LEVEL"] == "debug"
+    assert "gid=10001" in body["HostConfig"]["Tmpfs"]["/config"]
+    assert secret not in json.dumps(body["Labels"])
+    d.files["selfmcp-conn-mail-mcpdata"] = {"session": b"s"}
+    assert await o.volume_usage("mail", RC.DATA_VOLUME) == 1
+    res = await o.clear_volume("mail", RC.DATA_VOLUME)
+    assert res["verified"] and res["removed"] and "mail" in o.runners
+    assert "selfmcp-conn-mail-mcpdata" not in d.volumes_
+    assert d.files["selfmcp_data"][f"{res['trash']}/session"] == b"s"
+    with pytest.raises(ValueError, match="/config/"):
+        RunSpec.model_validate({**s.model_dump(), "files": [
+            {"path": "/etc/passwd", "content_b64": ""}]})

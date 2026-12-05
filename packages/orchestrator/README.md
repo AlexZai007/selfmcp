@@ -14,7 +14,8 @@ Interface:
   `FakeDocker`) implement `client.OrchestratorAPI`; `bridge_client.BridgeClient` = a runner's
   bridge socket (`server_messages`: the connector's own requests); `mapping.run_spec()`.
 - Rules: per-instance lock (restart = stop, wait, start), service budget, on-demand cap + LRU
-  + idle stop, backoff 1/5/30/120 s then `error`, one install at a time (queue 3), networks
+  + idle stop, config files via the bridge and `HOME` on the `mcpdata` volume,
+  `volumes/<name>/clear` (copy to trash, verify, remove; ADR 0100), backoff 1/5/30/120 s then `error`, one install at a time (queue 3), networks
   (`none` internal, `allow` via the egress proxy with no DNS; CIDRs only with `FIREWALL=host`;
   `public`), bridge socket by volume `subpath` (Engine >= 26), remove = copy volume to
   trash, verify, then remove. Logs are scrubbed (`scrub.py`).

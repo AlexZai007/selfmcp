@@ -43,6 +43,8 @@ class OrchestratorAPI(Protocol):
     async def register_scrub(self, instance: str, values: list[str],
                              ttl_s: float | None = None) -> None: ...
     async def sandbox(self, spec: SandboxSpec) -> SandboxResult: ...
+    async def volume_usage(self, instance: str, name: str) -> int: ...
+    async def clear_volume(self, instance: str, name: str) -> dict[str, Any]: ...
 
 
 class OrchestratorClient:
@@ -126,3 +128,10 @@ class OrchestratorClient:
     async def sandbox(self, spec: SandboxSpec) -> SandboxResult:
         return SandboxResult.model_validate(
             await self._call("POST", "/sandbox", spec.model_dump_json()))
+
+    async def volume_usage(self, instance: str, name: str) -> int:
+        data = await self._call("GET", f"/runners/{instance}/volumes/{name}/usage")
+        return int(data["bytes"])
+
+    async def clear_volume(self, instance: str, name: str) -> dict[str, Any]:
+        return dict(await self._call("POST", f"/runners/{instance}/volumes/{name}/clear"))

@@ -52,6 +52,13 @@ SourceTrust = Literal["first_party", "curated", "community", "user", "ai"]
 RunnerState = Literal["starting", "running", "stopping", "stopped", "backoff", "error",
                       "needs_start"]
 
+# Config files (ADR 0100): written by the bridge into a read-only tmpfs before the MCP
+# starts; same rule as ``selfmcp_core.connectors.runconf`` (copied: --no-deps core here).
+FILES_DIR = "/config"
+FILE_PATH_RE = re.compile(r"^/config/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+){0,3}$")
+MAX_FILES = 8
+MAX_FILE_B64 = 88_000  # 64 KB of text; one env string per file stays under 128 KB
+
 TMPFS_DEFAULT_MB = 64
 TMPFS_CAP_MB = 256
 ON_DEMAND_DEFAULT = (160, 0.5, 128)
@@ -111,6 +118,27 @@ class VolumeSpec(Strict):
                 or len(v) > 200 or not re.fullmatch(r"[A-Za-z0-9_./-]+", v)):
             raise ValueError("volume path must be under /var/lib/ or /data/")
         return v.rstrip("/")
+
+
+class FileSpec(Strict):
+    """One config file of a runner (ADR 0100): text, base64, mounted read-only."""
+
+    path: str
+    content_b64: str = Field(repr=False, max_length=MAX_FILE_B64)
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, v: str) -> str:
+        if not FILE_PATH_RE.match(v) or ".." in v.split("/"):
+            raise ValueError(f"file path must be under {FILES_DIR}/")
+        return v
+
+    @field_validator("content_b64")
+    @classmethod
+    def _b64(cls, v: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9+/]*={0,2}", v):
+            raise ValueError("file content must be base64")
+        return v
 
 
 class Network(Strict):
@@ -177,6 +205,10 @@ class RunSpec(Strict):
     tmpfs_mb: int = Field(TMPFS_DEFAULT_MB, ge=8, le=TMPFS_CAP_MB)
     idle_stop_min: int = Field(15, ge=1, le=240)
     volumes: tuple[VolumeSpec, ...] = Field((), max_length=8)
+    # ADR 0100: config files (may hold secrets: never in labels or repr) and HOME = the
+    # path of one of ``volumes`` (the MCP's own data folder, kept across restarts)
+    files: tuple[FileSpec, ...] = Field((), max_length=MAX_FILES, repr=False)
+    home: str | None = None
     network: Network = Network()
     event_types: tuple[str, ...] = Field((), max_length=64)
     output_slots: tuple[str, ...] = Field((), max_length=32)
@@ -248,6 +280,11 @@ class RunSpec(Strict):
             raise ValueError("duplicate volume name or path")
         if set(self.env) & set(self.secret_env):
             raise ValueError("env and secret_env overlap")
+        if self.home is not None and self.home not in paths:
+            raise ValueError("home must be the path of one of the volumes")
+        fpaths = [f.path for f in self.files]
+        if len(set(fpaths)) != len(fpaths):
+            raise ValueError("duplicate file path")
         return self
 
 

@@ -442,6 +442,12 @@ class FakeOrchestrator:
     async def sandbox(self, spec: SandboxSpec) -> SandboxResult:
         return await self._wrap(self.engine.sandbox(spec))  # type: ignore[no-any-return]
 
+    async def volume_usage(self, instance: str, name: str) -> int:
+        return await self._wrap(self.engine.volume_usage(instance, name))  # type: ignore[no-any-return]
+
+    async def clear_volume(self, instance: str, name: str) -> dict[str, Any]:
+        return await self._wrap(self.engine.clear_volume(instance, name))  # type: ignore[no-any-return]
+
 
 if __debug__:  # static check that the fake satisfies the client protocol
     from typing import TYPE_CHECKING
