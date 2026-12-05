@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -178,6 +180,12 @@ class ConnectorFront:
                                      await self.mod.registry.bound_slots(got.id))
                 need = (" It still needs: " + ", ".join(missing) + " (pass them with "
                         "action=configure).") if missing else ""
+                if not missing and self.mod.hub is not None:
+                    # list the copy's tools now, so its first call finds them (the hub
+                    # would do it within seconds anyway)
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(
+                            self.mod.hub.connector_changed(got.connector_id), 90)
                 return ConnectOutcome("done", f"Added '{got.ns}', another copy of "
                                       f"'{inst.ns}' ({got.state}). Its tools are under "
                                       f"upstream=\"{got.ns}\".{need}", service=got.ns)
