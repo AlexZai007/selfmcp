@@ -1,0 +1,49 @@
+# Going public: checklist
+
+Checked on 2026-12-05 against `main` at the time of writing. ✅ verified, ❌ blocker or must-do,
+⚠️ should do, decide or know about.
+
+## Verified
+
+| # | Item | Result |
+|---|---|---|
+| 1 | LICENSE | ✅ `LICENSE` is the full AGPL-3.0 text; README and `pyproject` say AGPL-3.0-only |
+| 2 | Secrets in the full history | ✅ `gitleaks git --log-opts=--all` (8.x), with the repo's `.gitleaks.toml` and with the default rules: 74 commits, ~12.4 MB, **no leaks** |
+| 3 | Personal data in the full history (`git log --all -p -G`, case-insensitive) | ✅ **0 hits** in history and in `HEAD` for: the test-server IP (dotted and dashed), the owner's other company and brand names, the owner's surname (Latin and Cyrillic spellings), first name in Cyrillic, his personal e-mail and login, `icloud.com`, his university. Commit messages: 0 hits |
+| 4 | Other IP addresses in the history | ✅ only public well-known ones: Telegram data-centre ranges, 1.1.1.1 / 8.8.8.8, example.com's address, Anthropic's published range, version-like strings; everything else is in documentation ranges (203.0.113.0/24 etc.) |
+| 5 | E-mail addresses in the history | ✅ only `*.example` test addresses |
+| 6 | Commit metadata | ⚠️ all 78 commits: author `Alexander Zaytsev <…+AlexZai007@users.noreply.github.com>`. The real name becomes public with the repo (as on any GitHub profile); the e-mail is the GitHub no-reply one. Fine unless the owner wants a pseudonym (that would need a history rewrite) |
+| 7 | Tracked secret-looking files (`.env`, `*.pem`, `*.key`, credentials) | ✅ none tracked; no such file was ever deleted from history |
+| 8 | Repository size | ✅ ~20 MB tracked, largest assets are the two demo GIFs (1.4 MB, 2.4 MB) |
+| 9 | Package names on PyPI | ✅ `selfmcp` and `selfmcp-installer` are **free** (404). ❌ but nothing is published (see 12) |
+
+## Blockers and must-dos
+
+| # | Item | State | What to do |
+|---|---|---|---|
+| 10 | **CI on GitHub** | ❌ CI runs on every push now, but **no run is green**: last 13 runs = 8 failed, 5 cancelled. Last run: lint, secrets, image, e2e-install ✅; `integration`, `unit (ubuntu)`, `unit (windows)` ❌. Locally `tests/static/test_no_service_names.py` also fails on a work-in-progress change in `catalog/core.py` | Get `main` green before announcing; a red CI on day one is the first thing HN looks at. Then add a CI badge to the README |
+| 11 | **No tagged release** | ❌ no git tags | Tag `v0.1.0` (even as a pre-release): it starts the 4-month clock for awesome-selfhosted and gives "Watch → Releases" something to notify |
+| 12 | **Nothing on PyPI, no published images** | ❌ the README AI-agents section still says `selfmcp-installer==<X.Y.Z>`; Quick start needs a checkout and two `docker build`s | Publish `selfmcp-core`, `selfmcp-device-helper`, `selfmcp-installer` (PLAN B8, `publish.yml` is written but never run) and the app / vaultd images. Blocks the official MCP Registry, `uvx` install and a good Show HN |
+| 13 | **Discussions are off** | ❌ `.github/ISSUE_TEMPLATE/config.yml` links to Discussions | Enable Discussions (Settings → General → Features), or remove that link |
+| 14 | **Private vulnerability reporting** | ❌ not available on a private repo; `SECURITY.md` points to it | Right after going public: Settings → Security → Private vulnerability reporting → Enable, or `gh api -X PUT repos/AlexZai007/selfmcp/private-vulnerability-reporting` |
+| 15 | `.claude/` (agent worktrees) is untracked but **not ignored** | ⚠️ one `git add -A` away from being committed | Add `.claude/` to `.gitignore` |
+
+## Should do on the day
+
+| # | Item | How |
+|---|---|---|
+| 16 | Description and topics | `gh repo edit` command in [PITCH.md](PITCH.md) |
+| 17 | Social preview | Settings → General → Social preview → upload `docs/assets/social-preview.png` (1280×640; cannot be set through the API) |
+| 18 | Branch protection on `main` | Only available once public (403 now): require CI, no force-push |
+| 19 | Labels | `good first issue`, `help wanted`, `mcp-compat`, `triage` (the templates use `bug`, `enhancement`, `mcp-compat`, `triage`) |
+| 20 | Telemetry endpoint | README says anonymous statistics are on by default; telemetry hosting is still PLAN B8. Make sure a fresh install does not fail or hang when the endpoint does not exist yet, and say in the launch posts that it is opt-out |
+| 21 | Internal docs | `docs/critique-*.md` and `docs/archive/` are internal reviews; they passed the scans and are fine to publish, but they read as raw notes. Keep (shows the process) or move under `docs/archive/` |
+| 22 | Re-run the scans right before flipping visibility | `gitleaks git --redact --log-opts=--all .` and the grep list from row 3 (kept outside the repo) |
+
+## Make it public
+
+```sh
+gh repo edit AlexZai007/selfmcp --visibility public --accept-visibility-change-consequences
+```
+
+Run it only after rows 10-15 are done or consciously accepted. The owner flips it; agents don't.
