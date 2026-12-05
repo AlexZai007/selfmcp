@@ -67,13 +67,17 @@ def _hash(code: str) -> str:
 
 class OwnerBot:
     def __init__(self, *, state: StateStore, tokens: TokenStore, sources: Sources,
-                 approvals: Callable[[], Any], key: bytes, public_url: str,
+                 approvals: Callable[[], Any], key: bytes | Callable[[], bytes],
+                 public_url: str,
                  calllog: Callable[[], Any] = lambda: None, clock: Clock = system_clock,
                  api_base: str = "",
                  api_factory: Callable[[str], BotApi] | None = None) -> None:
         self.store, self.tokens, self.sources = state, tokens, sources
         self._approvals, self._calllog = approvals, calllog
-        self._key = key
+        # bytes, or a loader called on first use: the worker (uid 10002, ADR 0051 #5) cannot
+        # read server.key and never needs it, so nothing reads the key at setup
+        self._key_src = key
+        self._key_bytes: bytes | None = key if isinstance(key, bytes) else None
         self.public_url = public_url.rstrip("/")
         self.clock = clock
         self._api_factory = api_factory or (lambda t: BotApi(t, base=api_base))
@@ -83,6 +87,21 @@ class OwnerBot:
         self._shown: tuple[str, float] | None = None
 
     # ---------------------------------------------------------------- helpers
+    @property
+    def _key(self) -> bytes:
+        if self._key_bytes is None:
+            assert callable(self._key_src)
+            try:
+                self._key_bytes = self._key_src()
+            except (OSError, RuntimeError) as exc:
+                log.error("owner bot: the server key cannot be read (%s); Telegram buttons "
+                          "are off in this process", type(exc).__name__, extra={"fields": {
+                              "event": "owner_bot_key_unreadable",
+                              "error": type(exc).__name__}})
+                raise OwnerBotError("The server key cannot be read by this process, so "
+                                    "Telegram buttons cannot be signed here.") from None
+        return self._key_bytes
+
     def _now(self) -> float:
         return self.clock.now().timestamp()
 

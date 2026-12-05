@@ -119,7 +119,8 @@ def register(ctx: AppContext) -> None:
         else StateStore.for_data_dir(ctx.settings.data_dir),
         tokens=_Tokens(), sources=sources,
         approvals=lambda: getattr(approvals_module(), "service", None),
-        key=key.derive(b"selfmcp/telegram/v1"), public_url=ctx.settings.public_url,
+        # lazy: the worker cannot read server.key (ADR 0051 #5) and never pushes or polls
+        key=lambda: key.derive(b"selfmcp/telegram/v1"), public_url=ctx.settings.public_url,
         calllog=lambda: ctx.services.calllog, clock=ctx.clock, api_base=cfg.api_base)
     ctx.provide("owner_bot", bot)
 
