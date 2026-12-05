@@ -1,6 +1,7 @@
 """Stdio MCP server used by the runner tests (standard library only, like a stranger's code).
 
-Tools: echo, whoami, write_file/read_file, resolve (DNS), connect (raw TCP), http_get
+Tools: accounts (reads ``--config``), echo,
+whoami, write_file/read_file, resolve (DNS), connect (raw TCP), http_get
 (through HTTP(S)_PROXY if set), tunnel (HTTP CONNECT through the proxy, then raw bytes, like
 an IMAP client), emit / secret_update (to the bridge), log, crash.
 """
@@ -59,7 +60,18 @@ def bridge_fast(path, body):
         c.close()
 
 
+def config_path():
+    """``--config <path>``, like a mail MCP that reads its accounts from a file (ADR 0100)."""
+    argv = sys.argv[1:]
+    return argv[argv.index("--config") + 1] if "--config" in argv else None
+
+
 def tool(name, a):
+    if name == "accounts":
+        with open(config_path()) as fh:
+            accounts = json.load(fh)["accounts"]
+        return ", ".join(f"{x['name']}:{'ok' if x.get('password') else 'no password'}"
+                         for x in accounts)
     if name == "echo":
         return a.get("text", "")
     if name == "whoami":

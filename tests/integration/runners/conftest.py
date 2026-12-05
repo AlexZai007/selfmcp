@@ -47,6 +47,16 @@ REGISTRY_HOSTS = ("verdaccio:4873", "pypiserver:8080", "gitsrv:8000")
 OCI_REGISTRY = "localhost:15500"
 
 
+def _sources_hash() -> str:
+    h = hashlib.sha256()
+    for root in (ROOT / "packages/bridge/src", ROOT / "packages/egress-proxy/src",
+                 ROOT / "deploy/images"):
+        for p in sorted(root.rglob("*")):
+            if p.is_file() and "__pycache__" not in p.parts:
+                h.update(str(p.relative_to(ROOT)).encode() + b"\0" + p.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def registries_up() -> bool:
     return subprocess.run(["docker", "network", "inspect", REGISTRIES_NET],
                           capture_output=True).returncode == 0
@@ -111,11 +121,17 @@ def bed() -> Iterator[Bed]:
     sock = docker_socket()
     if not sock or subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
         pytest.skip("Docker is not available")
+    src = _sources_hash()
     for image, (dockerfile, _) in IMAGES.items():
-        have = subprocess.run(["docker", "image", "inspect", image], capture_output=True)
-        if have.returncode != 0 or os.environ.get("SELFMCP_TEST_REBUILD") == "1":
+        have = subprocess.run(["docker", "image", "inspect", "--format",
+                               '{{ index .Config.Labels "selfmcp.test.src" }}', image],
+                              capture_output=True, text=True)
+        if have.returncode != 0 or have.stdout.strip() != src \
+                or os.environ.get("SELFMCP_TEST_REBUILD") == "1":
+            # rebuilt whenever the bridge or the image files changed (a stale bridge in
+            # an old image would test old code)
             sh("docker", "build", "-q", "-f", str(ROOT / "deploy/images" / dockerfile),
-               "-t", image, str(ROOT))
+               "--label", f"selfmcp.test.src={src}", "-t", image, str(ROOT))
     prefix = "selfmcp-t" + secrets.token_hex(3)
     upstream = f"{prefix}-upstream"
     subnet = create_upstream_network(upstream, prefix)
