@@ -18,6 +18,7 @@ MAX_FAILURES = 50
 NEEDS_SETUP = ("needs_config", "auth_required", "authenticating")
 _NS = re.compile(r"^[a-z][a-z0-9_]{0,11}$")
 _DRAFT = re.compile(r"^d_[A-Za-z0-9_-]{1,40}$")
+_keep: set[Any] = set()  # running marketplace imports (a task needs a reference)
 
 
 def diff_rows(diff: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -64,13 +65,59 @@ def add(p: Panel) -> None:
         if q:
             catalog = [c for c in catalog
                        if q in f"{c.id} {c.title} {c.description}".lower()]
+        market = await market_view(rq, q)
         return p.page(rq, "mcp_add.html", status=status, section="mcp",
-                      title_key="connect.title", drafts=drafts, q=q,
+                      title_key="connect.title", drafts=drafts, q=q, market=market,
                       catalog=catalog, results=results, error=error,
                       available=mod is not None and mod.review is not None,
                       no_runtime=mod is not None and mod.registry.runtime_required
                       and not mod.registry.runtime_available,
                       max_chars=p.d.settings.max_paste_chars)
+
+    async def market_view(rq: Rq, q: str) -> dict[str, Any] | None:
+        """The marketplace part of the page (ADR 0101), from the last stored snapshot."""
+        from datetime import datetime
+
+        from selfmcp_server.panel.market import CATEGORIES, view
+
+        m = p.d.market
+        if m is None:
+            return None
+        try:
+            snap = await m.snapshot()
+        except Exception:
+            return None
+        cat = rq.query("cat") if rq.query("cat") in CATEGORIES else ""
+        sort = rq.query("sort") if rq.query("sort") in ("popular", "recent", "stars") \
+            else "popular"
+        try:
+            pages = max(1, min(int(rq.query("n") or 1), 20))
+        except ValueError:
+            pages = 1
+        from selfmcp_server.panel.market import PAGE_SIZE
+
+        out = view(snap, q=q, cat=cat, sort=sort, limit=PAGE_SIZE * pages)
+        try:
+            fetched = datetime.fromisoformat(snap.fetched_at) if snap.fetched_at else None
+        except ValueError:
+            fetched = None
+        failed = sorted(k for k, v in snap.sources.items() if v != "ok")
+        return {**out, "next": pages + 1, "cat": cat, "sort": sort, "cats": CATEGORIES,
+                "fetched": fetched, "failed": failed, "running": m.running,
+                "can_refresh": m.get is not None}
+
+    @p.post("/panel/mcp/add/refresh")
+    async def market_refresh(rq: Rq) -> Response:
+        import asyncio
+
+        m = p.d.market
+        if m is None or m.get is None:
+            return p.go(BACK, "market_off")
+        if not m.running:
+            task = asyncio.get_running_loop().create_task(m.refresh())
+            _keep.add(task)
+            task.add_done_callback(_keep.discard)
+        return p.go(BACK, "market_refreshing")
 
     @p.get("/panel/connect")
     async def connect(rq: Rq) -> Response:

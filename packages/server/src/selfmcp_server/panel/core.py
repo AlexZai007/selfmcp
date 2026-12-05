@@ -79,6 +79,12 @@ SECTION_NAV = {"share": "sharing", "activity": "settings", "devices": "settings"
                "advanced": "settings", "security": "settings", "telegram": "settings"}
 
 
+def _compact(n: Any) -> str:
+    from selfmcp_server.panel.charts import compact
+
+    return compact(n) if isinstance(n, int | float) else ""
+
+
 def nav_state(section: str, here: str) -> dict[str, Any]:
     """Which sidebar item is current, and the tab row of its area (ADR 0099)."""
     item = SECTION_NAV.get(section, section)
@@ -183,7 +189,7 @@ class Panel:
                                lstrip_blocks=True)
         self.env.globals.update(t=self.t, tn=self.tn, label=self.label, v=_value,
                                 dt=_time, nav=NAV, nav_paths=NAV_PATHS,
-                                nav_state=nav_state)
+                                nav_state=nav_state, compact=_compact)
 
     # ---- strings (looked up per call so tests can swap the table)
     def t(self, key: str, /, **values: Any) -> str:

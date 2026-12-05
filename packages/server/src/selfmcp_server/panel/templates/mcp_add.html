@@ -5,18 +5,6 @@
 <h1>{{ t("mcp.add_heading") }}</h1>
 {% if not available %}<p class="warn">{{ t("connect.unavailable") }}</p>{% endif %}
 {% if no_runtime %}<p class="warn">{{ t("connect.no_runtime") }}</p>{% endif %}
-<section class="card">
-<h2>{{ t("connect.paste.heading") }}</h2>
-<p class="muted">{{ t("connect.paste.note") }}</p>
-{% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
-<form method="post" action="/panel/connect/paste">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<label>{{ t("connect.paste.label") }}<textarea name="text" rows="5" maxlength="{{ max_chars }}" spellcheck="false" autocomplete="off" required></textarea></label>
-<label class="check"><input type="checkbox" name="to_server" value="1"> {{ t("connect.paste.to_server") }}</label>
-<button class="primary"{% if not available %} disabled{% endif %}>{{ t("connect.paste.submit") }}</button>
-</form>
-<p class="muted">{{ t("connect.paste.safety") }}</p>
-</section>
 
 {% if results is not none %}
 <section class="card">
@@ -41,23 +29,87 @@
 </section>
 {% endif %}
 
-<section class="card">
-<h2>{{ t("connect.catalog") }}</h2>
-<form method="get" action="/panel/mcp/add" class="row">
-<label class="grow">{{ t("mcp.search") }}<input name="q" value="{{ q }}" maxlength="80" type="search"></label>
-<button>{{ t("mcp.search_go") }}</button>
+{% macro mitem(i, big=false) %}
+<article class="m-item{% if big %} big{% endif %}">
+<span class="m-ic" aria-hidden="true" data-v>{{ (i.title or i.name)[:1]|upper }}</span>
+<div class="m-body">
+<h3><span data-v>{{ i.title }}</span>{% if i.verified %} <span class="mbadge ok">{{ icon("check") }}{{ t("market.verified") }}</span>{% else %} <span class="mbadge">{{ t("market.community") }}</span>{% endif %}</h3>
+<p class="m-desc" data-v>{{ i.description }}</p>
+<p class="m-meta"><span data-v>{{ i.publisher }}</span>
+{% if i.stars is not none %}<span title="{{ t('market.stars') }}">★ <b data-v>{{ compact(i.stars) }}</b></span>{% endif %}
+{% if i.downloads is not none %}<span title="{{ t('market.downloads') }}">↓ <b data-v>{{ compact(i.downloads) }}</b>{{ t("market.per_week") }}</span>{% endif %}
+{% if i.updated %}<span>{{ t("market.updated") }} <time>{{ i.updated }}</time></span>{% endif %}
+<span class="m-kind">{{ label("market_kind", i.kind) }}</span>
+{% if i.needs_key %}<span class="m-key">{{ icon("key") }}{{ t("market.needs_key") }}</span>{% endif %}
+</p>
+</div>
+<form method="post" action="/panel/connect/paste" class="m-add">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="text" value="{{ i.verified or i.paste() }}">
+<button{% if not available %} disabled{% endif %}>{{ icon("plus") }}{{ t("market.add") }}</button>
 </form>
-{% if not catalog %}<p class="muted">{{ t("mcp.search_none") if q else t("connect.catalog_empty") }}</p>{% endif %}
+</article>
+{% endmacro %}
+
+<section class="market" id="market">
+<div class="m-head"><div><h2>{{ t("market.heading") }}</h2>
+<p class="muted">{{ t("market.lead") }}</p></div>
+{% if market and market.can_refresh %}<form method="post" action="/panel/mcp/add/refresh"><input type="hidden" name="csrf" value="{{ csrf }}"><button{% if market.running %} disabled{% endif %}>{{ icon("refresh") }}{{ t("market.refreshing") if market.running else t("market.refresh") }}</button></form>{% endif %}
+</div>
+<form method="get" action="/panel/mcp/add#market" class="m-search" data-autosubmit>
+<span class="search-inline grow">{{ icon("search") }}<input name="q" value="{{ q }}" maxlength="80" type="search" aria-label="{{ t('mcp.search') }}" placeholder="{{ t('market.search') }}"></span>
+{% if market %}<input type="hidden" name="cat" value="{{ market.cat }}">
+<label class="m-sort">{{ t("market.sort") }}<select name="sort">{% for s in ("popular", "stars", "recent") %}<option value="{{ s }}"{% if s == market.sort %} selected{% endif %}>{{ t("market.sort_" ~ s) }}</option>{% endfor %}</select></label>{% endif %}
+<button class="js-hide">{{ t("mcp.search_go") }}</button>
+</form>
+
+{% if catalog %}
+<h3 class="m-row-title">{{ icon("check") }}{{ t("market.verified_row") }} <span class="faint">{{ t("market.verified_note") }}</span></h3>
+<div class="m-grid">
 {% for c in catalog %}
-<article class="catalog-entry">
-<h3 data-v>{{ c.title }}</h3>
-<p class="muted" data-v>{{ c.description }}</p>
-<p class="muted">{% if c.source %}<code>{{ c.source }}</code>{% endif %}{% if c.version %} · <code>{{ c.version }}</code>{% endif %}{% for kind, url in c.links %} · <a href="{{ url }}" rel="noopener noreferrer" target="_blank">{{ t("mcp.link_" + kind) }}</a>{% endfor %}</p>
-<form method="post" action="/panel/connect/paste">
+<article class="m-item big">
+<span class="m-ic ok" aria-hidden="true" data-v>{{ c.title[:1]|upper }}</span>
+<div class="m-body"><h3 data-v>{{ c.title }}</h3>
+<p class="m-desc" data-v>{{ c.description }}</p>
+<p class="m-meta">{% if c.source %}<code>{{ c.source }}</code>{% endif %}{% if c.version %}<code>{{ c.version }}</code>{% endif %}{% for kind, url in c.links %}<a href="{{ url }}" rel="noopener noreferrer" target="_blank">{{ t("mcp.link_" + kind) }}</a>{% endfor %}</p></div>
+<form method="post" action="/panel/connect/paste" class="m-add">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="text" value="{{ c.id }}">
-<button>{{ t("connect.catalog_review") }}</button>
+<button{% if not available %} disabled{% endif %}>{{ icon("plus") }}{{ t("connect.catalog_review") }}</button>
 </form>
 </article>
 {% endfor %}
+</div>
+{% elif q %}<p class="muted">{{ t("mcp.search_none") }}</p>
+{% else %}<p class="muted">{{ t("connect.catalog_empty") }}</p>{% endif %}
+
+{% if market %}
+{% if market.all %}
+{% if market.popular and not q and not market.cat %}
+<h3 class="m-row-title">{{ t("market.popular") }}</h3>
+<div class="m-grid">{% for i in market.popular %}{{ mitem(i, true) }}{% endfor %}</div>
+{% endif %}
+<div class="chips m-cats" role="list">
+<a class="chip" role="listitem" href="/panel/mcp/add?q={{ q|urlencode }}&amp;sort={{ market.sort }}#market"{% if not market.cat %} aria-current="true"{% endif %}>{{ t("market.cat.all") }} <span class="n" data-v>{{ market.all }}</span></a>
+{% for c in market.cats %}{% if market.counts[c] %}<a class="chip" role="listitem" href="/panel/mcp/add?cat={{ c }}&amp;q={{ q|urlencode }}&amp;sort={{ market.sort }}#market"{% if c == market.cat %} aria-current="true"{% endif %}>{{ t("market.cat." ~ c) }} <span class="n" data-v>{{ market.counts[c] }}</span></a>{% endif %}{% endfor %}
+</div>
+<h3 class="m-row-title">{{ t("market.all_heading") }} <span class="faint">{{ tn("market.shown_n", market.total) }}</span></h3>
+{% if not market.rows %}<p class="muted">{{ t("mcp.search_none") }}</p>{% endif %}
+<div class="m-list">{% for i in market.rows %}{{ mitem(i) }}{% endfor %}</div>
+{% if market.total > market.rows|length %}<p class="m-more"><a class="button" href="/panel/mcp/add?q={{ q|urlencode }}&amp;cat={{ market.cat }}&amp;sort={{ market.sort }}&amp;n={{ market.next }}#market">{{ t("market.more") }}</a></p>{% endif %}
+{% endif %}
+<p class="muted small m-foot">{% if market.fetched %}{{ t("market.fetched") }} {{ dt(market.fetched) }}. {% elif market.running %}{{ t("market.first_import") }} {% else %}{{ t("market.none_yet") }} {% endif %}{{ t("market.sources") }}{% if market.failed %} <span class="warn-inline">{{ t("market.failed") }} {{ market.failed|join(", ") }}</span>{% endif %}</p>
+{% endif %}
+</section>
+
+<section class="card" id="paste">
+<h2>{{ t("connect.paste.heading") }}</h2>
+<p class="muted">{{ t("connect.paste.note") }}</p>
+{% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/panel/connect/paste">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("connect.paste.label") }}<textarea name="text" rows="5" maxlength="{{ max_chars }}" spellcheck="false" autocomplete="off" required></textarea></label>
+<label class="check"><input type="checkbox" name="to_server" value="1"> {{ t("connect.paste.to_server") }}</label>
+<button class="primary"{% if not available %} disabled{% endif %}>{{ t("connect.paste.submit") }}</button>
+</form>
+<p class="muted">{{ t("connect.paste.safety") }}</p>
 </section>
 {% endblock %}

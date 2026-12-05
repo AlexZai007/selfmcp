@@ -164,6 +164,8 @@ def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
             cat_dir = default_root() / "connectors"  # the shipped curated entries (M4)
         if cat_dir.is_dir():
             d.catalog = adapters.FileCatalog(cat_dir)
+    if d.market is None:
+        d.market = _market(ctx, d)
     if d.push is None and d.settings.push:
         from selfmcp_server.auth.crypto import ServerKey
 
@@ -175,6 +177,77 @@ def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
 
         attach(d.connectors.notify, d.push)
     return d
+
+
+def _market(ctx: AppContext, d: PanelDeps) -> Any:
+    """The marketplace (ADR 0101): a snapshot in the ``settings`` table, imported by the
+    app over public HTTPS (``SELFMCP_MARKET=0`` turns the import off; the page then shows
+    the curated catalog and the last snapshot, if any)."""
+    import os
+
+    from selfmcp_server.panel.market import Market, MemoryMarketStore, PgMarketStore
+
+    async def curated() -> list[Any]:
+        return list(await d.catalog.entries()) if d.catalog is not None else []
+
+    store: Any = MemoryMarketStore() if ctx.settings.use_fakes else PgMarketStore(
+        lambda: ctx.engine)
+    get = None
+    if os.environ.get("SELFMCP_MARKET", "1") != "0" and not ctx.settings.use_fakes \
+            and ctx.settings.env != "test":
+        import httpx
+
+        from selfmcp_server.panel.market import http_get
+
+        get = http_get(httpx.AsyncClient(),
+                       github_token=os.environ.get("SELFMCP_MARKET_GITHUB_TOKEN") or None)
+    return Market(store, get=get, curated=curated, clock=ctx.clock.now)
+
+
+def _market_loop(ctx: AppContext, d: PanelDeps) -> None:
+    """Hourly check; the import itself runs when the snapshot is a day old (one process
+    at a time: a Postgres advisory lock)."""
+    import asyncio
+    import contextlib
+
+    tasks: list[asyncio.Task[None]] = []
+
+    async def tick() -> None:
+        m = d.market
+        if m is None or m.get is None or not await m.due():
+            return
+        from sqlalchemy import text
+
+        async with ctx.engine.connect() as conn:
+            got = (await conn.execute(text("SELECT pg_try_advisory_lock(:k)"),
+                                      {"k": 0x5E1F_0101})).scalar()
+            if not got:
+                return
+            try:
+                await m.refresh()
+            finally:
+                await conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": 0x5E1F_0101})
+
+    async def loop() -> None:
+        await asyncio.sleep(60)  # let the app settle after a start or an update
+        while True:
+            try:
+                await tick()
+            except Exception:
+                log.warning("marketplace: import failed", exc_info=True)
+            await asyncio.sleep(3600)
+
+    async def startup() -> None:
+        tasks.append(asyncio.get_running_loop().create_task(loop()))
+
+    async def shutdown() -> None:
+        for t in tasks:
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await t
+
+    ctx.on_startup(startup)
+    ctx.on_shutdown(shutdown)
 
 
 def make_register(*, deps: PanelDeps | None = None, settings: PanelSettings | None = None,
@@ -194,6 +267,8 @@ def make_register(*, deps: PanelDeps | None = None, settings: PanelSettings | No
             fill_deps(ctx, d)
 
         ctx.on_startup(late)
+        if not ctx.settings.use_fakes and ctx.settings.env != "test":
+            _market_loop(ctx, d)
 
     return _register
 

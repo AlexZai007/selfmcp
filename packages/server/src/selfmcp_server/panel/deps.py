@@ -133,6 +133,7 @@ class PanelDeps:
     taint: TaintTracker | None = None
     activity: ActivitySource | None = None
     catalog: CatalogSource | None = None
+    market: Any = None  # panel.market.Market: the Add MCP marketplace (ADR 0101)
     push: PushService | None = None
     # ``modules.vault.KeepAwake``: which connection last kept the vault awake (Home)
     vault_awake: Any = None
