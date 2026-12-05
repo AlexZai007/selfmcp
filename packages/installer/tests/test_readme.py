@@ -13,7 +13,11 @@ from typer.testing import CliRunner
 from selfmcp_installer.cli import app
 
 README = Path(__file__).resolve().parents[3] / "README.md"
-TEXT = README.read_text(encoding="utf-8")
+FULL = README.read_text(encoding="utf-8")
+# the section runs from its heading to the next "## " heading (or the end of the file)
+_START = FULL.find("## For AI agents")
+_END = FULL.find("\n## ", _START + 1) if _START >= 0 else -1
+TEXT = FULL[_START:_END if _END >= 0 else None] if _START >= 0 else ""
 BLOCKS = re.findall(r"^([^\n]+):\n```(\w+)\n(.*?)\n```", TEXT, flags=re.M | re.S)
 
 
