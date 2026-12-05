@@ -10,11 +10,9 @@ Interface:
   filled from the app context (auth, connectors, devices, call log, approvals, vault,
   taint) at registration and again at startup. `build_panel(PanelDeps(...))` builds it
   from explicit parts; every dependency is optional and a screen says when one is missing.
-- Screens (ADR 0099, 0101): left sidebar Home (dashboard), Inbox (decisions), MCP (hub
-  with tabs; Add MCP with the marketplace, `market.py`), Vault (password-manager layout),
-  Notes, Skills, Sharing, Settings (left sub-nav: Devices & access, Permissions,
-  Security, Notifications & Telegram, Activity log, Backups, Updates, Advanced;
-  `core.nav_state`). Charts: `charts.py` + `_chart.html`, server-side SVG. MCP list/detail/Add -> Review/Setup (ADR 0096,
+- Screens (ADR 0099, 0101): Home dashboard, Inbox, MCP hub + Add MCP marketplace
+  (`market.py`), Vault, Notes, Skills, Sharing, Settings with a left sub-nav
+  (`core.nav_state`). Charts: `charts.py` + `_chart.html`, server-side SVG. MCP list/detail/Add -> Review/Setup (ADR 0096,
   0098); Devices list and device page with per-device and per-client MCP access
   (`access_ui`, rules in `modules/permissions/access`); Skills read-only. Sign-in
   `/panel/login` = password + authenticator code (unlocks a locked vault with the same
