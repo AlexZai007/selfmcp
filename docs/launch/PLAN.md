@@ -47,14 +47,14 @@ if that slips, do days 1-4 anyway and move Show HN until people can install with
 | Day | Morning | Afternoon / evening (UTC) |
 |---|---|---|
 | **Before day 0** | Fix the CHECKLIST blockers: green CI, tag `v0.1.0`, publish to PyPI + images, enable Discussions | Set description, topics, social preview |
-| **0 (Sat 6 Dec)** | Make public; enable private vulnerability reporting and branch protection | Re-run the scans (CHECKLIST row 22); ask 3-5 people you know to *try* it and file issues (not to star) |
-| **1 (Sun 7 Dec)** | Claim on Glama, check the build; submit to mcpservers.org; comment on mcp.so issue #1 | If the package is published: `mcp-publisher publish` to the official registry |
-| **2 (Mon 8 Dec)** | Fix whatever the first testers hit | Glama badge in README → PR to punkpeye/awesome-mcp-servers |
-| **3 (Tue 9 Dec)** | — | **r/mcp** post, 13:00-15:00; answer comments all evening |
-| **4 (Wed 10 Dec)** | — | **r/ClaudeAI** post, 13:00-15:00 (if karma > 100); X thread with the video at 15:00 |
-| **5 (Thu 11 Dec)** | Comment in the r/selfhosted New Project Megathread | dev.to article; Claude Discord showcase; Anthropic "Submit your build" form |
-| **6 (Fri 12 Dec)** | Habr article to the sandbox (review takes days) | Prepare Show HN: answers to the obvious questions (security, AGPL, telemetry, why not Docker MCP Toolkit) |
-| **7 (Sun 14 Dec)** | **Show HN, 12:00-14:00 UTC**; stay online the whole day | Russian Telegram channels: write to authors with the Habr link once it is live |
+| **0 (Sat 5 Dec)** | Make public; enable private vulnerability reporting and branch protection | Re-run the scans (CHECKLIST row 22); ask 3-5 people you know to *try* it and file issues (not to star) |
+| **1 (Sun 6 Dec)** | Claim on Glama, check the build; submit to mcpservers.org; comment on mcp.so issue #1 | If the package is published: `mcp-publisher publish` to the official registry |
+| **2 (Mon 7 Dec)** | Fix whatever the first testers hit | Glama badge in README → PR to punkpeye/awesome-mcp-servers |
+| **3 (Tue 8 Dec)** | — | **r/mcp** post, 13:00-15:00; answer comments all evening |
+| **4 (Wed 9 Dec)** | — | **r/ClaudeAI** post, 13:00-15:00 (if karma > 100); X thread with the video at 15:00 |
+| **5 (Thu 10 Dec)** | Comment in the r/selfhosted New Project Megathread | dev.to article; Claude Discord showcase; Anthropic "Submit your build" form |
+| **6 (Fri 11 Dec)** | Habr article to the sandbox (review takes days) | Prepare Show HN: answers to the obvious questions (security, AGPL, telemetry, why not Docker MCP Toolkit) |
+| **7-8 (Sun 13 Dec)** | **Show HN, 12:00-14:00 UTC**; stay online the whole day | Russian Telegram channels: write to authors with the Habr link once it is live |
 | Later | Product Hunt after the first real release; awesome-selfhosted ~4 months after `v0.1.0`; r/LocalLLaMA after a local-model test | |
 
 Show HN is deliberately last in the week: by then the first issues from Reddit are fixed, the
