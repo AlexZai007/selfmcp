@@ -252,7 +252,90 @@
     });
   }
 
+  // ---- charts (ADR 0101): a crosshair that snaps to the nearest day and one tooltip
+  // listing every series; arrow keys move it when the chart has focus. The SVG is
+  // complete without this layer; labels go in through textContent only.
+  function charts() {
+    document.querySelectorAll(".chart-box[data-chart]").forEach(function (box) {
+      var data;
+      try { data = JSON.parse(box.dataset.chart); } catch (e) { return; }
+      var svg = box.querySelector("svg.tchart");
+      var tip = box.querySelector(".tip");
+      var cross = svg && svg.querySelector(".cross");
+      var hot = svg ? svg.querySelectorAll(".hot") : [];
+      if (!svg || !tip || !cross || !data.points || !data.points.length) return;
+      var current = -1;
+      function show(i) {
+        var p = data.points[i];
+        if (!p) return;
+        current = i;
+        cross.setAttribute("x1", p.x);
+        cross.setAttribute("x2", p.x);
+        cross.setAttribute("visibility", "visible");
+        hot.forEach(function (c, k) {
+          c.setAttribute("cx", p.x);
+          c.setAttribute("cy", p.y[k]);
+          c.setAttribute("visibility", "visible");
+        });
+        while (tip.firstChild) tip.removeChild(tip.firstChild);
+        var h = document.createElement("div");
+        h.className = "tip-h";
+        h.textContent = p.label;
+        tip.appendChild(h);
+        data.names.forEach(function (name, k) {
+          var r = document.createElement("div");
+          r.className = "tip-r";
+          var key = document.createElement("span");
+          key.className = "key k-" + data.kinds[k];
+          key.textContent = name;
+          var b = document.createElement("b");
+          b.textContent = p.v[k];
+          r.appendChild(b);
+          r.appendChild(key);
+          tip.appendChild(r);
+        });
+        tip.hidden = false;
+        var vb = svg.viewBox.baseVal;
+        var scale = svg.clientWidth / vb.width;
+        var left = p.x * scale + 12;
+        if (left + tip.offsetWidth > box.clientWidth) left = p.x * scale - tip.offsetWidth - 12;
+        tip.style.left = Math.max(0, left) + "px";
+        tip.style.top = "8px";
+      }
+      function hide() {
+        current = -1;
+        tip.hidden = true;
+        cross.setAttribute("visibility", "hidden");
+        hot.forEach(function (c) { c.setAttribute("visibility", "hidden"); });
+      }
+      function nearest(ev) {
+        var pt = svg.createSVGPoint();
+        pt.x = ev.clientX;
+        pt.y = ev.clientY;
+        var ctm = svg.getScreenCTM();
+        if (!ctm) return -1;
+        var x = pt.matrixTransform(ctm.inverse()).x, best = 0, dist = Infinity;
+        data.points.forEach(function (p, i) {
+          var d = Math.abs(p.x - x);
+          if (d < dist) { dist = d; best = i; }
+        });
+        return best;
+      }
+      svg.addEventListener("pointermove", function (ev) { show(nearest(ev)); });
+      svg.addEventListener("pointerleave", hide);
+      svg.addEventListener("blur", hide);
+      svg.addEventListener("keydown", function (ev) {
+        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+        ev.preventDefault();
+        var n = data.points.length;
+        var i = current < 0 ? n - 1 : current + (ev.key === "ArrowLeft" ? -1 : 1);
+        show(Math.max(0, Math.min(n - 1, i)));
+      });
+    });
+  }
+
   function init() {
+    charts();
     uploads();
     autosubmit();
     filters();

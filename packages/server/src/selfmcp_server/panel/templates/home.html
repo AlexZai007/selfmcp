@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_chart.html" import time_chart, bar_list %}
 {% block main %}
-<h1>{{ t("home.heading") }}</h1>
+<div class="row head"><h1>{{ t("home.heading") }}</h1>
+<nav class="seg-links" aria-label="{{ t('home.span') }}">{% for s in spans %}<a href="/panel/?span={{ s }}"{% if s == span %} aria-current="true"{% endif %}>{{ tn("home.days", s) }}</a>{% endfor %}</nav></div>
+
 {% if vault is not none and vault != "unavailable" and vault.state == "locked" %}
 <section class="card unlock-prompt" id="vault-unlock">
 <span class="mcp-icon" aria-hidden="true">{{ icon("vault") }}</span>
@@ -15,61 +18,81 @@
 </section>
 {% endif %}
 
-<div class="two">
-<div>
-<h2 class="sec-h">{{ icon("inbox") }} {{ t("home.waiting") }}</h2>
-<div class="list">
-{% if box.total == 0 %}<div class="empty">{{ icon("check") }} {{ t("home.nothing") }}</div>{% endif %}
+{# what needs the owner: one strip, empty = one calm line #}
+{% if box.total or attention %}
+<section class="needs" aria-label="{{ t('home.waiting') }}">
 {% for key, ic, words in (("drafts", "check", "home.count.drafts"), ("questions", "info", "home.count.questions"), ("updates", "refresh", "home.count.updates"), ("effects", "tool", "home.count.effects"), ("connect", "plus", "home.count.connect"), ("notices", "warn", "home.count.notices")) %}
-{% if box[key] %}<a class="list-row" href="/panel/inbox#{{ key }}"><span class="mcp-icon" aria-hidden="true">{{ icon(ic) }}</span><span class="list-main list-title">{{ tn(words, box[key]|length) }}</span>{{ icon("chevron", "faint") }}</a>{% endif %}
+{% if box[key] %}<a class="need" href="/panel/inbox#{{ key }}">{{ icon(ic) }}<span>{{ tn(words, box[key]|length) }}</span>{{ icon("chevron", "faint") }}</a>{% endif %}
 {% endfor %}
+{% for i in attention %}<a class="need bad" href="/panel/mcp/{{ i.id }}">{{ icon("warn") }}<span><span data-v>{{ i.title }}</span> · {{ label("state", i.state) }}</span>{{ icon("chevron", "faint") }}</a>{% endfor %}
+</section>
+{% else %}
+<p class="calm">{{ icon("check") }} {{ t("home.nothing") }}</p>
+{% endif %}
+
+<div class="kpis">
+<a class="kpi" href="/panel/activity"><span>{{ t("home.kpi.calls") }}</span><b data-v>{{ use.total if use else "–" }}</b>
+{% if use and use.delta is not none %}<small class="{{ 'up' if use.delta >= 0 else 'down' }}">{{ t("home.kpi.delta", n=("+" if use.delta >= 0 else "") ~ use.delta) }}</small>{% elif use %}<small class="faint">{{ tn("home.days", span) }}</small>{% endif %}</a>
+<a class="kpi" href="/panel/activity"><span>{{ t("home.kpi.errors") }}</span><b class="{{ 'err' if use and use.error_rate > 0.05 }}" data-v>{% if use %}{{ (use.error_rate * 100)|round(1) }}%{% else %}–{% endif %}</b>{% if use %}<small class="faint">{{ tn("home.kpi.errors_n", use.errors) }}</small>{% endif %}</a>
+<a class="kpi" href="/panel/activity"><span>{{ t("home.kpi.time") }}</span><b data-v>{% if use %}{{ use.p50_ms }} {{ t("mcp.ms") }}{% else %}–{% endif %}</b>{% if use %}<small class="faint">{{ t("home.kpi.p95", n=use.p95_ms) }}</small>{% endif %}</a>
+<a class="kpi" href="/panel/inbox"><span>{{ t("home.kpi.waiting") }}</span><b class="{{ 'warn' if box.total }}" data-v>{{ box.total }}</b><small class="faint">{{ t("home.kpi.waiting_note") }}</small></a>
 </div>
 
-<h2 class="sec-h">{{ icon("activity") }} {{ t("home.recent") }}</h2>
-<div class="list">
-{% for r in recent %}
-<div class="list-row compact"><span class="dot call-{{ r.status }}">{{ label("call_status", r.status) }}</span><code class="list-main" data-v>{{ r.tool }}</code><span class="faint">{{ dt(r.ts) }}</span></div>
-{% else %}<div class="empty">{{ t("activity.empty") }}</div>{% endfor %}
-</div>
-{% if recent %}<p><a href="/panel/activity">{{ t("home.all_activity") }}</a></p>{% endif %}
-</div>
+<div class="dash">
+<section class="card span2">
+<div class="card-head"><h2>{{ t("home.calls_heading") }}</h2><a href="/panel/activity">{{ t("home.all_activity") }}</a></div>
+{% if use %}{{ time_chart(use.chart, t("home.calls_heading"), t("chart.table")) }}{% else %}<p class="muted">{{ t("activity.unavailable") }}</p>{% endif %}
+</section>
 
-<aside>
 <section class="card">
-<h2>{{ icon("vault") }} {{ t("home.vault") }}</h2>
-{% if vault is none %}
-<p class="muted">{{ t("home.vault_none") }}</p>
-{% elif vault == "unavailable" %}
-<p class="warn">{{ icon("warn") }} {{ t("home.vault_unavailable") }}</p>
-{% elif vault.locked %}
-<p><span class="dot part">{{ label("vault_state", vault.state) }}</span></p>
+<div class="card-head"><h2>{{ t("home.top_mcps") }}</h2><a href="/panel/mcp">{{ t("home.n_mcps", n=n_mcp) }}</a></div>
+{{ bar_list(top, t("home.top_none")) }}
+{% if not n_mcp %}<a class="button" href="/panel/mcp/add">{{ icon("plus") }}{{ t("home.add_mcp") }}</a>{% endif %}
+</section>
+
+<section class="card">
+<div class="card-head"><h2>{{ t("home.errors_heading") }}</h2><a href="/panel/activity">{{ t("home.open_log") }}</a></div>
+{% if not failing %}<p class="muted">{{ icon("check") }} {{ t("home.errors_none") }}</p>{% else %}
+<ul class="mini">
+{% for e in failing %}<li><code>{{ e.tool }}</code><span class="err" data-v>{{ tn("mcp.errors_n", e.errors) }}</span><span class="faint">{{ t("home.of_calls", n=e.calls) }}</span></li>{% endfor %}
+</ul>{% endif %}
+</section>
+
+<section class="card">
+<div class="card-head"><h2>{{ t("home.devices") }}</h2><a href="/panel/devices">{{ t("home.manage") }}</a></div>
+{% if devices is none %}<p class="muted">{{ t("devices.unavailable") }}</p>
+{% elif not devices.rows %}<p class="muted">{{ t("home.devices_none") }}</p>
+{% else %}<p class="muted">{{ t("home.devices_online", n=devices.online, total=devices.total) }}</p>
+<ul class="mini">
+{% for r in devices.rows %}<li><a href="/panel/devices/{{ r.d.id }}" data-v>{{ r.d.name }}</a>{% if r.online %}<span class="dot on">{{ t("home.online") }}</span>{% elif r.last %}<span class="faint">{{ dt(r.last) }}</span>{% else %}<span class="faint">{{ t("home.never") }}</span>{% endif %}</li>{% endfor %}
+</ul>{% endif %}
+</section>
+
+<section class="card">
+<div class="card-head"><h2>{{ t("home.vault") }}</h2><a href="/panel/vault">{{ t("home.open") }}</a></div>
+{% if vault is none %}<p class="muted">{{ t("home.vault_none") }}</p>
+{% elif vault == "unavailable" %}<p class="warn">{{ icon("warn") }} {{ t("home.vault_unavailable") }}</p>
+{% elif vault.locked %}<p><span class="dot part">{{ label("vault_state", vault.state) }}</span></p>
 {% if vault.state == "locked" %}<p><a href="#vault-unlock">{{ t("home.vault_unlock_above") }}</a></p>{% endif %}
 {% else %}
 <p><span class="dot on">{{ label("vault_state", vault.state) }}</span></p>
 {% if vault.relock_at %}<p class="muted">{{ t("home.vault_relock") }} {{ dt(vault.relock_at) }}</p>{% endif %}
 {% if awake %}<p class="muted">{{ t("home.vault_awake") }}</p>
-<ul class="plain" id="vault-awake">
-{% for a in awake %}<li>{{ v(a.label) }} · {{ dt(a.at) }}</li>{% endfor %}
-</ul>{% endif %}
-<form method="post" action="/panel/vault/lock">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<button>{{ icon("vault") }}{{ t("home.vault_lock") }}</button>
-</form>
+<ul class="plain" id="vault-awake">{% for a in awake %}<li>{{ v(a.label) }} · {{ dt(a.at) }}</li>{% endfor %}</ul>{% endif %}
+<form method="post" action="/panel/vault/lock"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ icon("vault") }}{{ t("home.vault_lock") }}</button></form>
 {% endif %}
 </section>
+
 <section class="card">
-<h2>{{ icon("mcp") }} {{ t("home.services") }}</h2>
-{% if not attention %}
-<p><span class="dot on">{{ t("home.services_ok") }}</span></p>
-{% else %}
-<ul class="plain">
-{% for i in attention %}
-<li><a href="/panel/mcp/{{ i.id }}" class="mono" data-v>{{ i.title }}</a><br><span class="dot state-{{ i.state }}">{{ label("state", i.state) }}</span></li>
-{% endfor %}
-</ul>
-{% endif %}
-<a class="button" href="/panel/mcp/add">{{ icon("plus") }}{{ t("home.add_mcp") }}</a>
+<div class="card-head"><h2>{{ t("home.notes") }}</h2><a href="/notes/">{{ t("home.open") }}</a></div>
+{% if notes is none %}<p class="muted">{{ t("home.notes_none") }}</p>{% else %}
+{% if notes.count is not none %}<p class="big" data-v>{{ notes.count }}</p><p class="muted">{{ t("home.notes_count") }}</p>{% endif %}
+{% if notes.recent %}<h3>{{ t("home.notes_recent") }}</h3><ul class="mini">
+{% for c, paths in notes.recent %}<li><a href="/notes/commit/{{ c.sha }}" data-v>{{ (paths[0] if paths else c.message)|truncate(44, true) }}</a><span class="faint">{{ dt(c.at) }}</span></li>{% endfor %}
+</ul>{% endif %}{% endif %}
 </section>
+</div>
+
 {% if push_key %}
 <section class="card">
 <h2>{{ icon("inbox") }} {{ t("home.push") }}</h2>
@@ -78,6 +101,4 @@
 <p id="push-status" role="status" class="muted" hidden></p>
 </section>
 {% endif %}
-</aside>
-</div>
 {% endblock %}

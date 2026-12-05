@@ -80,6 +80,9 @@ class ActivityRow:
     error_code: str | None = None
     draft_id: str | None = None
     note_commit: str | None = None
+    args_hash: str | None = None  # first hex digits of the HMAC, never the arguments
+    args_size: int = 0
+    result_size: int = 0
 
 
 @dataclass(frozen=True)
@@ -160,3 +163,6 @@ class PanelDeps:
     # the skills store (Skills screen)
     access: Any = None
     skills: Any = None
+    # ADR 0101: the owner's notes for the Home dashboard (a callable giving
+    # ``modules.notes_web.owner_ops.OwnerNotes`` or None), set by the notes viewer
+    notes: Any = None

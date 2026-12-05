@@ -15,26 +15,37 @@ OK_STATUSES = ("ok", "pending_confirmation", "running")
 USAGE_DAYS = 30
 
 
-def usage_shape(since: datetime, rows: Sequence[Any]) -> dict[str, Any]:
-    """One MCP's calls (rows with ts, tool, status, error_code, duration_ms) as the detail
-    page shows them (ADR 0096): calls per day, top tools, error rate, average duration,
-    the last errors."""
+def _pct(values: list[int], q: float) -> int:
+    s = sorted(values)
+    return int(s[min(len(s) - 1, int(q * len(s)))]) if s else 0
+
+
+def usage_shape(since: datetime, rows: Sequence[Any], days: int = USAGE_DAYS) -> dict[str, Any]:
+    """Calls (rows with ts, tool, status, error_code, duration_ms, optional upstream) as
+    the dashboards show them (ADR 0096, 0101): calls and errors per day, average time per
+    day, top tools, top MCPs, error rate, p50/p95 time, the last errors."""
     start = since.date()
-    per_day: dict[date, list[int]] = {start + timedelta(days=i): [0, 0]
-                                      for i in range(USAGE_DAYS)}
+    per_day: dict[date, list[int]] = {start + timedelta(days=i): [0, 0, 0]
+                                      for i in range(days)}
     tools: dict[str, list[int]] = {}
+    ups: dict[str, int] = {}
     errors: list[dict[str, Any]] = []
-    total_ms = 0
+    durations: list[int] = []
     for r in sorted(rows, key=lambda r: r.ts, reverse=True):
         bad = r.status not in OK_STATUSES
+        ms = int(r.duration_ms or 0)
         day = per_day.get(r.ts.date())
         if day is not None:
             day[0] += 1
             day[1] += int(bad)
+            day[2] += ms
         t = tools.setdefault(r.tool, [0, 0])
         t[0] += 1
         t[1] += int(bad)
-        total_ms += int(r.duration_ms or 0)
+        up = getattr(r, "upstream", None)
+        if up:
+            ups[up] = ups.get(up, 0) + 1
+        durations.append(ms)
         if bad and len(errors) < 10:
             errors.append({"ts": r.ts, "tool": r.tool, "status": r.status,
                            "error_code": r.error_code})
@@ -42,12 +53,23 @@ def usage_shape(since: datetime, rows: Sequence[Any]) -> dict[str, Any]:
     n_err = sum(v[1] for v in tools.values())
     return {
         "days": [(d, v[0], v[1]) for d, v in sorted(per_day.items())],
+        "latency": [(d, round(v[2] / v[0]) if v[0] else 0)
+                    for d, v in sorted(per_day.items())],
         "total": total, "errors": n_err,
         "error_rate": (n_err / total) if total else 0.0,
-        "avg_ms": round(total_ms / total) if total else 0,
+        "avg_ms": round(sum(durations) / total) if total else 0,
+        "p50_ms": _pct(durations, 0.5), "p95_ms": _pct(durations, 0.95),
         "top_tools": [{"tool": k, "calls": v[0], "errors": v[1]} for k, v in
                       sorted(tools.items(), key=lambda kv: (-kv[1][0], kv[0]))[:10]],
+        "top_upstreams": sorted(ups.items(), key=lambda kv: (-kv[1], kv[0]))[:8],
         "recent_errors": errors}
+
+
+def _hex(b: Any) -> str | None:
+    """The first 12 hex digits of an args hash: enough to tell two calls apart."""
+    if not b:
+        return None
+    return (bytes(b).hex() if not isinstance(b, str) else b)[:12]
 
 
 def owner_totp_secret(svc: Any) -> Any:
@@ -114,15 +136,18 @@ class MemoryActivity:
     def _rows(self) -> list[Any]:
         return [r for r in getattr(self.calllog, "records", []) if r.eval_run_id is None]
 
-    async def recent(self, *, limit: int = 50,
-                     before: datetime | None = None) -> Sequence[ActivityRow]:
-        rows = sorted((r for r in self._rows() if before is None or r.ts < before),
+    async def recent(self, *, limit: int = 50, before: datetime | None = None,
+                     upstreams: Sequence[str] | None = None) -> Sequence[ActivityRow]:
+        rows = sorted((r for r in self._rows() if (before is None or r.ts < before)
+                       and (upstreams is None or r.upstream in upstreams)),
                       key=lambda r: r.ts, reverse=True)[:limit]
         return [ActivityRow(
             ts=r.ts, tool=r.tool, status=r.status, client_family=r.client_family,
             upstream=r.upstream, connection_id=r.client_connection_id, device_id=r.device_id,
             duration_ms=r.duration_ms, error_code=r.error_code, draft_id=r.draft_id,
-            note_commit=r.note_commit) for r in rows]
+            note_commit=r.note_commit, args_hash=_hex(r.args_hash),
+            args_size=int(r.args_size or 0), result_size=int(r.result_size or 0))
+            for r in rows]
 
     async def stats(self, since: datetime) -> ActivityStats:
         rows = [r for r in self._rows() if r.ts >= since]
@@ -159,6 +184,10 @@ class MemoryActivity:
         rows = [r for r in self._rows() if r.ts >= since and r.upstream in upstream_ids]
         return usage_shape(since, rows)
 
+    async def usage(self, since: datetime, days: int) -> dict[str, Any]:
+        """Every call since ``since`` (the Home dashboard, ADR 0101)."""
+        return usage_shape(since, [r for r in self._rows() if r.ts >= since], days)
+
     async def calls_by_upstream(self, since: datetime) -> dict[str, int]:
         out: dict[str, int] = {}
         for r in self._rows():
@@ -173,22 +202,31 @@ class SqlActivity:
     def __init__(self, engine: Callable[[], Any]) -> None:
         self._engine = engine
 
-    async def recent(self, *, limit: int = 50,
-                     before: datetime | None = None) -> Sequence[ActivityRow]:
-        from sqlalchemy import text
+    async def recent(self, *, limit: int = 50, before: datetime | None = None,
+                     upstreams: Sequence[str] | None = None) -> Sequence[ActivityRow]:
+        from sqlalchemy import bindparam, text
 
-        sql = ("SELECT ts, tool, status, client_family, upstream, client_connection_id, "
-               "device_id, duration_ms, error_code, draft_id, note_commit FROM tool_call "
-               "WHERE eval_run_id IS NULL AND ts < :before ORDER BY ts DESC LIMIT :limit")
+        only = " AND upstream IN :ids" if upstreams is not None else ""  # fixed text
+        sql = ("SELECT ts, tool, status, client_family, upstream, client_connection_id, "  # noqa: S608
+               "device_id, duration_ms, error_code, draft_id, note_commit, args_hash, "
+               "args_size, result_size FROM tool_call "
+               f"WHERE eval_run_id IS NULL AND ts < :before{only}"
+               " ORDER BY ts DESC LIMIT :limit")
         params: dict[str, Any] = {
             "limit": int(limit), "before": before or datetime.max.replace(tzinfo=UTC)}
+        stmt = text(sql)
+        if upstreams is not None:
+            stmt = stmt.bindparams(bindparam("ids", expanding=True))
+            params["ids"] = list(upstreams) or [""]
         async with self._engine().connect() as conn:
-            rows = (await conn.execute(text(sql), params)).all()
+            rows = (await conn.execute(stmt, params)).all()
         return [ActivityRow(
             ts=r.ts, tool=r.tool, status=r.status, client_family=r.client_family,
             upstream=r.upstream, connection_id=r.client_connection_id, device_id=r.device_id,
             duration_ms=int(r.duration_ms or 0), error_code=r.error_code, draft_id=r.draft_id,
-            note_commit=r.note_commit) for r in rows]
+            note_commit=r.note_commit, args_hash=_hex(r.args_hash),
+            args_size=int(r.args_size or 0), result_size=int(r.result_size or 0))
+            for r in rows]
 
     async def stats(self, since: datetime) -> ActivityStats:
         from selfmcp_server.calllog.stats import collect
@@ -210,6 +248,16 @@ class SqlActivity:
             rows = (await conn.execute(sql, {"since": since,
                                              "ids": list(upstream_ids) or [""]})).all()
         return usage_shape(since, rows)
+
+    async def usage(self, since: datetime, days: int) -> dict[str, Any]:
+        """Every call since ``since`` (the Home dashboard, ADR 0101)."""
+        from sqlalchemy import text
+
+        sql = text("SELECT ts, tool, status, error_code, duration_ms, upstream FROM tool_call "
+                   "WHERE eval_run_id IS NULL AND ts >= :since ORDER BY ts DESC LIMIT 100000")
+        async with self._engine().connect() as conn:
+            rows = (await conn.execute(sql, {"since": since})).all()
+        return usage_shape(since, rows, days)
 
     async def calls_by_upstream(self, since: datetime) -> dict[str, int]:
         from sqlalchemy import text

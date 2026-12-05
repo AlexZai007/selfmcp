@@ -99,6 +99,8 @@ def _register_viewer(ctx: AppContext, settings: NotesWebSettings) -> None:
     store = PublicLinks(public_links_path(ctx), clock=lambda: panel.d.clock.now()) \
         if settings.public_links else None
     viewer = NotesViewer(panel, owner_notes, public_store=lambda: store)
+    if panel.d.notes is None:
+        panel.d.notes = owner_notes  # the Home dashboard's notes card (ADR 0101)
     ctx.include_router(viewer.mount())
     if store is not None:
         from selfmcp_server.modules.notes_web.public_pages import PublicPages

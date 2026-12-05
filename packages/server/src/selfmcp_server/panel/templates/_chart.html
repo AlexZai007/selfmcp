@@ -1,0 +1,39 @@
+{# Charts (ADR 0101): geometry from panel/charts.py, hover from panel.js. #}
+{% macro time_chart(c, title, table_label) %}
+<figure class="chart-box" data-chart='{{ {"points": c.points, "names": c.names, "kinds": c.kinds}|tojson }}'>
+{% if c.series|length > 1 %}<figcaption class="legend">{% for s in c.series %}<span class="key k-{{ s.kind }}">{{ s.name }}</span>{% endfor %}</figcaption>{% endif %}
+<svg class="tchart" viewBox="0 0 {{ c.w }} {{ c.h }}" role="img" aria-label="{{ title }}" tabindex="0">
+<g class="grid" data-v>{% for g in c.grid %}<line x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ g.y }}" y2="{{ g.y }}"/><text class="ylab" x="{{ c.left - 8 }}" y="{{ g.y + 4 }}">{{ g.label }}</text>{% endfor %}</g>
+<g class="xaxis" data-v>{% for tk in c.xticks %}<text x="{{ tk.x }}" y="{{ c.h - 8 }}">{{ tk.label }}</text>{% endfor %}</g>
+{% for s in c.series|reverse %}{% if s.area %}<path class="area k-{{ s.kind }}" d="{{ s.area }}"/>{% endif %}<path class="line k-{{ s.kind }}" d="{{ s.line }}"/>{% endfor %}
+<line class="cross" x1="0" x2="0" y1="{{ c.top }}" y2="{{ c.base }}" visibility="hidden"/>
+{% for s in c.series %}<circle class="hot k-{{ s.kind }}" r="4" cx="0" cy="0" visibility="hidden"/>{% endfor %}
+<rect class="hit" x="{{ c.left }}" y="0" width="{{ c.right - c.left }}" height="{{ c.h }}"/>
+</svg>
+<div class="tip" hidden></div>
+{% if c.empty %}<p class="chart-empty">{{ t("chart.empty") }}</p>{% endif %}
+<details class="chart-table"><summary>{{ table_label }}</summary>
+<table><thead><tr><th>{{ t("chart.day") }}</th>{% for s in c.series %}<th>{{ s.name }}</th>{% endfor %}</tr></thead>
+<tbody data-v>{% for day, vals in c.rows|reverse %}<tr><td>{{ day }}</td>{% for x in vals %}<td>{{ x }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+</details>
+</figure>
+{% endmacro %}
+
+{% macro bar_list(rows, empty_text) %}
+{% if not rows %}<p class="muted">{{ empty_text }}</p>{% else %}
+<ol class="barlist">
+{% for r in rows %}<li>
+<span class="bl-label">{% if r.href %}<a href="{{ r.href }}" data-v>{{ r.label }}</a>{% else %}<span data-v>{{ r.label }}</span>{% endif %}</span>
+<svg class="bl-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="bl-track" x="0" y="0" width="100" height="10"/><rect class="bl-fill" x="0" y="0" width="{{ r.pct }}" height="10"/></svg>
+<span class="bl-val" data-v>{{ r.text }}</span>
+</li>{% endfor %}
+</ol>
+{% endif %}
+{% endmacro %}
+
+{% macro split_bar(parts, names) %}
+{% if parts %}
+<svg class="split" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="{% for p in parts %}{{ names[p.key] }} {{ p.text }}{% if not loop.last %}, {% endif %}{% endfor %}">{% for p in parts %}<rect class="k-{{ p.kind }}" x="{{ p.x }}" y="0" width="{{ p.w }}" height="8"/>{% endfor %}</svg>
+<p class="legend">{% for p in parts %}<span class="key k-{{ p.kind }}">{{ names[p.key] }} <b data-v>{{ p.text }}</b> <span class="faint" data-v>{{ p.pct }}%</span></span>{% endfor %}</p>
+{% endif %}
+{% endmacro %}

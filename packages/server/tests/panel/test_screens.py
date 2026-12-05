@@ -20,8 +20,13 @@ async def test_home_shows_what_waits_and_the_vault(full: Env) -> None:
     text = (await full.get("/panel/")).text
     for line in ("1 draft to approve", "2 questions from MCPs", "1 MCP update",
                  "1 MCP with tool labels to review", "1 new MCP to review",
-                 "3 notices", "Unlocked", "QzLaptop" if False else "mail_send"):
+                 "3 notices", "Unlocked", "qzsvc_edit", "Tool calls", "Most used MCPs"):
         assert line in text, line
+    # ADR 0101: a real chart (axes, both series, a table view) and online devices
+    assert 'class="tchart"' in text and "data-chart=" in text and "Show as a table" in text
+    assert "1 of 1 active in the last 15 minutes" in text
+    assert ">4<" in text  # four calls in the last 7 days
+    assert "30 days" in (await full.get("/panel/?span=30")).text
     assert "needs settings" in text  # the login fixture waits for its setup
     badge = await full.get("/panel/inbox/badge")
     assert ">9<" in badge.text and "9 items waiting" in badge.text

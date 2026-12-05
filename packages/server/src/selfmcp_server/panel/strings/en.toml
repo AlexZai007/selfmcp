@@ -164,6 +164,51 @@ push = "Notifications in this browser"
 push_note = "Get a notification when a draft waits for approval. A notification only opens this panel; approving still needs your passkey."
 push_enable = "Turn on notifications here"
 push_failed = "Notifications could not be turned on in this browser."
+span = "Period"
+calls_heading = "Tool calls"
+top_mcps = "Most used MCPs"
+n_mcps = "All MCPs ({n})"
+top_none = "No MCP was called in this period."
+errors_heading = "Failing tools"
+open_log = "Activity log"
+errors_none = "No tool failed in this period."
+of_calls = "of {n}"
+devices = "Devices"
+manage = "Manage"
+devices_none = "No device is connected yet."
+devices_online = "{n} of {total} active in the last 15 minutes"
+online = "active now"
+never = "not used yet"
+open = "Open"
+notes = "Notes"
+notes_none = "Notes are not connected to this panel."
+notes_count = "notes"
+notes_recent = "Last changes"
+
+[home.days]
+one = "{n} day"
+other = "{n} days"
+
+[home.kpi.errors_n]
+one = "{n} failed call"
+other = "{n} failed calls"
+
+[home.kpi]
+calls = "Tool calls"
+delta = "{n}% vs the period before"
+errors = "Error rate"
+time = "Typical time"
+p95 = "slowest 5%: {n} ms"
+waiting = "Waiting for you"
+waiting_note = "approvals, questions, notices"
+
+[chart]
+calls = "Calls"
+errors = "Errors"
+empty = "No calls in this period."
+day = "Day"
+table = "Show as a table"
+latency = "Average time"
 
 [home.count.drafts]
 one = "{n} draft to approve"
