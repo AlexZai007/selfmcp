@@ -247,6 +247,10 @@ async def test_resolve_ambiguous_and_none():
     assert r.entry is None and r.how == "none" and 1 <= len(r.candidates) <= 3
     r = await store.resolve("list_page")  # notion list_page: unique native
     assert r.how == "native"
+    # another namespace (a second copy whose tools are not listed yet) is never guessed
+    r = await store.resolve("media2__veo_create")
+    assert r.entry is None and r.how == "none"
+    assert "media__veo_create" in [c.exposed_name for c in r.candidates]
 
 
 # ------------------------------------------------------------------ synonyms packaging

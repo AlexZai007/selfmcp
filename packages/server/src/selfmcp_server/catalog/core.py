@@ -475,7 +475,12 @@ class CatalogBase:
         ranked = sorted(((difflib.SequenceMatcher(None, name.lower(), k).ratio(), k)
                          for k in keys), reverse=True)
         unique = len(ranked) == 1 or (ranked and ranked[1][0] < ranked[0][0] - 0.04)
-        if ranked and ranked[0][0] >= 0.8 and unique:
+        # a typo is repaired inside the namespace the caller named, never into another
+        # one: "mail2__x" must not run "mail__x" of another copy (account) while the new
+        # copy's tools are still being listed (ADR 0100)
+        ns = name.split("__", 1)[0].lower() if "__" in name else None
+        if ranked and ranked[0][0] >= 0.8 and unique and (
+                ns is None or keys[ranked[0][1]].namespace.lower() == ns):
             return Resolution(keys[ranked[0][1]], "fuzzy", [])
         cands = [keys[k] for r, k in ranked[:3] if r >= 0.45]
         if not cands:
