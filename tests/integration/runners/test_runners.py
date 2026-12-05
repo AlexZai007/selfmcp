@@ -239,7 +239,7 @@ async def test_ws_c4_needs_home_dir_fixture(bed: Bed, orch, tmp_path):
     st = await o.ensure(spec)
     await wait_socket(bed, "fx_home1", st.app_token)
     status = mcp_call(bed, "fx_home1", st.app_token, "home_status")
-    assert "/tmp/home" in json.dumps(status), status
+    assert status["home"] == "/data/mcp", status  # the persistent data folder (ADR 0100)
     assert o.status("fx_home1").state == "running"  # it would exit 3 without a writable HOME
     await o.stop("fx_home1")
 

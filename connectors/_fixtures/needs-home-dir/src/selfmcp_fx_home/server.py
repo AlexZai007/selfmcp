@@ -1,4 +1,5 @@
-"""Needs-home-dir fixture (ADR 0020 #9; ARCH §4.7: ``HOME=/tmp/home`` on the tmpfs).
+"""Needs-home-dir fixture (ADR 0020 #9; ARCH §4.7: a writable ``HOME``,
+the data folder ``/data/mcp`` since ADR 0100).
 
 At start it writes ``$HOME/.cache/fx-home/blob`` (``--cache-mb``) and
 ``$HOME/.config/fx-home/settings.json`` and exits non-zero if it cannot, the way many npm
