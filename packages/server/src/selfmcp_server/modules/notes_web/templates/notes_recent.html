@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block main %}
+<link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
+<p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a></p>
+<h1>{{ t("notes_web.recent_title") }}</h1>
+<p class="muted">{{ t("notes_web.help.recent") }}</p>
+{% if not rows %}<p class="muted">{{ t("notes_web.no_history") }}</p>{% endif %}
+<table>
+<tbody>
+{% for c, paths in rows %}
+<tr>
+<td>{{ dt(c.at) }}<br><span class="muted">{{ v(c.author) }}</span></td>
+<td><a href="/notes/commit/{{ c.sha }}">{{ v(c.message) }}</a>
+{% if paths %}<br><span class="muted">{% for pth in paths[:3] %}<code>{{ pth }}</code> {% endfor %}{% if paths | length > 3 %}{{ t("notes_web.and_more", n=paths | length - 3) }}{% endif %}</span>{% endif %}</td>
+<td><form method="post" action="/notes/revert/{{ c.sha }}" class="inline">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button data-confirm="{{ t('notes_web.revert_confirm') }}">{{ t("notes_web.revert_short") }}</button>
+</form></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

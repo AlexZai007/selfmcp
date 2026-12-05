@@ -11,10 +11,11 @@ so case-insensitive filesystems cannot alias a hidden folder.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -25,7 +26,12 @@ from selfmcp_core.contracts.devices import DeviceView
 from selfmcp_server.modules.notes.git import GitError, GitRepo
 from selfmcp_server.modules.notes.index import IndexDoc, NoteIndex, query_words
 from selfmcp_server.modules.notes.paths import PathError, PathValidator, is_visible_name
-from selfmcp_server.modules.notes.permissions import Access, Permissions, PermissionsFile
+from selfmcp_server.modules.notes.permissions import (
+    Access,
+    Permissions,
+    PermissionsFile,
+    path_key,
+)
 from selfmcp_server.modules.notes.settings import NotesSettings
 
 log = logging.getLogger(__name__)
@@ -560,11 +566,18 @@ class NotesService:
                     break
         return {"folder": rel + "/" if rel else "/", "entries": entries, "truncated": truncated}
 
-    async def move(self, ctx: CallContext, src: str, dst: str) -> dict[str, Any]:
+    async def move(self, ctx: CallContext, src: str, dst: str, *,
+                   recursive: bool = False) -> dict[str, Any]:
         p = ctx.principal
         self._check_principal(p, "notes:write")
         perms = await self._ready()
         src_shown = self._norm(src)
+        if self._is_folder(perms, p, src_shown):
+            if not recursive:
+                raise NotesError("is_folder", f"'{src_shown}' is a folder: pass "
+                                 "recursive=true to move it with every note inside "
+                                 "(one commit)")
+            return await self._move_folder(ctx, perms, src_shown, self._norm(dst))
         dst_shown = self._note_path(self._norm(dst))
         self._readable(perms, p, src_shown)
         self._need_write(perms, p, src_shown, "all")
@@ -585,25 +598,27 @@ class NotesService:
                                      lambda: os.replace(d, s))
         return {"from": src_rel, "to": dst_rel, "note_commit": sha}
 
-    async def delete(self, ctx: CallContext, path: str) -> dict[str, Any]:
-        """Delete one note as one git commit, so ``notes_history`` shows it and
-        ``notes_revert`` brings it back (ADR 0095). Needs full write permission on the
-        path, like ``notes_move`` (an append-only folder never loses notes)."""
+    async def delete(self, ctx: CallContext, path: str, *,
+                     recursive: bool = False) -> dict[str, Any]:
+        """Delete one note, or with ``recursive`` a folder and every note inside, as one
+        git commit, so ``notes_history`` shows it and ``notes_revert`` brings it back
+        (ADR 0095, ADR 0097). Needs full write permission on every path, like
+        ``notes_move`` (an append-only folder never loses notes)."""
         p = ctx.principal
         self._check_principal(p, "notes:write")
         perms = await self._ready()
         shown = self._norm(path)
+        if self._is_folder(perms, p, shown):
+            if not recursive:
+                raise NotesError("is_folder", f"'{shown}' is a folder: pass recursive=true "
+                                 "to delete it with every note inside (one commit; "
+                                 "notes_revert brings it all back)")
+            return await self._delete_folder(ctx, perms, shown)
         if not (self.root / self._canon(shown)).exists() \
                 and "." not in PurePosixPath(shown).name:
             shown = self._norm(shown + ".md")
         self._readable(perms, p, shown)
-        try:
-            self._need_write(perms, p, shown, "all")
-        except NotesError as exc:
-            if exc.code != "append_only":
-                raise
-            raise NotesError("append_only", f"'{shown}' is in an append-only folder: notes "
-                             "there cannot be deleted", exc.extra) from None
+        self._need_delete(perms, p, shown)
         async with self.lock:
             rel = self._canon(shown)
             full = self._fs(rel)
@@ -619,6 +634,102 @@ class NotesService:
             sha = await self._commit([rel], ctx, f"notes_delete: {rel} ({_client(ctx)})",
                                      undo)
         return {"path": rel, "note_commit": sha, "deleted": sha is not None}
+
+    # ------------------------------------------------------------ folders (ADR 0097)
+    def _is_folder(self, perms: Permissions, p: Principal, shown: str) -> bool:
+        """True for an existing folder the caller may see. A hidden folder answers False,
+        so the caller then gets the same ``not_found`` as for a missing note."""
+        if not perms.folder_visible(shown, p):
+            return False
+        try:
+            return (self.root / self._canon(shown)).is_dir()
+        except NotesError:
+            return False
+
+    def _need_delete(self, perms: Permissions, p: Principal, shown: str) -> None:
+        try:
+            self._need_write(perms, p, shown, "all")
+        except NotesError as exc:
+            if exc.code != "append_only":
+                raise
+            raise NotesError("append_only", f"'{shown}' is in an append-only folder: notes "
+                             "there cannot be deleted or moved away", exc.extra) from None
+
+    def _check_files(self, perms: Permissions, p: Principal, files: Sequence[str],
+                     shown: str) -> None:
+        for f in files:
+            acc = perms.access(f, p)
+            if acc.write == "append":
+                raise NotesError("append_only", f"'{shown}/' holds notes in an append-only "
+                                 "folder; they cannot be deleted or moved away")
+            if not acc.read or acc.write != "all":
+                raise NotesError("permission_denied", f"'{shown}/' holds notes this "
+                                 "connection may not change; nothing was changed",
+                                 {"writable": perms.writable_prefixes(p)})
+
+    async def _delete_folder(self, ctx: CallContext, perms: Permissions,
+                             shown: str) -> dict[str, Any]:
+        p = ctx.principal
+        if not shown:
+            raise NotesError("invalid_path", "the notes root cannot be deleted")
+        self._need_delete(perms, p, shown)
+        if perms.append_only_at_or_under(shown):
+            raise NotesError("append_only", f"'{shown}/' holds an append-only folder; it "
+                             "cannot be deleted")
+        async with self.lock:
+            rel = self._canon(shown)
+            if not self._fs(rel).is_dir():
+                raise NotesError("not_found", f"folder not found: {shown}")
+            files = await asyncio.to_thread(folder_files, self.root, rel)
+            self._check_files(perms, p, files, shown)
+            snapshot = await asyncio.to_thread(
+                lambda: {f: (self.root / f).read_bytes() for f in files})
+            await asyncio.to_thread(remove_tree, self.root, rel, files)
+            sha = None
+            if files:
+                sha = await self._commit(files, ctx, f"notes_delete: {rel}/ ({len(files)} "
+                                         f"files; {_client(ctx)})",
+                                         lambda: restore_files(self.root, snapshot))
+        return {"path": rel + "/", "folder": True, "files": len(files), "note_commit": sha,
+                "deleted": True}
+
+    async def _move_folder(self, ctx: CallContext, perms: Permissions, src_shown: str,
+                           dst_shown: str) -> dict[str, Any]:
+        p = ctx.principal
+        if not src_shown:
+            raise NotesError("invalid_path", "the notes root cannot be moved")
+        self._need_delete(perms, p, src_shown)
+        self._need_write(perms, p, dst_shown, "all")
+        if perms.append_only_at_or_under(src_shown):
+            raise NotesError("append_only", f"'{src_shown}/' holds an append-only folder; "
+                             "it cannot be moved")
+        async with self.lock:
+            src_rel, dst_rel = self._canon(src_shown), self._canon(dst_shown)
+            s, d = self._fs(src_rel), self._fs(dst_rel)
+            if not s.is_dir():
+                raise NotesError("not_found", f"folder not found: {src_shown}")
+            if is_inside(dst_rel, src_rel):
+                raise NotesError("invalid_argument", "a folder cannot move into itself")
+            if d.exists():
+                raise NotesError("already_exists", f"'{dst_rel}' already exists")
+            files = await asyncio.to_thread(folder_files, self.root, src_rel)
+            self._check_files(perms, p, files, src_shown)
+            moved = [(f, dst_rel + f[len(src_rel):]) for f in files]
+            for _, new in moved:
+                acc = perms.access(new, p)
+                if not acc.read or acc.write != "all":
+                    raise NotesError("permission_denied", f"no write permission for "
+                                     f"'{new}'", {"writable": perms.writable_prefixes(p)})
+            d.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(s, d)
+            sha = None
+            if files:
+                sha = await self._commit([*files, *(n for _, n in moved)], ctx,
+                                         f"notes_move: {src_rel}/ -> {dst_rel}/ "
+                                         f"({len(files)} files; {_client(ctx)})",
+                                         lambda: os.replace(d, s))
+        return {"from": src_rel + "/", "to": dst_rel + "/", "folder": True,
+                "files": len(files), "moved": [list(m) for m in moved], "note_commit": sha}
 
     async def history(self, principal: Principal, path: str, *,
                       limit: int = 20) -> dict[str, Any]:
@@ -690,6 +801,49 @@ class NotesService:
                 await self._index_changes(paths)
         return {"reverted": full_sha, "paths": paths, "note_commit": new,
                 "changed": new is not None}
+
+
+FOLDER_MAX_FILES = 5000
+
+
+def is_inside(path: str, folder: str) -> bool:
+    """``path`` is ``folder`` or below it (case- and Unicode-form-insensitive)."""
+    p, f = path_key(path), path_key(folder)
+    return p == f or p.startswith(f + "/")
+
+
+def folder_files(root: Path, rel: str) -> list[str]:
+    """Every file under ``root/rel`` as notes-relative paths; refuses hidden names and
+    links (``NotesError``) and more than ``FOLDER_MAX_FILES`` files."""
+    out: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root / rel, followlinks=False):
+        for name in (*dirnames, *filenames):
+            if not is_visible_name(name) or os.path.islink(os.path.join(dirpath, name)):
+                raise NotesError("unsupported_content", f"'{rel}/' holds hidden or linked "
+                                 "files; change it through the git remote")
+        out.extend((Path(dirpath) / n).relative_to(root).as_posix() for n in filenames)
+        if len(out) > FOLDER_MAX_FILES:
+            raise NotesError("too_large", f"'{rel}/' holds more than {FOLDER_MAX_FILES} "
+                             "files; move or delete smaller parts")
+    return sorted(out)
+
+
+def remove_tree(root: Path, rel: str, files: list[str]) -> None:
+    """Unlink ``files``, then the folders under ``rel`` left empty (deepest first)."""
+    for f in files:
+        (root / f).unlink(missing_ok=True)
+    walk = sorted((w[0] for w in os.walk(root / rel, followlinks=False)), key=len,
+                  reverse=True)
+    for dirpath in walk:
+        with contextlib.suppress(OSError):  # not empty: something else lives there
+            os.rmdir(dirpath)
+
+
+def restore_files(root: Path, snapshot: dict[str, bytes]) -> None:
+    for f, data in snapshot.items():
+        full = root / f
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_bytes(data)
 
 
 def _snippet(text: str, words: list[str], width: int = 240) -> str:

@@ -32,6 +32,9 @@ class NotesWebSettings(BaseSettings):
     viewer: bool = True
     git_remote: bool = True
     git_timeout_s: float = 300.0
+    # ADR 0097: public read-only links. On = the owner MAY make one in the panel; no link
+    # exists until then. Off = no /p/ page and no way to make one.
+    public_links: bool = True
 
 
 def notes_service(ctx: AppContext) -> NotesService | None:
@@ -48,7 +51,7 @@ def push_log_path(ctx: AppContext) -> Any:
 def register(ctx: AppContext) -> None:
     settings = NotesWebSettings()
     if settings.viewer:
-        _register_viewer(ctx)
+        _register_viewer(ctx, settings)
     if settings.git_remote:
         _register_git(ctx, settings)
         from selfmcp_server.modules.notes_web.cli import build_cli
@@ -56,7 +59,11 @@ def register(ctx: AppContext) -> None:
         ctx.add_cli(build_cli(ctx), "notes-git")
 
 
-def _register_viewer(ctx: AppContext) -> None:
+def public_links_path(ctx: AppContext) -> Any:
+    return ctx.settings.data_dir / "notes-public" / "links.json"
+
+
+def _register_viewer(ctx: AppContext, settings: NotesWebSettings) -> None:
     try:
         from selfmcp_server.panel import get_panel
 
@@ -65,9 +72,18 @@ def _register_viewer(ctx: AppContext) -> None:
         log.warning("notes viewer needs the panel module; /notes/* not mounted")
         return
     from selfmcp_server.modules.notes_web.owner_ops import OwnerNotes
+    from selfmcp_server.modules.notes_web.public import PublicLinks
     from selfmcp_server.modules.notes_web.viewer import NotesViewer
 
     cache: dict[str, OwnerNotes] = {}
+
+    async def carry(moved: list[tuple[str, str]]) -> None:
+        """A panel move keeps the guest mark of a note (M7 provenance, G18)."""
+        prov = panel.d.provenance
+        if prov is None:
+            return
+        for src, dst in moved:
+            await prov.carry(src, dst)
 
     def owner_notes() -> OwnerNotes | None:
         svc = notes_service(ctx)
@@ -76,10 +92,19 @@ def _register_viewer(ctx: AppContext) -> None:
         if "x" not in cache or cache["x"].s is not svc:
             from selfmcp_server.modules.notes_web.push_log import PushLog
 
-            cache["x"] = OwnerNotes(svc, push_log=PushLog(push_log_path(ctx)))
+            cache["x"] = OwnerNotes(svc, push_log=PushLog(push_log_path(ctx)),
+                                    on_moved=carry)
         return cache["x"]
 
-    ctx.include_router(NotesViewer(panel, owner_notes).mount())
+    store = PublicLinks(public_links_path(ctx), clock=lambda: panel.d.clock.now()) \
+        if settings.public_links else None
+    viewer = NotesViewer(panel, owner_notes, public_store=lambda: store)
+    ctx.include_router(viewer.mount())
+    if store is not None:
+        from selfmcp_server.modules.notes_web.public_pages import PublicPages
+
+        ctx.include_router(PublicPages(lambda: store, owner_notes, viewer.env,
+                                       panel.client_ip).mount())
 
 
 def _register_git(ctx: AppContext, settings: NotesWebSettings) -> None:

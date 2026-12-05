@@ -9,6 +9,7 @@ links; links keep only http(s), mailto and relative targets.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
 from urllib.parse import quote
@@ -20,6 +21,7 @@ VIEW_PREFIX = "/notes/view/"
 _WIKI = re.compile(r"(?<!!)\[\[([^\[\]\n|#]{1,300})(?:#[^\[\]\n|]{0,200})?"
                    r"(?:\|([^\[\]\n]{1,300}))?\]\]")
 _FENCE = re.compile(r"^(```|~~~).*?^\1", re.S | re.M)
+_DEAD_LINK = re.compile(r'<a(?: (?!href=)[a-z]+="[^"]*")*>(.*?)</a>', re.S)
 _FM = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 TAGS = {"p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "s", "del",
         "code", "pre", "blockquote", "ul", "ol", "li", "a", "table", "thead", "tbody", "tr",
@@ -75,13 +77,34 @@ def _filter_attr(tag: str, attr: str, value: str) -> str | None:
     return value
 
 
-def render(text: str) -> str:
-    """Sanitized HTML of a note body (front matter is shown separately)."""
+def render(text: str, *, rewrite: Callable[[str], str | None] | None = None) -> str:
+    """Sanitized HTML of a note body (front matter is shown separately).
+
+    ``rewrite`` (public pages, ADR 0097) gets every link target that is not http(s),
+    mailto or ``#``: a wikilink arrives as ``/notes/view/<path>``, a Markdown link as
+    written. It returns the new target, or None to show the link as plain text. With
+    ``rewrite`` set, images are dropped (a public page loads nothing from anywhere)."""
     _, body = split_front_matter(text)
     html = _md().render(_wikilinks_outside_code(body))
-    return nh3.clean(html, tags=TAGS, attributes=ATTRS, attribute_filter=_filter_attr,
-                     url_schemes={"http", "https", "mailto"}, link_rel="noopener noreferrer",
-                     strip_comments=True)
+    if rewrite is None:
+        return nh3.clean(html, tags=TAGS, attributes=ATTRS, attribute_filter=_filter_attr,
+                         url_schemes={"http", "https", "mailto"},
+                         link_rel="noopener noreferrer", strip_comments=True)
+
+    def public_filter(tag: str, attr: str, value: str) -> str | None:
+        kept = _filter_attr(tag, attr, value)
+        if attr != "href" or kept is None:
+            return kept
+        low = kept.lower()
+        if low.startswith(("http://", "https://", "mailto:", "#")):
+            return kept
+        return rewrite(kept)
+
+    clean = nh3.clean(html, tags=TAGS - {"img"}, attributes=ATTRS,
+                      attribute_filter=public_filter, url_schemes={"http", "https", "mailto"},
+                      link_rel="noopener noreferrer nofollow", strip_comments=True)
+    # a link whose target was dropped is plain text (the link text is already sanitized)
+    return _DEAD_LINK.sub(r'<span class="unshared">\1</span>', clean)
 
 
 def links_of(text: str) -> set[str]:

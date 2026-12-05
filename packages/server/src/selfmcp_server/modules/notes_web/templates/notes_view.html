@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
 <p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a>{% for c in crumbs %} / <a href="/notes/tree/{{ c.href }}">{{ v(c.name) }}</a>{% endfor %}</p>
 <h1>{{ v(note.path) }}</h1>
-<p><a href="/notes/edit/{{ note.path | urlencode }}">{{ t("notes_web.edit") }}</a> · <a href="/notes/history/{{ note.path | urlencode }}">{{ t("notes_web.history") }}</a></p>
+<p><a href="/notes/edit/{{ note.path | urlencode }}">{{ t("notes_web.edit") }}</a> · <a href="/notes/history/{{ note.path | urlencode }}">{{ t("notes_web.history") }}</a> · <a href="/notes/item/{{ note.path | urlencode }}">{{ t("notes_web.manage") }}</a></p>
 <form method="post" action="/notes/delete/{{ note.path | urlencode }}" class="row">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button data-confirm="{{ t('notes_web.delete_confirm') }}">{{ t("notes_web.delete") }}</button>

@@ -6,7 +6,8 @@ builtin tools. Every write = one commit, author `"<client label> via SelfMCP"` (
 Interface:
 - `register(ctx)` adds `NotesProvider` (namespace `notes`, `kind="builtin"`): `notes_search`,
   `notes_read`, `notes_list`, `notes_history` (read); `notes_write` (create/replace/append/
-  patch), `notes_move`, `notes_delete`, `notes_revert` (write). Write results carry
+  patch), `notes_move`, `notes_delete` (a folder with `recursive: true`, ADR 0097),
+  `notes_revert` (write). Write results carry
   `structured["note_commit"]` (the dispatcher copies it to `CallOutcome.note_commit`);
   errors are `isError` with `structured["error"]` = stable code.
 - `PathValidator` (`paths.py`): rejects `..`, absolute, dot components (`.git`, `.selfmcp`),

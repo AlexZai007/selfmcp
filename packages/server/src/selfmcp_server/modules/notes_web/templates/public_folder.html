@@ -1,0 +1,7 @@
+{% extends "public_base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+<h1>{{ title }}</h1>
+{% if not items %}<p>{{ t("public_page.empty") }}</p>{% endif %}
+<ul class="files">{% for i in items %}<li><a href="{{ i.href }}">{{ i.name }}</a></li>{% endfor %}</ul>
+{% endblock %}
