@@ -6,6 +6,8 @@ title = "selfmcp"
 useDefault = true
 
 [allowlist]
+# cd82c32: a README line "Key: ..." (prose, not a secret), rewritten in 9521f3a
+commits = ["cd82c3212beb2224e9291f8d7abe29bce26efe4e"]
 description = "Lockfiles and vendored third-party SQL"
 paths = [
   '''uv\.lock$''',
