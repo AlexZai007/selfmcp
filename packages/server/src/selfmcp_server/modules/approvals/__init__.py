@@ -39,9 +39,11 @@ from selfmcp_server.modules.approvals.store import (
     SqlApprovalStore,
 )
 from selfmcp_server.modules.approvals.subjects import (
+    ConnectorRemove,
     DeviceRegister,
     DraftSubject,
     InstallSubject,
+    NotesDelete,
     NotifyEnable,
     RequestSubject,
     SubjectRegistry,
@@ -205,12 +207,28 @@ def make_register(*, settings: ApprovalsSettings | None = None,
         subjects.add(DraftSubject(outbox, the_clock))
         subjects.add(InstallSubject(lambda: getattr(connectors(), "review", None)))
         subjects.add(UpdateSubject(lambda: getattr(connectors(), "registry", None)))
+        requests.handle("connector.remove", ConnectorRemove(
+            lambda: getattr(connectors(), "registry", None)))
+        mod = connectors()
+        if mod is not None:  # the model's connect(action="remove") files requests here
+            mod.owner_requests = requests
+        from selfmcp_server.modules.notes.provider import find_notes_provider
+
+        notes = find_notes_provider(ctx.services.builtin_providers)
+        if notes is not None:  # notes_delete when the owner set it to "ask"
+            requests.handle("notes.delete", NotesDelete(notes.service))
+            notes.owner_requests = lambda: requests
         try:  # vault_reveal / vault_totp requests (r_...), decided on this page
             from selfmcp_server.modules.vault import get as vault_module
+            from selfmcp_server.modules.vault.service import VaultDelete, VaultEdit
 
             vm = vault_module(ctx)
             if vm is not None:
                 subjects.add(vm.subject)
+                svc = vm.service
+                requests.handle("vault.edit", VaultEdit(lambda: svc))
+                requests.handle("vault.delete", VaultDelete(lambda: svc))
+                svc.owner_requests = lambda: requests
         except ImportError:
             pass
 

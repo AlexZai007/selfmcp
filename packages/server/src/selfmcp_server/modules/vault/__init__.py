@@ -61,6 +61,7 @@ def build(ctx: AppContext, settings: VaultSettings | None = None,
             return None
     service = VaultService(client, settings=vs, clock=ctx.clock,
                            public_url=ctx.settings.public_url)
+    service.permissions = lambda: getattr(ctx.services, "permissions", None)  # ADR 0096
     return VaultModule(client, VaultSecrets(client), service, VaultProvider(service),
                        RevealSubject(service))
 

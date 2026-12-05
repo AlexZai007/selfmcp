@@ -26,7 +26,10 @@ def build_service(ctx: AppContext, settings: NotesSettings | None = None) -> Not
 
 def register(ctx: AppContext) -> None:
     service = build_service(ctx)
-    ctx.add_builtin_provider(NotesProvider(service))
+    provider = NotesProvider(service)
+    provider.public_url = ctx.settings.public_url
+    provider.permissions = lambda: getattr(ctx.services, "permissions", None)  # ADR 0096
+    ctx.add_builtin_provider(provider)
     ctx.on_startup(service.start)
 
     from selfmcp_server.modules.notes.cli import build_cli

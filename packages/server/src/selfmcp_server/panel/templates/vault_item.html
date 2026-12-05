@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block main %}
+<p><a href="/panel/vault">{{ t("common.back") }}</a></p>
+<h1><span data-v>{{ m.title }}</span> <span class="tag">{{ label("item_type", m.type) }}</span></h1>
+{% if st is not none and st != "unavailable" and st.locked %}<p class="warn">{{ t("vault.locked_note") }} <a href="/panel/vault">{{ t("home.vault_unlock") }}</a></p>{% endif %}
+{% if value %}
+<section class="card shown">
+<p class="muted">{{ t("vault.shown_once") }} <code>{{ value[0] }}</code></p>
+<pre id="shown-value" data-v>{{ value[1] }}</pre>
+<button type="button" data-copy="shown-value" data-ok="{{ t('vault.copied') }}">{{ t("vault.copy") }}</button>
+</section>
+{% endif %}
+
+<section class="card">
+<h2>{{ t("vault.fields") }}</h2>
+<dl>
+<dt>{{ t("vault.col_used_by") }}</dt><dd>{% for u in m.bound_upstreams %}<a href="/panel/mcp/{{ u }}"><code>{{ u }}</code></a>{% if not loop.last %}, {% endif %}{% else %}{{ t("vault.used_by_none") }}{% endfor %}</dd>
+<dt>{{ t("vault.tags") }}</dt><dd>{% for tg in m.tags %}<span class="tag" data-v>{{ tg }}</span> {% else %}-{% endfor %}</dd>
+<dt>{{ t("vault.col_updated") }}</dt><dd>{{ dt(m.updated_at) }}</dd>
+</dl>
+<table>
+<tbody>
+{% for f in m.fields %}<tr><td><code>{{ f }}</code></td><td>{{ t("vault.hidden") }}</td><td>
+<form method="post" action="/panel/vault/{{ m.id }}/show" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="field" value="{{ f }}"><button>{{ t("vault.show") }}</button></form>
+</td></tr>{% endfor %}
+{% if m.type == "totp" %}<tr><td>{{ t("vault.totp_code") }}</td><td></td><td><form method="post" action="/panel/vault/{{ m.id }}/show" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="field" value="#totp"><button>{{ t("vault.show_code") }}</button></form></td></tr>{% endif %}
+</tbody>
+</table>
+<p class="muted">{{ t("vault.show_note") }}</p>
+</section>
+
+{% if editable %}
+<section class="card">
+<h2>{{ t("vault.edit_heading") }}</h2>
+<form method="post" action="/panel/vault/{{ m.id }}/edit">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("vault.col_name") }}<input name="title" maxlength="300" value="{{ m.title }}"></label>
+<label>{{ t("vault.tags") }}<input name="tags" maxlength="400" value="{{ m.tags|join(', ') }}"></label>
+<p class="muted">{{ t("vault.edit_note") }}</p>
+{% for i in rows %}
+<div class="row">
+<label class="grow">{{ t("vault.field_name") }}<input name="name{{ i }}" maxlength="64" autocomplete="off"{% if loop.index0 < m.fields|length %} value="{{ m.fields[loop.index0] }}"{% endif %}></label>
+<label class="grow">{{ t("vault.field_value") }}<input name="value{{ i }}" type="password" autocomplete="new-password"></label>
+</div>
+{% endfor %}
+{% if m.fields %}<p>{{ t("vault.remove_fields") }}</p>{% for f in m.fields %}<label class="check"><input type="checkbox" name="remove.{{ f }}" value="1"> <code>{{ f }}</code></label>{% endfor %}{% endif %}
+<button class="primary">{{ t("vault.save") }}</button>
+</form>
+</section>
+{% else %}
+<p class="muted">{{ t("vault.read_only") }}</p>
+{% endif %}
+
+<section class="card">
+<form method="post" action="/panel/vault/{{ m.id }}/delete">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="danger">{{ t("vault.delete") }}</button>
+</form>
+<p class="muted">{{ t("vault.delete_note") }}</p>
+</section>
+{% endblock %}

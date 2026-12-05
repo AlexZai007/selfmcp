@@ -36,10 +36,7 @@ async def test_package_paste_is_refused_without_a_runtime(tmp_path: Path, key: S
     assert "remote URL MCPs still work" in out.message
     review = front.mod.review
     assert review is not None
-    (d,) = await review.drafts.all()
-    assert d.outcome == "no_runtime"  # never an approvable draft
-    with pytest.raises(NoRuntime):
-        await review.approve(d.id)
+    assert await review.drafts.all() == []  # never an approvable draft (ADR 0096)
     # owner channel (panel paste) gets the same outcome
     (owner_d,) = await review.paste(NPX, channel="owner")
     assert owner_d.outcome == "no_runtime"

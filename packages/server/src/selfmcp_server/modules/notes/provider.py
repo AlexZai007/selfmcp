@@ -104,6 +104,10 @@ class NotesProvider:
 
     def __init__(self, service: NotesService) -> None:
         self.service = service
+        # ADR 0096: owner permissions and the approvals module's ``RequestSubject``
+        self.public_url = ""
+        self.permissions: Callable[[], Any] = lambda: None
+        self.owner_requests: Callable[[], Any] = lambda: None
         self._callbacks: list[ToolsChangedCallback] = []
         self._handlers: dict[str, Handler] = {
             "notes_search": self._search, "notes_read": self._read,
@@ -155,7 +159,18 @@ class NotesProvider:
         return await self.service.move(ctx, _str(a, "from"), _str(a, "to"))
 
     async def _delete(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
-        return await self.service.delete(ctx, _str(a, "path"))
+        from selfmcp_server.modules.permissions import allows
+
+        path = _str(a, "path")
+        reqs = self.owner_requests()
+        if ctx.principal.is_owner and reqs is not None \
+                and not allows(self.permissions(), ctx.principal, "notes.delete"):
+            # the owner set deletes to "ask" (ADR 0096): nothing is deleted until approved
+            req = reqs.create("notes.delete", {"path": path, "ctx": ctx,
+                                               "client": ctx.principal.client_label})
+            return {"status": "pending_approval", "path": path, "request_id": req.id,
+                    "approve_url": f"{self.public_url.rstrip('/')}/i/{req.id}"}
+        return await self.service.delete(ctx, path)
 
     async def _history(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         return await self.service.history(ctx.principal, _str(a, "path"),
@@ -230,6 +245,9 @@ def _render(name: str, d: dict[str, Any]) -> str:
         return f"Saved {d['path']} (commit {d['note_commit'][:12]})."
     if name == "notes_move":
         return f"Moved {d['from']} -> {d['to']} (commit {d['note_commit'][:12]})."
+    if name == "notes_delete" and d.get("status") == "pending_approval":
+        return (f"NOT DELETED YET: the owner must approve. Tell the owner: \"Approve here: "
+                f"{d['approve_url']}\".")
     if name == "notes_delete":
         return (f"Deleted {d['path']} (commit {d['note_commit'][:12]}; notes_revert with "
                 "this commit brings it back).")

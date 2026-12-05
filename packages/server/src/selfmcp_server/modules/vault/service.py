@@ -85,6 +85,68 @@ class VaultService:
         base = public_url.rstrip("/")
         self._approve_url = approve_url or (lambda rid: f"{base}/i/{rid}")
         self.requests: dict[str, RevealRequest] = {}
+        # ADR 0096, set at registration: the owner's permission settings
+        # (``modules.permissions.Permissions``) and the approvals module's
+        # ``RequestSubject`` for owner-approved changes filed by a tool
+        self.permissions: Callable[[], Any] = lambda: None
+        self.owner_requests: Callable[[], Any] = lambda: None
+
+    def allowed(self, principal: Principal, key: str) -> bool:
+        from selfmcp_server.modules.permissions import allows
+
+        return allows(self.permissions(), principal, key)
+
+    def file_request(self, action: str, params: dict[str, Any]) -> tuple[str, str]:
+        """An owner approval request (``/i/a_...``) for a change the policy says to ask
+        about. Returns (request id, approve URL)."""
+        reqs = self.owner_requests()
+        if reqs is None:
+            raise VaultToolError("not_available", "approvals are not available on this "
+                                 "server, so this change cannot be asked for")
+        req = reqs.create(action, params)
+        return req.id, self._approve_url(req.id)
+
+    async def reveal_now(self, principal: Principal, action: RevealAction, item: str,
+                         field_name: str | None) -> dict[str, Any] | None:
+        """Full access (ADR 0096): the value straight away, or None when vaultd still
+        wants a per-value approval (``reveal_open`` off). A locked vault raises."""
+        self._owner(principal)
+        if not self.allowed(principal, "vault.reveal"):
+            return None
+        meta = await self._meta(item)
+        st = await self.client.status()
+        if meta.cls == "personal" and st.locked:
+            raise VaultToolError("vault_locked", LOCKED_TEXT)
+        if not getattr(st, "reveal_open", False):
+            return None
+        req = RevealRequest(id="direct", action=action, item=item, field=field_name,
+                            item_title=meta.title, connection_id=principal.connection_id,
+                            client_label=principal.client_label, created_at=self.clock.now(),
+                            expires_at=self.clock.now())
+        try:
+            return await self._decrypt(req, None)
+        except ApprovalError:
+            return None
+
+    async def meta(self, item: str) -> VaultItemMeta:
+        return await self._meta(item)
+
+    async def update(self, item: str, *, title: str | None = None,
+                     fields: dict[str, str] | None = None, tags: list[str] | None = None,
+                     remove_fields: list[str] | None = None) -> VaultItemMeta:
+        """Change an item now (the caller checked the owner and the policy or an
+        approval). ``fields`` are merged into the item; ``remove_fields`` go."""
+        for v in (fields or {}).values():
+            self.scrubber.add_secret(v)
+        m = await self._meta(item)
+        return await self.client.update_item(item, m.version, title=title, tags=tags,
+                                             fields=fields or None, merge=True,
+                                             remove_fields=remove_fields or ())
+
+    async def trash(self, item: str) -> VaultItemMeta:
+        m = await self._meta(item)
+        await self.client.trash_item(item)
+        return m
 
     # ---- helpers
     @staticmethod
@@ -215,7 +277,8 @@ class VaultService:
         req.pickup_until = self.clock.now() + timedelta(seconds=self.settings.pickup_ttl_s)
         return req
 
-    async def _decrypt(self, req: RevealRequest, token: ApprovalToken) -> dict[str, Any]:
+    async def _decrypt(self, req: RevealRequest,
+                       token: ApprovalToken | None) -> dict[str, Any]:
         if req.action == "vault.totp":
             code = await self.client.totp_code(req.item, token)
             return {"kind": "totp", "code": code.code,
@@ -275,3 +338,96 @@ class RevealSubject:
             return Outcome(True, "Nothing was shown.", status="rejected")
         return Outcome(True, "Approved. Go back to your assistant: it can read the value "
                              "for the next two minutes.")
+
+
+# ------------------------------------------------------------------ owner-approved changes
+# (ADR 0096) filed by ``vault_add`` / ``vault_update`` / ``vault_delete`` when the owner's
+# permissions say "ask"; decided on ``/i/a_...`` through ``RequestSubject``.
+
+class Hidden:
+    """Field values waiting for approval: never in a repr, a log line or the page."""
+
+    __slots__ = ("values",)
+
+    def __init__(self, values: dict[str, str]) -> None:
+        self.values = dict(values)
+
+    def __repr__(self) -> str:
+        return f"<{len(self.values)} hidden values>"
+
+
+class VaultEdit:
+    """``vault.edit``: params ``{"op": "add"|"update", "item"?, "title"?, "type"?,
+    "fields": Hidden, "tags"?, "use_with"?, "remove_fields"?}``."""
+
+    def __init__(self, service: Callable[[], VaultService | None]) -> None:
+        self._service = service
+
+    def describe(self, params: Any) -> tuple[str, list[tuple[str, Any]], str | None]:
+        op, fields = params.get("op"), params.get("fields")
+        if op not in ("add", "update") or not isinstance(fields, Hidden | type(None)):
+            raise _subject_error("a vault change needs an operation")
+        names = sorted((fields.values if fields else {}).keys())
+        rows: list[tuple[str, Any]] = [
+            ("Item", params.get("title") or params.get("item")),
+            ("Type", params.get("type")), ("Fields set", ", ".join(names) or None),
+            ("Fields removed", ", ".join(params.get("remove_fields") or []) or None),
+            ("Asked by", params.get("client"))]
+        title = "Store a new vault item" if op == "add" else "Change a vault item"
+        return title, rows, "Your assistant chose these values. Approve only if you asked."
+
+    async def run(self, params: Any, token: ApprovalToken) -> Any:
+        from selfmcp_server.modules.approvals.subjects import Outcome
+
+        svc = self._service()
+        if svc is None:
+            return Outcome(False, "The vault is not available.", status="failed")
+        fields = params["fields"].values if params.get("fields") else None
+        try:
+            if params["op"] == "add":
+                m = await svc.client.add_item(
+                    params["type"], "personal", params["title"], fields or {},
+                    tags=params.get("tags") or [],
+                    bound_upstreams=params.get("use_with") or [])
+                return Outcome(True, f"Stored {m.id}.")
+            await svc.update(params["item"], title=params.get("title"),
+                             fields=fields, tags=params.get("tags"),
+                             remove_fields=params.get("remove_fields"))
+        except (VaultToolError, SecretError, VaultInvalidParams):
+            return Outcome(False, "The vault refused this change (is it unlocked?).",
+                           status="failed")
+        return Outcome(True, "Changed.")
+
+
+class VaultDelete:
+    """``vault.delete``: params ``{"item", "title"}``: move to the vault trash."""
+
+    def __init__(self, service: Callable[[], VaultService | None]) -> None:
+        self._service = service
+
+    def describe(self, params: Any) -> tuple[str, list[tuple[str, Any]], str | None]:
+        if not isinstance(params.get("item"), str):
+            raise _subject_error("a vault delete needs an item")
+        return ("Move a vault item to the trash",
+                [("Item", params.get("title") or params["item"]),
+                 ("Asked by", params.get("client"))],
+                "It can be restored from the trash in the panel -> Vault.")
+
+    async def run(self, params: Any, token: ApprovalToken) -> Any:
+        from selfmcp_server.modules.approvals.subjects import Outcome
+
+        svc = self._service()
+        if svc is None:
+            return Outcome(False, "The vault is not available.", status="failed")
+        try:
+            await svc.trash(params["item"])
+        except (VaultToolError, SecretError):
+            return Outcome(False, "The vault refused this (is it unlocked?).",
+                           status="failed")
+        return Outcome(True, "Moved to the vault trash.")
+
+
+def _subject_error(text: str) -> Exception:
+    from selfmcp_server.modules.approvals.subjects import SubjectError
+
+    return SubjectError(text)

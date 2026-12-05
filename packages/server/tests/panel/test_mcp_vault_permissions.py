@@ -1,0 +1,205 @@
+"""MCP, Vault and Permissions screens (ADR 0096)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .conftest import Env, flash_of
+
+# ---------------------------------------------------------------- navigation
+
+async def test_old_urls_redirect_and_nav_has_the_new_items(owner: Env) -> None:
+    r = await owner.get("/panel/connect")
+    assert r.status_code == 303 and r.headers["location"] == "/panel/mcp/add"
+    r = await owner.get("/panel/setup")
+    assert r.status_code == 303 and r.headers["location"] == "/panel/mcp"
+    home = (await owner.get("/panel/")).text
+    for href in ('href="/panel/mcp"', 'href="/panel/vault"', 'href="/panel/permissions"'):
+        assert href in home, href
+    assert 'href="/panel/connect"' not in home
+    assert 'href="/panel/permissions"' in (await owner.get("/panel/advanced")).text
+    assert 'href="/panel/permissions"' in (await owner.get("/panel/advanced/security")).text
+
+
+# ---------------------------------------------------------------- MCP
+
+async def test_mcp_list_cards_and_detail(full: Env) -> None:
+    svc = full.seeded["svc"]  # type: ignore[attr-defined]
+    text = (await full.get("/panel/mcp")).text
+    assert f'href="/panel/mcp/{svc.id}"' in text and 'href="/panel/mcp/add"' in text
+    text = (await full.get(f"/panel/mcp/{svc.id}")).text
+    for token in ("What it does", "How it runs", "Secrets",
+                  "Tools", "Usage (last 30 days)", f'action="/panel/mcp/{svc.id}/remove"',
+                  f'href="/panel/setup/{svc.id}"', "<svg class=\"chart\""):
+        assert token in text, token
+    assert (await full.get("/panel/mcp/u_nope")).status_code == 404
+
+
+async def test_mcp_restart_stop_start_and_remove_needs_a_factor(full: Env) -> None:
+    svc = full.seeded["svc"]  # type: ignore[attr-defined]
+    page = f"/panel/mcp/{svc.id}"
+    r = await full.post(page + "/run", {"action": "stop"})
+    assert flash_of(r) == "mcp_stopped"
+    if flash_of(r) == "mcp_stopped":
+        text = (await full.get(page)).text
+        assert ">Start<" in text
+        assert flash_of(await full.post(page + "/run", {"action": "restart"})) \
+            == "mcp_restarted"
+    assert flash_of(await full.post(page + "/run", {"action": "dance"})) is None
+    r = await full.post(page + "/remove")
+    assert r.headers["location"].startswith("/panel/confirm/")
+    assert (await full.mod.registry.instance(svc.id)).state != "removed"
+    done = await full.approve(r)
+    assert done.headers["location"] == "/panel/mcp?m=mcp_removed"
+    if done.headers["location"] == "/panel/mcp?m=mcp_removed":
+        assert (await full.mod.registry.instance(svc.id)).state == "removed"
+        assert ("consumed", "connector.remove", svc.id) in full.approvals.log
+
+
+async def test_mcp_network_and_secret_forms(full: Env) -> None:
+    svc = full.seeded["svc"]  # type: ignore[attr-defined]
+    page = f"/panel/mcp/{svc.id}"
+    assert flash_of(await full.post(page + "/network", {"egress": "everything"})) == "mcp_bad"
+    r = await full.post(page + "/network", {"egress": "allow",
+                                             "hosts": "api.example.org\n\n"})
+    assert flash_of(r) == "mcp_saved"
+    if flash_of(r) == "mcp_saved":
+        conn = await full.mod.registry.connector(svc.connector_id)
+        assert conn.manifest_json["network"] == {"egress": "allow",
+                                                 "hosts": ["api.example.org"]}
+    secret = "-".join(["qz", "panel", "env"])
+    assert flash_of(await full.post(page + "/secret", {"name": "", "value": secret})) \
+        == "mcp_bad"
+    r = await full.post(page + "/secret", {"name": "QZ_TOKEN", "value": secret})
+    assert flash_of(r) == "mcp_secret_saved"
+    assert secret not in (await full.get(page)).text
+
+
+async def test_a_failure_reason_is_shown_once_as_data(full: Env) -> None:
+    svc = full.seeded["svc"]  # type: ignore[attr-defined]
+    page = f"/panel/mcp/{svc.id}"
+    (hash_,) = full.sessions.rows
+    from selfmcp_core.contracts.connectors import ConnectorError
+
+    full.panel.problem(hash_, page, ConnectorError("<b>qz reason</b>"))
+    text = (await full.get(page + "?m=mcp_run_failed")).text
+    assert "<div class=\"untrusted\" data-v>&lt;b&gt;qz reason&lt;/b&gt;</div>" in text
+    assert "qz reason" not in (await full.get(page + "?m=mcp_run_failed")).text
+
+
+async def test_catalog_search_on_add_page(owner: Env) -> None:
+    r = await owner.get("/panel/mcp/add?q=" + "x" * 200)
+    assert r.status_code == 200
+
+
+# ---------------------------------------------------------------- Vault
+
+async def _add_item(owner: Env, secret: str) -> str:
+    r = await owner.post("/panel/vault/add", {"title": "QzMail", "type": "login",
+                                              "name0": "user", "value0": "qz@example.org",
+                                              "name1": "password", "value1": secret,
+                                              "tags": "mail, qz"})
+    assert flash_of(r) == "vault_item_added", r.headers.get("location")
+    return r.headers["location"].split("?", 1)[0]
+
+
+async def test_vault_list_never_shows_values(owner: Env) -> None:
+    secret = "-".join(["qz", "vault", "value"])
+    page = await _add_item(owner, secret)
+    text = (await owner.get("/panel/vault")).text
+    assert "QzMail" in text and "password" in text and secret not in text
+    assert "QzMail" in (await owner.get("/panel/vault?q=qzmail")).text
+    text = (await owner.get(page)).text
+    assert secret not in text and 'name="field" value="password"' in text
+    assert flash_of(await owner.post("/panel/vault/add", {"title": "x", "type": "login"})) \
+        == "vault_item_bad"
+
+
+async def _pin(owner: Env) -> None:
+    await owner.vault.passkey_pin(owner.passkey.credential_id, owner.passkey.public_key, 0,
+                                  "laptop", password="correct horse")
+
+
+async def test_vault_show_needs_a_factor_and_is_shown_once(owner: Env) -> None:
+    await _pin(owner)
+    secret = "-".join(["qz", "shown", "once"])
+    page = await _add_item(owner, secret)
+    r = await owner.post(page + "/show", {"field": "password"})
+    assert r.headers["location"].startswith("/panel/confirm/")
+    done = await owner.approve(r)
+    loc = done.headers["location"]
+    assert loc.startswith(page + "?shown=")
+    text = (await owner.get(loc)).text
+    assert secret in text and 'data-copy="shown-value"' in text
+    assert secret not in (await owner.get(loc)).text  # one view only
+
+
+async def test_vault_edit_delete_restore(owner: Env) -> None:
+    secret = "-".join(["qz", "edit", "me"])
+    page = await _add_item(owner, secret)
+    item = page.rsplit("/", 1)[1]
+    assert flash_of(await owner.post(page + "/edit", {"title": "QzMail", "tags": "mail, qz"})) \
+        == "vault_nothing"
+    r = await owner.post(page + "/edit", {"title": "QzMail2", "tags": "mail, qz",
+                                          "remove.user": "1"})
+    assert r.headers["location"].startswith("/panel/confirm/")
+    assert flash_of(await owner.approve(r)) == "vault_item_saved"
+    (m,) = [m for m in await owner.vault.list_meta() if m.id == item]
+    assert m.title == "QzMail2" and "user" not in m.fields and "password" in m.fields
+    r = await owner.post(page + "/delete")
+    assert flash_of(await owner.approve(r)) == "vault_item_trashed"
+    text = (await owner.get("/panel/vault")).text
+    assert f'action="/panel/vault/{item}/restore"' in text
+    assert flash_of(await owner.post(page + "/restore")) == "vault_item_restored"
+    assert item in [m.id for m in await owner.vault.list_meta()]
+
+
+async def test_vault_unlock_form_returns_to_the_vault(owner: Env) -> None:
+    await owner.vault.lock()
+    text = (await owner.get("/panel/vault")).text
+    assert 'action="/panel/vault/unlock"' in text and 'value="/panel/vault"' in text
+
+
+# ---------------------------------------------------------------- Permissions
+
+def _form(pol: Any, **over: str) -> dict[str, str]:
+    return {"preset": pol.preset, **over}
+
+
+async def test_permissions_page_and_raising_protection_saves_at_once(owner: Env) -> None:
+    perms = owner.deps.permissions
+    text = (await owner.get("/panel/permissions")).text
+    for token in ("Full access", "Balanced", "Strict", 'name="key.vault.reveal"',
+                  "Vault values"):
+        assert token in text, token
+    r = await owner.post("/panel/permissions", {"preset": "strict"})
+    assert flash_of(r) == "perm_saved" and perms.get().preset == "strict"
+    assert flash_of(await owner.post("/panel/permissions", {"preset": "nope"})) == "perm_bad"
+
+
+async def test_lowering_protection_needs_a_factor(owner: Env) -> None:
+    perms = owner.deps.permissions
+    await owner.post("/panel/permissions", {"preset": "strict"})
+    r = await owner.post("/panel/permissions", {"preset": "full"})
+    assert r.headers["location"].startswith("/panel/confirm/")
+    assert perms.get().preset == "strict"
+    done = await owner.approve(r)
+    assert perms.get().preset == "full"
+    assert flash_of(done) == "perm_saved_vault"
+    assert "Full access your AI acts without asking" in (await owner.get(
+        "/panel/permissions")).text
+
+
+async def test_vault_reveal_open_switch(owner: Env) -> None:
+    await _pin(owner)
+    assert not (await owner.vault.status()).reveal_open
+    r = await owner.post("/panel/permissions/vault", {"open": "1"})
+    assert r.headers["location"].startswith("/panel/confirm/")
+    assert flash_of(await owner.approve(r)) == "perm_vault_open"
+    assert (await owner.vault.status()).reveal_open
+    assert "Your AI may see values" in (await owner.get("/panel/permissions")).text
+    # asking again for vault values closes it without a factor
+    await owner.post("/panel/permissions", {"preset": "strict"})
+    assert not (await owner.vault.status()).reveal_open
+    r = await owner.post("/panel/permissions/vault", {"open": "0"})
+    assert flash_of(r) == "perm_vault_closed"

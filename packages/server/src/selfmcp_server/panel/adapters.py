@@ -5,13 +5,49 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from selfmcp_server.panel.deps import ActivityRow, ActivityStats, CatalogItem, ConnectionView
 
 OK_STATUSES = ("ok", "pending_confirmation", "running")
+USAGE_DAYS = 30
+
+
+def usage_shape(since: datetime, rows: Sequence[Any]) -> dict[str, Any]:
+    """One MCP's calls (rows with ts, tool, status, error_code, duration_ms) as the detail
+    page shows them (ADR 0096): calls per day, top tools, error rate, average duration,
+    the last errors."""
+    start = since.date()
+    per_day: dict[date, list[int]] = {start + timedelta(days=i): [0, 0]
+                                      for i in range(USAGE_DAYS)}
+    tools: dict[str, list[int]] = {}
+    errors: list[dict[str, Any]] = []
+    total_ms = 0
+    for r in sorted(rows, key=lambda r: r.ts, reverse=True):
+        bad = r.status not in OK_STATUSES
+        day = per_day.get(r.ts.date())
+        if day is not None:
+            day[0] += 1
+            day[1] += int(bad)
+        t = tools.setdefault(r.tool, [0, 0])
+        t[0] += 1
+        t[1] += int(bad)
+        total_ms += int(r.duration_ms or 0)
+        if bad and len(errors) < 10:
+            errors.append({"ts": r.ts, "tool": r.tool, "status": r.status,
+                           "error_code": r.error_code})
+    total = len(rows)
+    n_err = sum(v[1] for v in tools.values())
+    return {
+        "days": [(d, v[0], v[1]) for d, v in sorted(per_day.items())],
+        "total": total, "errors": n_err,
+        "error_rate": (n_err / total) if total else 0.0,
+        "avg_ms": round(total_ms / total) if total else 0,
+        "top_tools": [{"tool": k, "calls": v[0], "errors": v[1]} for k, v in
+                      sorted(tools.items(), key=lambda kv: (-kv[1][0], kv[0]))[:10]],
+        "recent_errors": errors}
 
 
 def owner_totp_secret(svc: Any) -> Any:
@@ -118,6 +154,19 @@ class MemoryActivity:
                        sorted(fam.items(), key=lambda kv: -len(kv[1]))])
 
 
+    async def upstream_usage(self, upstream_ids: Sequence[str],
+                             since: datetime) -> dict[str, Any]:
+        rows = [r for r in self._rows() if r.ts >= since and r.upstream in upstream_ids]
+        return usage_shape(since, rows)
+
+    async def calls_by_upstream(self, since: datetime) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for r in self._rows():
+            if r.ts >= since and r.upstream:
+                out[r.upstream] = out.get(r.upstream, 0) + 1
+        return out
+
+
 class SqlActivity:
     """Over the ``tool_call`` table (eval runs excluded)."""
 
@@ -149,6 +198,29 @@ class SqlActivity:
                              errors=st.errors, by_family=st.by_family)
 
 
+    async def upstream_usage(self, upstream_ids: Sequence[str],
+                             since: datetime) -> dict[str, Any]:
+        from sqlalchemy import bindparam, text
+
+        sql = text("SELECT ts, tool, status, error_code, duration_ms FROM tool_call "
+                   "WHERE eval_run_id IS NULL AND ts >= :since AND upstream IN :ids "
+                   "ORDER BY ts DESC LIMIT 50000").bindparams(
+            bindparam("ids", expanding=True))
+        async with self._engine().connect() as conn:
+            rows = (await conn.execute(sql, {"since": since,
+                                             "ids": list(upstream_ids) or [""]})).all()
+        return usage_shape(since, rows)
+
+    async def calls_by_upstream(self, since: datetime) -> dict[str, int]:
+        from sqlalchemy import text
+
+        sql = text("SELECT upstream, count(*) AS n FROM tool_call WHERE eval_run_id IS NULL "
+                   "AND ts >= :since AND upstream IS NOT NULL GROUP BY upstream")
+        async with self._engine().connect() as conn:
+            rows = (await conn.execute(sql, {"since": since})).all()
+        return {str(r.upstream): int(r.n) for r in rows}
+
+
 class FileCatalog:
     """Curated manifests ``<dir>/*.yaml`` (content arrives in M4). Titles and descriptions
     are shown as data, never as panel wording."""
@@ -170,6 +242,12 @@ class FileCatalog:
             except (OSError, yaml.YAMLError):
                 continue
             if isinstance(doc, dict) and isinstance(doc.get("id"), str):
+                from selfmcp_server.panel.mcpinfo import links_of, source_of
+
+                src = source_of(doc)
                 out.append(CatalogItem(doc["id"], str(doc.get("title") or doc["id"])[:80],
-                                       str(doc.get("description") or "")[:200]))
+                                       str(doc.get("description") or "")[:200],
+                                       source=f"{src['kind']} {src['what']}".strip(),
+                                       version=src["version"],
+                                       links=tuple(links_of(doc))))
         return out

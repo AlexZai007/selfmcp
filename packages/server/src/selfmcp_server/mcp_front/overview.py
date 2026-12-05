@@ -203,9 +203,9 @@ def build_overview(inp: OverviewInput) -> tuple[str, dict[str, Any]]:
         sections.append("Service problems:\n" + "\n".join(
             f"- {h.namespace}: {h.state}" + (f" ({h.last_error[:200]})" if h.last_error
                                               else "") for h in bad))
-    sections.append("Drafts and long jobs: sending creates a draft the owner confirms; check "
-                    "status(draft_id=...) or status(job_id=...) before saying anything was "
-                    "sent or finished.")
+    sections.append("Drafts and long jobs: depending on the owner's settings a send runs at "
+                    "once or creates a draft the owner confirms; check status(draft_id=...) "
+                    "or status(job_id=...) before saying anything was sent or finished.")
     if inp.no_summary:
         sections.append("Services without a summary yet: " + ", ".join(inp.no_summary)
                         + ". Their tools are still found by search_tools.")

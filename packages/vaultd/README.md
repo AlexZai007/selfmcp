@@ -13,7 +13,7 @@ Interface:
   app wraps it in `VaultSecrets`. `engine.Engine` holds the rules, `store.PgStore` the rows.
 - Methods: `status init unlock lock touch set_policy change_password` · `passkey_pin
   passkey_unpin passkey_list prf_enroll totp_set approval_challenge approval_verify` ·
-  `list_meta add_item update_item trash_item decrypt_for_reveal totp_code blob_put blob_get`
+  `list_meta add_item update_item trash_item restore_item decrypt_for_reveal totp_code blob_put blob_get`
   · `declare_slots bind_slot set_slot resolve_slots resolve_bound write_output unbind` · `seal unseal` · `wrap_server_key unwrap_server_key` (backups, ADR 0078).
 - Keys (`crypto.py`): password → Argon2id (256 MiB) → KEK → VK; also VK under a passkey-PRF
   key and under the 24-word recovery phrase. `server.key` → SK for the `service` class

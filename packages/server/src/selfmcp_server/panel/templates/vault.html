@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("vault.heading") }}</h1>
+<p class="muted">{{ t("vault.intro") }}</p>
+{% include "_vault_state.html" %}
+<section class="card">
+<h2>{{ t("vault.items") }} <span class="tag">{{ items|length }}</span></h2>
+<form method="get" action="/panel/vault" class="row">
+<label class="grow">{{ t("vault.search") }}<input name="q" value="{{ q }}" maxlength="80" type="search"></label>
+<button>{{ t("mcp.search_go") }}</button>
+</form>
+{% if not items %}<p class="muted">{{ t("vault.empty") }}</p>{% else %}
+<table>
+<thead><tr><th>{{ t("vault.col_name") }}</th><th>{{ t("vault.col_type") }}</th><th>{{ t("vault.col_fields") }}</th><th>{{ t("vault.col_used_by") }}</th><th>{{ t("vault.col_updated") }}</th></tr></thead>
+<tbody>
+{% for m in items %}<tr>
+<td><a href="/panel/vault/{{ m.id }}" data-v>{{ m.title }}</a>{% for tg in m.tags %} <span class="tag" data-v>{{ tg }}</span>{% endfor %}</td>
+<td>{{ label("item_type", m.type) }}{% if m.cls == "service" %} <span class="tag">{{ t("vault.service_item") }}</span>{% endif %}</td>
+<td>{% for f in m.fields %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+<td>{% for u in m.bound_upstreams %}<a href="/panel/mcp/{{ u }}"><code>{{ u }}</code></a>{% if not loop.last %}, {% endif %}{% else %}<span class="muted">{{ t("vault.used_by_none") }}</span>{% endfor %}</td>
+<td>{{ dt(m.updated_at) }}</td>
+</tr>{% endfor %}
+</tbody>
+</table>
+{% endif %}
+</section>
+
+<section class="card">
+<h2>{{ t("vault.add_heading") }}</h2>
+<form method="post" action="/panel/vault/add">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row">
+<label class="grow">{{ t("vault.col_name") }}<input name="title" maxlength="300" required></label>
+<label>{{ t("vault.col_type") }}<select name="type">{% for ty in types %}<option value="{{ ty }}">{{ label("item_type", ty) }}</option>{% endfor %}</select></label>
+</div>
+<p class="muted">{{ t("vault.fields_note") }}</p>
+{% for i in rows %}
+<div class="row">
+<label class="grow">{{ t("vault.field_name") }}<input name="name{{ i }}" maxlength="64" autocomplete="off"></label>
+<label class="grow">{{ t("vault.field_value") }}<input name="value{{ i }}" type="password" autocomplete="new-password"></label>
+</div>
+{% endfor %}
+<label>{{ t("vault.tags") }}<input name="tags" maxlength="400"></label>
+<button class="primary">{{ t("vault.add") }}</button>
+</form>
+</section>
+
+<section class="card">
+<h2>{{ t("vault.trash") }} <span class="tag">{{ trash|length }}</span></h2>
+<p class="muted">{{ t("vault.trash_note") }}</p>
+{% if not trash %}<p class="muted">{{ t("vault.trash_empty") }}</p>{% endif %}
+<ul class="plain">
+{% for m in trash %}<li><span data-v>{{ m.title }}</span> <span class="muted">{{ label("item_type", m.type) }}{% if m.trashed_at %} · {{ dt(m.trashed_at) }}{% endif %}</span>
+<form method="post" action="/panel/vault/{{ m.id }}/restore" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("vault.restore") }}</button></form></li>{% endfor %}
+</ul>
+</section>
+{% endblock %}

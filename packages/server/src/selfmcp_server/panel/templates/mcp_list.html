@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="row head">
+<h1>{{ t("mcp.heading") }}</h1>
+<a class="button primary" href="/panel/mcp/add">{{ t("mcp.add") }}</a>
+</div>
+<p class="muted">{{ t("mcp.intro") }}</p>
+{% if not available %}<p class="warn">{{ t("connect.unavailable") }}</p>{% endif %}
+{% if available and not cards %}<p class="muted">{{ t("mcp.empty") }}</p>{% endif %}
+<div class="grid">
+{% for c in cards %}
+<a class="card mcp-card" href="/panel/mcp/{{ c.i.id }}">
+<span class="mcp-icon" aria-hidden="true" data-v>{{ c.initial }}</span>
+<span class="mcp-body">
+<b data-v>{{ c.i.title }}</b> <span class="tag state-{{ c.i.state }}">{{ label("mcp_state", c.i.state) }}</span>
+{% if c.description %}<span class="muted mcp-desc" data-v>{{ c.description }}</span>{% endif %}
+<span class="muted">{{ label("source_kind", c.source.kind) }} {% if c.source.what %}<code>{{ c.source.what }}</code>{% endif %}{% if c.source.version %} · <code>{{ c.source.version }}</code>{% endif %}</span>
+<span class="muted">{{ label("trust", c.i.trust) }} · {{ tn("mcp.tools_n", c.tools) }} · {{ tn("mcp.calls_7d", c.calls) }}</span>
+{% if c.i.state == "error" and c.i.last_error %}<span class="err">{{ t("setup.last_error") }} {{ v(c.i.last_error) }}</span>{% endif %}
+{% if c.setup %}<span class="warn">{{ t("mcp.needs_setup") }}</span>{% endif %}
+</span>
+</a>
+{% endfor %}
+</div>
+<section class="card">
+<h2>{{ t("mcp.local_heading") }}</h2>
+<p class="muted">{{ t("mcp.local_note") }}</p>
+{% if not local %}<p class="muted">{{ t("mcp.local_empty") }}</p>{% endif %}
+<ul class="plain">
+{% for l in local %}<li>{{ v(l.name) }} <span class="muted">{{ t("mcp.on_device") }}</span> {{ v(l.device) }}</li>{% endfor %}
+</ul>
+<p><a href="/panel/devices">{{ t("mcp.local_manage") }}</a></p>
+</section>
+{% endblock %}

@@ -456,6 +456,12 @@ class FrontServer:
             principal=principal)
         tools: list[dict[str, Any]] = []
         lines: list[str] = []
+        perms = self._opt("permissions")
+
+        def drafted(e: Any) -> bool:  # ADR 0096: under the owner's "allow" a send runs
+            return e.effect == "send" and not (
+                perms is not None and perms.effect_allowed(principal, "send", e.upstream_id))
+
         for h in hits:
             e = h.entry
             if not can_see(principal, e):  # the store filters too; never trust one layer
@@ -463,14 +469,14 @@ class FrontServer:
             item: dict[str, Any] = {
                 "name": e.exposed_name, "summary": e.purpose_line,
                 "pinned": e.pinned_manual or e.pinned_auto, "direct": h.direct,
-                "needs_confirmation": e.effect == "send", "long_running": e.long_running}
+                "needs_confirmation": drafted(e), "long_running": e.long_running}
             if h.schema_inline is not None:
                 item["schema_inline"] = h.schema_inline
             tools.append(item)
             flags = []
             if h.direct:
                 flags.append(f"direct: call it directly as {e.exposed_name}")
-            if e.effect == "send":
+            if item["needs_confirmation"]:
                 flags.append("needs_confirmation: creates a draft")
             if e.long_running:
                 flags.append("long_running: may return a job id")
@@ -551,6 +557,18 @@ class FrontServer:
             return _err(f"connect takes at most {CONNECT_MAX_INPUT} characters: paste only the "
                         "URL, command or config entry.", "bad_request")
         service = self._opt("connectors")
+        action = str(args.get("action") or "connect").strip().lower()
+        actions = ("connect", "remove", "restart", "update", "set_network", "set_secret")
+        if action not in actions:
+            return _err(f"action must be one of {', '.join(actions)}.", "bad_request")
+        if action != "connect":  # ADR 0096
+            manage = getattr(service, "manage", None)
+            if manage is None:
+                return _err("Managing services is not available on this server.",
+                            "not_available")
+            opts = {k: args.get(k) for k in ("egress", "hosts", "env", "value")}
+            return self._connect_result(await manage(raw, principal=principal,
+                                                     action=action, options=opts))
         fn = getattr(service, "connect", None)
         if fn is not None:
             reason = str(args.get("reason") or "").strip()[:200] or None
@@ -564,7 +582,7 @@ class FrontServer:
         text = out.message
         if out.link:
             text += f"\nLink for the owner: {out.link}"
-        if out.kind in ("review", "setup", "catalog"):
+        if out.kind in ("review", "catalog"):
             text += "\nNothing is installed until the owner approves it."
         structured: dict[str, Any] = {"result": out.kind, "link": out.link,
                                       "connected": out.kind == "connected"}

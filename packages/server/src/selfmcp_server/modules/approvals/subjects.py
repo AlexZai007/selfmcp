@@ -499,8 +499,10 @@ class RequestHandler(Protocol):
 
 class RequestSubject:
     """``/i/a_...``. Requests live in this process (one app worker in alpha, ARCH §5.7)
-    for 15 minutes; a restart drops them and the owner starts the action again. Only
-    trusted code creates them (panel handlers behind a panel session, never a tool)."""
+    for 15 minutes; a restart drops them and the owner starts the action again. Panel
+    handlers create them, and since ADR 0096 owner tools whose action the owner set to
+    "ask" (MCP remove, vault changes): their handlers check every id against core data
+    and show model-chosen text only as marked values, never as the title."""
 
     name = "request"
 
@@ -613,3 +615,53 @@ class DeviceRegister:
             raise SubjectError(str(exc)) from exc
         return Outcome(True, f"Registered {clip(dev.name, 60)}.")
 
+
+
+class NotesDelete:
+    """``notes.delete`` (ADR 0096): params ``{"path", "ctx": CallContext, "client"?}``;
+    one git commit, restored with ``notes_revert`` or the viewer's Revert."""
+
+    def __init__(self, service: Any) -> None:
+        self._service = service
+
+    def describe(self, params: Mapping[str, Any]) -> tuple[
+            str, Sequence[tuple[str, Any]], str | None]:
+        if not isinstance(params.get("path"), str) or params.get("ctx") is None:
+            raise SubjectError("a delete request needs a note")
+        return ("Delete a note", [("Note", params["path"]), ("Asked by", params.get("client"))],
+                "It can be brought back from the note history (Revert).")
+
+    async def run(self, params: Mapping[str, Any], token: ApprovalToken) -> Outcome:
+        try:
+            await self._service.delete(params["ctx"], str(params["path"]))
+        except Exception as exc:
+            raise SubjectError("the note could not be deleted") from exc
+        return Outcome(True, "Deleted. It can be brought back from its history.")
+
+
+class ConnectorRemove:
+    """``connector.remove`` (ADR 0096): params ``{"instance": id, "client"?}``. Stops the
+    runner, unbinds its vault slots (the secrets stay in the vault) and logs who did it."""
+
+    def __init__(self, registry: Callable[[], Any]) -> None:
+        self._registry = registry
+
+    def describe(self, params: Mapping[str, Any]) -> tuple[
+            str, Sequence[tuple[str, Any]], str | None]:
+        if not isinstance(params.get("instance"), str):
+            raise SubjectError("a remove request needs a service")
+        return ("Remove a connected service",
+                [("Service", params.get("title") or params["instance"]),
+                 ("Asked by", params.get("client"))],
+                "Its tools disappear. Its secrets stay in your vault.")
+
+    async def run(self, params: Mapping[str, Any], token: ApprovalToken) -> Outcome:
+        reg = self._registry()
+        if reg is None:
+            raise SubjectError("connectors are not available on this server")
+        try:
+            await reg.remove(str(params["instance"]), actor=f"owner:{token.method}")
+        except Exception as exc:
+            raise SubjectError("the service could not be removed; see panel -> MCP") from exc
+        return Outcome(True, "Removed. Its secrets are still in your vault.",
+                       next_path="/panel/mcp")

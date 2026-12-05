@@ -127,8 +127,10 @@ def real_infer(local_only_dir: Path | None = None, curated_root: Path | None = N
         return cache[0]
 
     def run(text: str, channel: InputChannel, /, *,
-            placement: Literal["auto", "server"] = "auto") -> list[Inferred]:
-        return list(infer(text, channel, catalog=catalog(), placement=placement).items)
+            placement: Literal["auto", "server"] = "auto",
+            keep_values: bool = False) -> list[Inferred]:
+        return list(infer(text, channel, catalog=catalog(), placement=placement,
+                          keep_values=keep_values).items)
 
     return run
 
@@ -161,6 +163,10 @@ class ConnectorModule:
     parse_manifest: ParseManifest | None = None
     notify: NotifyService | None = None  # opt-in sinks (M2b, ADR 0035); set by build_module
     file_secrets: FileSecretStore | None = None  # the M2a file, kept for the migration
+    # ADR 0096: the owner's permission settings (``modules.permissions.Permissions``) and
+    # the approvals module's ``RequestSubject`` (set by approvals at registration)
+    permissions: Any = None
+    owner_requests: Any = None
 
 
 def curated_lock_files(root: Path | None = None) -> Callable[[Mapping[str, Any]],

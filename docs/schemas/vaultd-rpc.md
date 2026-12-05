@@ -24,7 +24,7 @@ fails when they differ. Decisions: [ADR 0040](../decisions/0040-ws-m3-foundation
 | `unlock` | app | initialized | `password?`, `prf?`, `credential_id?`, `recovery_phrase?` | `VaultStatus` | — |
 | `lock` | app | none | `reason` | `VaultStatus` | — |
 | `touch` | app | none | — | `VaultStatus` | — |
-| `set_policy` | app | unlocked | `relock_after_s?`, `max_unlock_s?`, `password?`, `approval?` | `VaultStatus` | vault.policy |
+| `set_policy` | app | unlocked | `relock_after_s?`, `max_unlock_s?`, `reveal_open?`, `password?`, `approval?` | `VaultStatus` | vault.policy |
 | `change_password` | app | unlocked | `old`, `new`, `drop_wraps?` | `{prf_passkeys,recovery}` | — |
 | `passkey_pin` | app | initialized | `credential_id`, `public_key`, `sign_count`, `label`, `password?`, `approval?` | `{pinned}` | passkey.add |
 | `passkey_unpin` | app | unlocked | `credential_id`, `password?`, `approval?` | `{pinned}` | passkey.remove |
@@ -33,12 +33,13 @@ fails when they differ. Decisions: [ADR 0040](../decisions/0040-ws-m3-foundation
 | `totp_set` | app | unlocked | `secret`, `code`, `password?`, `approval?` | `{}` | totp.set |
 | `approval_challenge` | app | none | `action`, `target` | `{nonce,expires_at}` | — |
 | `approval_verify` | app | initialized | `approval` | `{credential_id?,sign_count?}` | — |
-| `list_meta` | app, worker, orchestrator | none | `query?`, `type?`, `cls?`, `upstream_id?` | `{items:[VaultItemMeta]}` | — |
+| `list_meta` | app, worker, orchestrator | none | `query?`, `type?`, `cls?`, `upstream_id?`, `trashed?` | `{items:[VaultItemMeta]}` | — |
 | `add_item` | app | by_class | `type`, `cls`, `title`, `fields`, `tags?`, `bound_upstreams?` | `VaultItemMeta` | — |
-| `update_item` | app | by_class | `item`, `version`, `title?`, `tags?`, `fields?`, `bound_upstreams?` | `VaultItemMeta` | — |
+| `update_item` | app | by_class | `item`, `version`, `title?`, `tags?`, `fields?`, `bound_upstreams?`, `merge?`, `remove_fields?` | `VaultItemMeta` | — |
 | `trash_item` | app | by_class | `item` | `{}` | — |
-| `decrypt_for_reveal` | app | by_class | `item`, `field`, `approval` | `{value}` | vault.reveal |
-| `totp_code` | app | by_class | `item`, `approval` | `{code,valid_until}` | vault.totp |
+| `restore_item` | app | by_class | `item` | `VaultItemMeta` | — |
+| `decrypt_for_reveal` | app | by_class | `item`, `field`, `approval?` | `{value}` | vault.reveal |
+| `totp_code` | app | by_class | `item`, `approval?` | `{code,valid_until}` | vault.totp |
 | `blob_put` | app | by_class | `item`, `seq`, `data`, `last` | `{blob_id}` | — |
 | `blob_get` | app | by_class | `item`, `blob_id`, `seq`, `approval?` | `{data,last}` | vault.reveal |
 | `declare_slots` | app | none | `upstream_id`, `inputs`, `outputs` | `{}` | — |

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("permissions.heading") }}</h1>
+<p class="muted">{{ t("permissions.intro") }}</p>
+<form method="post" action="/panel/permissions">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<section class="card">
+<h2>{{ t("permissions.preset") }}</h2>
+{% for name in presets %}
+<label class="check"><input type="radio" name="preset" value="{{ name }}"{% if pol.preset == name %} checked{% endif %}> <span><b>{{ t("permissions.preset_" + name) }}</b><br><span class="muted">{{ t("permissions.preset_" + name + "_note") }}</span></span></label>
+{% endfor %}
+{% if pol.preset == "full" %}<p class="warn">{{ t("permissions.full_risk") }}</p>{% endif %}
+<p class="muted">{{ t("permissions.floors") }}</p>
+</section>
+
+<section class="card">
+<h2>{{ t("permissions.actions") }}</h2>
+<p class="muted">{{ t("permissions.actions_note") }}</p>
+<table>
+<thead><tr><th>{{ t("permissions.col_action") }}</th><th>{{ t("permissions.col_now") }}</th><th>{{ t("permissions.col_setting") }}</th></tr></thead>
+<tbody>
+{% for r in rows %}<tr>
+<td>{{ t("permissions.key_" + r.id) }}</td>
+<td><span class="tag perm-{{ r.choice }}">{{ t("permissions.choice_" + r.choice) }}</span></td>
+<td><select name="key.{{ r.key }}" aria-label="{{ t('permissions.key_' + r.id) }}">
+<option value=""{% if not r.own %} selected{% endif %}>{{ t("permissions.like_preset") }} ({{ t("permissions.choice_" + r.preset) }})</option>
+<option value="allow"{% if r.own == "allow" %} selected{% endif %}>{{ t("permissions.choice_allow") }}</option>
+<option value="ask"{% if r.own == "ask" %} selected{% endif %}>{{ t("permissions.choice_ask") }}</option>
+</select></td>
+</tr>{% endfor %}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+<h2>{{ t("permissions.per_mcp") }}</h2>
+<p class="muted">{{ t("permissions.per_mcp_note") }}</p>
+{% if not mcps %}<p class="muted">{{ t("mcp.empty") }}</p>{% else %}
+<table>
+<thead><tr><th>{{ t("permissions.col_mcp") }}</th>{% for e in effects %}<th>{{ label("effect", e) }}</th>{% endfor %}</tr></thead>
+<tbody>
+{% for m in mcps %}<tr>
+<td><a href="/panel/mcp/{{ m.i.id }}" data-v>{{ m.i.title }}</a></td>
+{% for e in effects %}<td><select name="mcp.{{ m.i.id }}.{{ e }}" aria-label="{{ label('effect', e) }}">
+<option value=""{% if not m.own.get(e) %} selected{% endif %}>{{ t("permissions.like_above") }} ({{ t("permissions.choice_" + m.eff[e]) }})</option>
+<option value="allow"{% if m.own.get(e) == "allow" %} selected{% endif %}>{{ t("permissions.choice_allow") }}</option>
+<option value="ask"{% if m.own.get(e) == "ask" %} selected{% endif %}>{{ t("permissions.choice_ask") }}</option>
+</select></td>{% endfor %}
+</tr>{% endfor %}
+</tbody>
+</table>
+{% endif %}
+</section>
+<p><button class="primary">{{ t("common.save") }}</button> <span class="muted">{{ t("permissions.save_note") }}</span></p>
+</form>
+
+<section class="card">
+<h2>{{ t("permissions.vault_heading") }}</h2>
+{% if vault_open is none %}<p class="muted">{{ t("home.vault_unavailable") }}</p>
+{% elif vault_open %}
+<p class="ok">{{ t("vault.reveal_open") }}</p>
+<form method="post" action="/panel/permissions/vault"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="open" value="0"><button>{{ t("permissions.vault_close") }}</button></form>
+{% else %}
+<p class="warn">{{ t("vault.reveal_closed") }}</p>
+<form method="post" action="/panel/permissions/vault"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="open" value="1"><button>{{ t("permissions.vault_open") }}</button></form>
+{% endif %}
+<p class="muted">{{ t("permissions.vault_note") }}</p>
+</section>
+{% endblock %}

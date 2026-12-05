@@ -32,6 +32,7 @@ from selfmcp_core.contracts.vault import (
     MAX_BLOB_BYTES,
     MAX_RELOCK_S,
     MIN_RELOCK_S,
+    REVEAL_TARGET,
     ItemType,
     LockReason,
     SealPurpose,
@@ -239,7 +240,8 @@ class Engine:
             "locked_reason": None if state == "unlocked" else m.locked_reason,
             "passkeys": len(self.factors.passkeys),
             "prf_passkeys": sum(1 for p in self.factors.passkeys.values() if p.prf_wrapped_vk),
-            "totp": self.factors.totp_secret is not None}
+            "totp": self.factors.totp_secret is not None,
+            "reveal_open": bool(m.reveal_open)}
 
     def _set_unlocked(self, vk: bytes) -> None:
         if self._vk is not None:
@@ -382,8 +384,22 @@ class Engine:
         return self._status()
 
     def rpc_set_policy(self, role: str, relock_after_s: int | None = None,
-                       max_unlock_s: int | None = None,
+                       max_unlock_s: int | None = None, reveal_open: Any = None,
                        password: str | None = None, approval: Any = None) -> dict[str, Any]:
+        if reveal_open is not None and not isinstance(reveal_open, bool):
+            raise VaultInvalidParams("reveal_open must be a boolean")
+        if reveal_open is True and not self.meta.reveal_open:
+            # Showing values without a per-value approval is a widening (ADR 0096): the
+            # owner's password or an approval for exactly this, never the app's say-so.
+            v0 = self._owner_proof(password, approval, "vault.policy", REVEAL_TARGET)
+            self._commit(v0)
+            self.meta.reveal_open = True
+            if relock_after_s is None and max_unlock_s is None:
+                self.store.save_meta(self.meta)
+                return self._status()
+            password = approval = None
+        elif reveal_open is False:
+            self.meta.reveal_open = False
         # Everything is validated before anything is saved: a value the clock arithmetic
         # cannot carry must never reach ``vault_meta``.
         for name, value in (("relock_after_s", relock_after_s), ("max_unlock_s", max_unlock_s)):
@@ -436,6 +452,13 @@ class Engine:
     # ------------------------------------------------------------- owner factors
     def _approval(self, wire: Any, action: str, target: ApprovalTarget) -> Verified:
         return self.verifier.verify(wire, action, target, self.clock.now())
+
+    def _open_or(self, approval: Any, action: str, target: ApprovalTarget) -> Verified | None:
+        """A reveal: the owner's approval, or none while ``reveal_open`` is on (ADR 0096).
+        ``by_class`` already refused a locked vault for personal items."""
+        if approval is None and self.meta.reveal_open:
+            return None
+        return self._approval(approval, action, target)
 
     def _commit(self, v: Verified | None) -> None:
         if v is not None:
@@ -660,17 +683,22 @@ class Engine:
             raise SecretNotAllowed("the hub's own approval code is never stored in the vault")
 
     def rpc_list_meta(self, role: str, query: str | None = None, type: str | None = None,
-                      cls: str | None = None, upstream_id: str | None = None) -> dict[str, Any]:
+                      cls: str | None = None, upstream_id: str | None = None,
+                      trashed: bool = False) -> dict[str, Any]:
         blobs, out = self.store.blob_ids(), []
         q = query.lower() if isinstance(query, str) else None
         for r in self.store.list_items():
-            if r.trashed_at is not None or (type and r.type != type) or (cls and r.cls != cls):
+            if (r.trashed_at is not None) != bool(trashed) or (type and r.type != type) \
+                    or (cls and r.cls != cls):
                 continue
             if upstream_id and upstream_id not in r.bound_upstreams:
                 continue
             if q and q not in (r.title + " " + " ".join(r.tags)).lower():
                 continue
-            out.append(self._meta_json(r, blobs.get(r.id, ())))
+            meta = self._meta_json(r, blobs.get(r.id, ()))
+            if trashed:
+                meta["trashed_at"] = _iso(r.trashed_at)
+            out.append(meta)
         return {"items": out}
 
     def rpc_add_item(self, role: str, type: str, cls: str, title: str, fields: Any,
@@ -685,7 +713,8 @@ class Engine:
 
     def rpc_update_item(self, role: str, item: str, version: int, title: str | None = None,
                         tags: Any = None, fields: Any = None,
-                        bound_upstreams: Any = None) -> dict[str, Any]:
+                        bound_upstreams: Any = None, merge: Any = False,
+                        remove_fields: Any = ()) -> dict[str, Any]:
         row = self._get(item)
         self._need_class(row.cls)
         if row.core_created:
@@ -693,6 +722,13 @@ class Engine:
         if row.version != version:
             raise VaultConflict("item changed")
         old_fields, slots = self._open(row)
+        if not isinstance(merge, bool):
+            raise VaultInvalidParams("merge must be a boolean")
+        drop = set(_strs(remove_fields, "remove_fields"))
+        if merge or drop:
+            merged = {**old_fields, **(fields or {})} if merge else dict(
+                fields if fields is not None else old_fields)
+            fields = {k: v for k, v in merged.items() if k not in drop}
         new_fields = self._check_fields(row.type, fields) if fields is not None else old_fields
         new = self._reseal(
             row, new_fields, slots,
@@ -711,16 +747,26 @@ class Engine:
         self.store.update_item(replace(row, trashed_at=self.clock.now()), row.version)
         return {}
 
+    def rpc_restore_item(self, role: str, item: str) -> dict[str, Any]:
+        """Out of the trash (ADR 0096): the timestamp goes, the item is as it was."""
+        row = self.store.get_item(_str(item, "item"))
+        if row is None or row.trashed_at is None:
+            raise SecretNotFound("no such item in the trash")
+        self._need_class(row.cls)
+        new = replace(row, trashed_at=None)
+        self.store.update_item(new, row.version)
+        return self._meta_json(new, self.store.blob_ids().get(new.id, ()))
+
     def _reveal_gate(self, now: datetime) -> None:
         if self._reveals.full(now):
             raise VaultRateLimited("too many reveals")
         self._reveals.hit(now)
 
     def rpc_decrypt_for_reveal(self, role: str, item: str, field: str,
-                               approval: Any) -> dict[str, Any]:
+                               approval: Any = None) -> dict[str, Any]:
         row = self._get(item)
         self._need_class(row.cls)
-        v = self._approval(approval, "vault.reveal", ApprovalTarget(row.id, _str(field, "field")))
+        v = self._open_or(approval, "vault.reveal", ApprovalTarget(row.id, _str(field, "field")))
         self._reveal_gate(self.clock.now())
         fields = self._fields(row)
         if field not in fields:
@@ -729,10 +775,10 @@ class Engine:
         self._log("decrypt_for_reveal", role, row.id, field=field)
         return {"value": fields[field]}
 
-    def rpc_totp_code(self, role: str, item: str, approval: Any) -> dict[str, Any]:
+    def rpc_totp_code(self, role: str, item: str, approval: Any = None) -> dict[str, Any]:
         row = self._get(item)
         self._need_class(row.cls)
-        v = self._approval(approval, "vault.totp", ApprovalTarget(row.id))
+        v = self._open_or(approval, "vault.totp", ApprovalTarget(row.id))
         now = self.clock.now()
         self._reveal_gate(now)
         fields = self._fields(row)

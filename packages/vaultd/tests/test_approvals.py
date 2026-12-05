@@ -55,6 +55,7 @@ def test_reveal_with_a_valid_assertion(unlocked, passkey, item, secret_value):
 
 
 def test_reveal_without_a_valid_assertion_fails(unlocked, passkey, item, clock):
+    unlocked.handle("app", "set_policy", {"reveal_open": False})  # the per-value gate on
     t = ApprovalTarget(item, "password")
     good = passkey.approve("vault.reveal", t, clock=clock)
     stranger, fake = soft(unlocked), FakeAuthenticator()

@@ -2,6 +2,16 @@
 
 Status: agreed with the product owner on 2026-12-02; alpha scope and local-only MCPs changed on 2026-12-04 ([ADR 0083](decisions/0083-alpha-scope-m8-beta-local-only-mcps.md)). This file is the source of truth for scope. Keep it free of personal data: the repo becomes public.
 
+## Principle #1: no difference from local MCPs, or magic (owner decision 2026-12-05)
+
+Using AI through `self` must feel like no difference from using local MCPs — or like magic.
+Security is good, but zero friction is the main point: the owner installs `self` and only
+gains things (shared memory, shared projects, MCPs moved to the server) without new steps.
+**When safety and simplicity conflict, choose the simple default and make the safe option a
+setting.** Concretely: anything the owner can do in a local client config works by pasting
+the same thing (or by the owner's AI passing it); there are no dead ends; every error says
+what to do next. See [ADR 0096](decisions/0096-mcp-manager-vault-permissions-local-parity.md).
+
 ## One-line pitch
 
 A personal "exosuit" for any AI: one self-hosted remote MCP server that any client (Claude Code, claude.ai web/mobile, Codex, later ChatGPT/Cursor) connects to with one command + login, and immediately gets the owner's profile, second brain (notes), skills, all their MCP servers, messengers/mail, a password vault, and usage analytics. Swap the AI or lose the device — the suit stays.
@@ -22,7 +32,7 @@ People who work with AI daily but don't understand the internals. They want powe
    - Client modes: "full" (all tools direct; for Claude Code, which defers tools itself and supports `tools/list_changed`) and "compact" (pinned + catalog + service). Auto-detected per client, overridable.
    - Instructions always list what is connected so a fresh session knows its capabilities; rule "call search_tools before saying you can't".
 3. **Adding a connection in the panel makes it usable in every client immediately**, without reconnecting (the exposed meta-tools never change; the catalog behind them does; also emit `tools/list_changed`).
-4. **Sending anything on the owner's behalf** (messages, mail) = draft → explicit confirmation (panel button or Telegram bot). Enforced server-side, not by prompt.
+4. **What the owner's AI may do without asking is the owner's setting** (panel → Permissions; [ADR 0096](decisions/0096-mcp-manager-vault-permissions-local-parity.md)). Default **Full access**: sends, vault reveals, MCP installs/removals and deletes happen directly. Presets Balanced (sending = draft → explicit confirmation; the rule before 0096) and Strict, plus per-action and per-MCP overrides. Enforced server-side, not by prompt. Floors no setting removes: guests never get these powers; every call is logged; vault values are scrubbed from logs; a vault value is never shown while the vault is locked; lowering protection needs a passkey or code.
 5. Every tool call is logged (client, tool, args hash, duration, result/error) — the single place of MCP statistics is a core product value.
 6. Open source, license AGPL-3.0. **English everywhere**: code, comments, docs, commit messages, panel UI, installer prompts, tool descriptions. Panel strings kept in one place so translations can be added later (not in alpha). Tool tags still include RU synonyms for search.
 

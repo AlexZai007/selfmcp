@@ -11,8 +11,10 @@ Interface:
 - Tools (namespace `vault`, owner only): `vault_list(query?, type?)` (metadata, never
   values), `vault_add(title, type, fields, tags?, use_with?)` (class `personal`; values to the
   scrubber first; `use_with` binds the new item to services for `$secret` tool arguments,
-  vaultd `resolve_bound`, ADR 0093), `vault_reveal(item, field, request_id?)`, `vault_totp`.
-- Reveal flow, always approval-gated: first call files a request `r_…` and returns
+  vaultd `resolve_bound`, ADR 0093), `vault_reveal(item, field, request_id?)`, `vault_totp`,
+  `vault_update`, `vault_delete` (trash; ADR 0096).
+- Permissions (ADR 0096): with `vault.reveal` allowed and vaultd `reveal_open` on, reveal
+  answers at once; otherwise the reveal flow: first call files a request `r_…` and returns
   `status: pending_approval` + `approve_url` (`<public_url>/i/r_…`); the approve page loads
   it through `RevealSubject` (`modules.approvals.subjects.Subject`) and hands the verified
   token to `decide`; vaultd re-verifies the proof and decrypts; the value waits 2 min for

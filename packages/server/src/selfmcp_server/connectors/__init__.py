@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -146,6 +146,11 @@ def make_register(*, settings: ConnectorsSettings | None = None,
 
         mod = make(memory_stores() if use_memory else sql_stores(lambda: ctx.engine, key))
         _modules[ctx] = mod
+        mod.permissions = ctx.services.permissions  # ADR 0096 (None without the module)
+        if mod.review is not None and not ctx.settings.use_fakes:
+            from selfmcp_server.connectors.pkgmeta import RegistryLookup
+
+            mod.review.lookup = RegistryLookup()  # pins `npx pkg` without a version
         from selfmcp_server.connectors.front import ConnectorFront
 
         ctx.provide("connectors", ConnectorFront(mod))
@@ -224,6 +229,10 @@ def _start(mod: ConnectorModule, ctx: AppContext) -> Callable[[], Any]:
     async def go() -> None:
         if ctx.process == "app":  # events are pumped (and rules fired) exactly once
             mod.bridge.start()
+            review = getattr(mod, "review", None)
+            if review is not None:
+                with suppress(Exception):  # a cleanup never blocks the start
+                    await review.purge_unusable()
     return go
 
 

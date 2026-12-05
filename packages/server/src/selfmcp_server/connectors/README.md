@@ -15,8 +15,10 @@ proposals, review, `__setup`, events and rules (ARCH §4, ADR 0017, 0020, 0027).
 - `elicitation.gate_call`: link or URL-mode `InputRequiredResult` + signed `requestState`.
 - `events.EventCollector` (`ConnectorEvents`), `NotificationRules`, `bridge.BridgeGateway`
   (long-poll + `secret_update` re-validation), `review.ReviewBackend` (offline paste).
-- `front.ConnectorFront` = slot `connectors`: `connect` (offline model-channel paste ->
-  draft, setup link, never echoes input) and `cold_start_hints` (F6, F12).
+- `front.ConnectorFront` = slot `connectors`: `connect` (paste -> install at once under
+  the owner's Permissions, else draft + review link; `manage` remove/restart/update/
+  set_network/set_secret, ADR 0096) and `cold_start_hints` (F6, F12). `pkgmeta`: latest
+  version + README env hints from npm/PyPI.
 - `runner.RunnerOrchestrator` (lifecycle port over the orchestrator + bridge socket; reads
   the bridge's message stream, so runner connectors can ask, ADR 0044), `hub.ConnectorHub`
   (instances for the gateway, ADR 0032), `remote_net.PinnedTransport` (SSRF guard, ADR 0033).

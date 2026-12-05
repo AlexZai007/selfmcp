@@ -108,7 +108,8 @@ def test_every_key_in_use_exists_and_table_is_english() -> None:
         assert table.has(f"{key}.one") and table.has(f"{key}.other"), key
     for group in groups:
         assert table.has(f"{group}.unknown"), group
-    for item in ("home", "inbox", "connect", "setup", "activity", "devices", "advanced"):
+    for item in ("home", "inbox", "mcp", "vault", "permissions", "activity", "devices",
+                 "advanced"):
         assert table.has(f"nav.{item}") and table.has(f"{item}.title")
     with pytest.raises(MissingString):
         table.t("no.such.key")
@@ -127,7 +128,8 @@ def test_every_key_in_use_exists_and_table_is_english() -> None:
     assert all(ord(ch) < 0x250 for v in Strings(raw).flat.values() for ch in v)
 
 
-SCREENS = ["/panel/", "/panel/inbox", "/panel/connect", "/panel/setup", "/panel/activity",
+SCREENS = ["/panel/", "/panel/inbox", "/panel/mcp", "/panel/mcp/add", "/panel/vault",
+           "/panel/permissions", "/panel/activity",
            "/panel/devices", "/panel/advanced", "/panel/advanced/connections",
            "/panel/advanced/analytics", "/panel/advanced/settings"]
 
@@ -135,7 +137,8 @@ SCREENS = ["/panel/", "/panel/inbox", "/panel/connect", "/panel/setup", "/panel/
 async def test_screens_render_with_table_strings_only(full) -> None:
     seeded = full.seeded
     paths = [*SCREENS, f"/panel/connect/review/{seeded['draft'].id}",
-             f"/panel/setup/{seeded['login'].id}", f"/panel/setup/{seeded['svc'].id}"]
+             f"/panel/setup/{seeded['login'].id}", f"/panel/setup/{seeded['svc'].id}",
+             f"/panel/mcp/{seeded['svc'].id}", f"/panel/mcp/{seeded['login'].id}"]
     english = {}
     for path in paths:
         r = await full.get(path)

@@ -60,14 +60,13 @@ HEADERS = {"Content-Security-Policy": CSP, "Cache-Control": "no-store",
            "Permissions-Policy": "publickey-credentials-get=(self), "
                                  "publickey-credentials-create=(self)"}
 HSTS = "max-age=31536000"
-NAV = ("home", "inbox", "connect", "setup", "notes", "share", "activity", "devices",
-       "updates", "backups", "advanced")
-NAV_PATHS = {"home": "/panel/", "inbox": "/panel/inbox", "connect": "/panel/connect",
-             "setup": "/panel/setup", "notes": "/notes/", "share": "/panel/share",
-             "activity": "/panel/activity",
-             "devices": "/panel/devices", "updates": "/panel/updates",
-             "backups": "/panel/backups",
-             "advanced": "/panel/advanced"}
+NAV = ("home", "inbox", "mcp", "vault", "notes", "share", "activity", "devices",
+       "permissions", "updates", "backups", "advanced")
+NAV_PATHS = {"home": "/panel/", "inbox": "/panel/inbox", "mcp": "/panel/mcp",
+             "vault": "/panel/vault", "notes": "/notes/", "share": "/panel/share",
+             "activity": "/panel/activity", "devices": "/panel/devices",
+             "permissions": "/panel/permissions", "updates": "/panel/updates",
+             "backups": "/panel/backups", "advanced": "/panel/advanced"}
 
 
 def origin_of(url: str) -> str:
@@ -148,6 +147,9 @@ class Panel:
         self.https = deps.public_url.startswith("https://")
         self.cookie_name = SESSION_COOKIE if self.https else PLAIN_COOKIE
         self.pending: dict[str, Pending] = {}
+        # (session hash, page path) -> why the last action there failed, in the words of
+        # the module that refused (ADR 0096: never only "it failed"); shown once as data
+        self.problems: dict[tuple[bytes, str], str] = {}
         self.setup_sessions: dict[tuple[bytes, str], str] = {}
         self.asset_v = hashlib.sha256(b"".join(
             p.read_bytes() for p in sorted((HERE / "static").iterdir())
@@ -181,11 +183,14 @@ class Panel:
     def page(self, rq: Rq, template: str, *, status: int = 200, **ctx: Any) -> HTMLResponse:
         flash = rq.query("m")
         count = rq.query("n")
+        problem = self.problems.pop((rq.session.id_hash, rq.request.url.path), None) \
+            if flash and rq.session is not None else None
         base = {
             "flash_n": int(count) if count.isdigit() and len(count) < 7 else 0,
             "csrf": csrf_token(rq.session) if rq.session else "",
             "signed_in": rq.session is not None, "asset_v": self.asset_v,
             "flash": flash if flash and self.strings.has(f"flash.{flash}") else None,
+            "failure_reason": problem,
             "section": ctx.pop("section", ""), "push_key": self.d.push.public_key
             if self.d.push is not None else "",
         }
@@ -197,6 +202,13 @@ class Panel:
     def message(self, rq: Rq, key: str, status: int, *, back: str = "/panel/") -> HTMLResponse:
         return self.page(rq, "message.html", status=status, title_key="message.title",
                          text=self.t(key), back=back)
+
+    def problem(self, session_hash: bytes, url: str, exc: BaseException) -> None:
+        """Remember why an action failed, for the next view of ``url`` by this owner."""
+        if len(self.problems) >= MAX_PENDING:
+            self.problems.pop(next(iter(self.problems)))
+        path = url.split("?", 1)[0]
+        self.problems[(session_hash, path)] = (str(exc) or type(exc).__name__)[:300]
 
     def go(self, url: str, flash: str | None = None) -> Response:
         if flash:
@@ -373,8 +385,18 @@ class Panel:
             log.warning("panel action failed after approval", extra={"fields": {
                 "event": "panel_action_failed", "module": "panel", "action": p.action,
                 "error": type(exc).__name__}})
+            if _domain_error(exc):  # a refusal written for people; never a stray crash
+                self.problem(rq.owner.id_hash, p.back, exc)
             return self.go(p.back, "action_failed")
         return self.go(url)
+
+
+def _domain_error(exc: BaseException) -> bool:
+    from selfmcp_core.contracts.connectors import ConnectorError
+    from selfmcp_core.contracts.secrets import SecretError
+    from selfmcp_core.contracts.vault import VaultError
+
+    return isinstance(exc, ConnectorError | SecretError | VaultError)
 
 
 def _value(x: object) -> Markup:

@@ -146,12 +146,15 @@ class ReviewBackend:
         self.prober = prober
         self.owner_items = owner_items
         self.clock = clock
+        # ADR 0096: ``pkgmeta.RegistryLookup`` (latest version + README env names) at
+        # install time; None = a package without a version is refused by the runner
+        self.lookup: Any = None
 
     # ---- paste (offline, both channels)
     async def paste(self, text: str, *, channel: InputChannel,
                     principal: Principal | None = None,
                     origin_label: str | None = None,
-                    to_server: bool = False) -> list[Draft]:
+                    to_server: bool = False, keep_values: bool = False) -> list[Draft]:
         """``to_server``: the owner's "move to the server" of a local MCP (Devices screen,
         ADR 0085); inference then ignores the signals that keep it on the computer. Owner
         channel only."""
@@ -160,14 +163,17 @@ class ReviewBackend:
             if to_server:
                 raise ConnectorError("only the owner can move a local MCP to the server")
             await self._check_quota(conn_id)
-        items = (self._infer(text, channel, placement="server") if to_server
-                 else self._infer(text, channel))
+        if keep_values:  # ADR 0096: the owner's AI installs with the values it has
+            items = self._infer(text, channel, keep_values=True)
+        else:
+            items = (self._infer(text, channel, placement="server") if to_server
+                     else self._infer(text, channel))
         out: list[Draft] = []
         for inf in items:
             if channel == "model":
                 await self._check_quota(conn_id)
             refs: dict[str, str] = {}
-            if channel == "owner" and inf.owner_values:
+            if (channel == "owner" or keep_values) and inf.owner_values:
                 if self.owner_items is None:
                     raise ConnectorError("no secret store for pasted values")
                 for slot, value in inf.owner_values.items():
@@ -185,6 +191,13 @@ class ReviewBackend:
                       connection_id=conn_id, outcome=outcome, inference=pub,
                       secret_refs=refs,
                       secret_origin=(origin_label or "panel paste") if refs else None)
+            if outcome != "draft":
+                # ADR 0096: nothing to review, so no draft and no review page; the
+                # caller tells the AI (or the panel) what to send instead
+                d.status = "rejected"
+                out.append(d)
+                continue
+            await self._supersede(d)
             await self.drafts.put(d)
             await self.registry.store.audit(
                 actor="owner" if channel == "owner" else f"model:{conn_id}",
@@ -193,6 +206,31 @@ class ReviewBackend:
                         "detected_as": pub.get("detected_as"), "slots": sorted(refs)})
             out.append(d)
         return out
+
+    async def purge_unusable(self) -> int:
+        """Pending drafts with nothing to install (made before ADR 0096) are dropped from
+        the owner's list on start."""
+        n = 0
+        for d in await self.drafts.all():
+            if d.status == "pending" and d.outcome != "draft":
+                d.status = "rejected"
+                await self.drafts.put(d)
+                n += 1
+        return n
+
+    async def _supersede(self, new: Draft) -> None:
+        """A new draft for the same connector replaces older pending ones (ADR 0096): the
+        owner never has to reject an empty first try by hand."""
+        mid = (new.manifest or {}).get("id")
+        if not mid or new.outcome != "draft":
+            return
+        for old in await self.drafts.all():
+            if old.status == "pending" and old.id != new.id \
+                    and (old.manifest or {}).get("id") == mid:
+                old.status = "rejected"
+                await self.drafts.put(old)
+                await self.registry.store.audit(actor="system", action="draft.superseded",
+                                                detail={"draft": old.id, "by": new.id})
 
     def runnable(self, inference: Mapping[str, Any]) -> bool:
         """False when the drafted source needs the connector runtime and this server has
@@ -255,23 +293,70 @@ class ReviewBackend:
         await self.drafts.put(d)
         return d
 
+    async def existing_diff(self, d: Draft) -> dict[str, Any] | None:
+        """For the review page (ADR 0096): what installing this draft would change in an
+        installed connector of the same id, or None when it is a fresh install."""
+        from selfmcp_server.connectors.registry import manifest_diff
+
+        mid = (d.manifest or {}).get("id")
+        conn = await self.registry.connector(str(mid)) if mid else None
+        if conn is None or not [i for i in await self.registry.instances(connector_id=conn.id)
+                                if i.state != "removed"]:
+            return None
+        return manifest_diff(conn.manifest_json, d.manifest or {})
+
+    async def _pin(self, d: Draft) -> None:
+        """A package pasted without a version: look the current one up and pin it; README
+        env names become optional secret slots (ADR 0096). Saved on the draft."""
+        src = (d.manifest or {}).get("source") or {}
+        if self.lookup is None or src.get("kind") not in ("npm", "pypi") \
+                or src.get("version") or not src.get("identifier"):
+            return
+        try:
+            meta = await self.lookup(src["kind"], src["identifier"])
+        except Exception as exc:
+            raise ConnectorError(f"could not look up the current version of "
+                                 f"{src['identifier']} ({type(exc).__name__}); paste it "
+                                 "with a version") from None
+        if not meta.version:
+            raise ConnectorError(f"{src['identifier']} has no published version")
+        man = dict(d.manifest or {})
+        man["source"] = {**src, "version": meta.version}
+        have = {str(x.get("env")) for x in man.get("secrets") or [] if isinstance(x, Mapping)}
+        extra = [{"name": e.lower(), "label": e, "inject": "env", "env": e, "required": False,
+                  "description": "Mentioned in the package README; optional."}
+                 for e in meta.env_hints if e not in have
+                 and e.lower() not in {str(x.get("name")) for x in man.get("secrets") or []
+                                       if isinstance(x, Mapping)}]
+        if extra:
+            man["secrets"] = [*(man.get("secrets") or []), *extra]
+        d.inference = {**d.inference, "draft": man}
+        await self.drafts.put(d)
+
     async def approve(self, draft_id: str, *, namespace: str | None = None,
                       choices: ReviewChoices | None = None,
-                      config: Mapping[str, Any] | None = None) -> InstanceRecord:
-        """Owner pressed Install. Trust comes from the observed origin, never the draft."""
+                      config: Mapping[str, Any] | None = None,
+                      replace: bool = False) -> InstanceRecord:
+        """Owner pressed Install (or Update, ``replace``: the connector is installed
+        already and this draft replaces its manifest in place, ADR 0096). Trust comes
+        from the observed origin, never the draft."""
         d = await self._pending(draft_id)
         if d.outcome == NO_RUNTIME or (d.outcome == "draft" and not self.runnable(
                 d.inference)):
             raise NoRuntime(NO_RUNTIME_TEXT)
         if d.outcome != "draft" or d.manifest is None:
             raise ConnectorError(f"draft {d.id} is not installable ({d.outcome})")
+        await self._pin(d)
         manifest = self._parse(d.manifest)
         cat = d.inference.get("catalog_id")
         kind: OriginKind = "catalog" if cat else _ORIGIN_BY_DETECTED.get(
             str(d.inference.get("detected_as")), "paste")
         origin = SourceOrigin(kind=kind, path=str(cat) if cat else None, channel=d.channel)
-        inst = await self.registry.install(manifest, origin=origin, namespace=namespace,
-                                           config=config, review=choices)
+        if replace:
+            inst = await self.registry.replace(manifest, origin=origin, review=choices)
+        else:
+            inst = await self.registry.install(manifest, origin=origin, namespace=namespace,
+                                               config=config, review=choices)
         if d.secret_refs and self.owner_items is not None:
             for slot, ref in d.secret_refs.items():
                 await self.owner_items.bind_existing(inst.id, slot, ref)

@@ -290,8 +290,13 @@ class SqlConnectorStore:
                   "config_json": dict(rec.config), "state": rec.state,
                   "notify_enabled": rec.notify_enabled, "notify_previews": rec.notify_previews,
                   "account_label": rec.account_label, "last_error_scrubbed": rec.last_error}
+        # an upsert: a removed instance re-added under its own name keeps its row
+        # (ADR 0096); ``ns`` is unique, so this never takes another instance's row
+        stmt = pg_insert(Upstream).values(**values)
+        stmt = stmt.on_conflict_do_update(index_elements=[Upstream.id], set_={
+            **{k: stmt.excluded[k] for k in values if k != "id"}, "updated_at": func.now()})
         async with self._engine().begin() as conn:
-            await conn.execute(insert(Upstream).values(**values))
+            await conn.execute(stmt)
 
     async def update_instance(self, instance_id: str, **fields: Any) -> InstanceRecord:
         bad = set(fields) - INSTANCE_FIELDS

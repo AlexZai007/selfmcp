@@ -54,11 +54,11 @@
 {% else %}
 <ul class="plain">
 {% for i in attention %}
-<li><a href="/panel/setup/{{ i.id }}">{{ v(i.title) }}</a> <span class="tag">{{ label("state", i.state) }}</span></li>
+<li><a href="/panel/mcp/{{ i.id }}">{{ v(i.title) }}</a> <span class="tag">{{ label("state", i.state) }}</span></li>
 {% endfor %}
 </ul>
 {% endif %}
-<p><a href="/panel/connect">{{ t("home.connect") }}</a></p>
+<p><a href="/panel/mcp/add">{{ t("home.connect") }}</a></p>
 </section>
 <section class="card">
 <h2>{{ t("home.recent") }}</h2>

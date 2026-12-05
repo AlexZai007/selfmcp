@@ -102,6 +102,10 @@ class CatalogItem:
     id: str
     title: str
     description: str = ""
+    # ADR 0096: where it comes from, before install (https links only)
+    source: str = ""
+    version: str = ""
+    links: tuple[tuple[str, str], ...] = ()
 
 
 class CatalogSource(Protocol):
@@ -150,3 +154,5 @@ class PanelDeps:
     # secret, which the owner may copy into vaultd for vault actions (``totp_set``)
     passkeys: Any = None
     owner_totp: Any = None
+    # ADR 0096: the owner's permission settings (``modules.permissions.Permissions``)
+    permissions: Any = None

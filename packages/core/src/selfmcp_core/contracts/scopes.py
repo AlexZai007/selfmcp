@@ -46,6 +46,7 @@ NOTES_NS = "notes"
 TOOL_SCOPES: dict[str, str] = {
     "vault_reveal": "vault:reveal", "vault_totp": "vault:reveal",
     "vault_add": "vault:use", "vault_list": "vault:use",
+    "vault_update": "vault:use", "vault_delete": "vault:use",  # ADR 0096
     "events_recent": "msg:read",
     "connectors_scaffold": "connectors:write", "connectors_write_file": "connectors:write",
     "connectors_test": "connectors:write", "connectors_install": "connectors:write",

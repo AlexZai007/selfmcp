@@ -55,15 +55,21 @@ def env(tmp_path, monkeypatch, support):
     async def boom(args, ctx):
         raise RuntimeError(f"kaput {SECRET}")
 
+    async def shown(args, ctx):  # a vault value the owner allowed (ADR 0096)
+        return ToolResult(content=[{"type": "text", "text": SECRET}],
+                          structured={"echo": SECRET}, revealed=True)
+
     tools = [
         tool_def("echo", effect="read", secret_slots=("/token",)),
         tool_def("slow", effect="read"),
         tool_def("big", effect="read"),
         tool_def("send_message", effect=None),  # unclassified -> send
         tool_def("boom", effect="read"),
+        tool_def("shown", effect="read"),
     ]
     prov = StaticToolProvider("tb", tools, handlers={
-        "echo": echo, "slow": slow, "big": big, "send_message": send, "boom": boom})
+        "echo": echo, "slow": slow, "big": big, "send_message": send, "boom": boom,
+        "shown": shown})
 
     def builtin(ctx):
         ctx.add_builtin_provider(prov)
@@ -450,3 +456,15 @@ async def test_catalog_changed_published_once_per_sync(tmp_path, monkeypatch, su
         published = [e for e in h.services.events.published if e[0] == "catalog_changed"]
         versions = [v for _, v in published]
         assert versions and len(versions) == len(set(versions))
+
+
+async def test_revealed_value_skips_the_scrubber_only_for_builtins(env):
+    async with env as h:
+        default_scrubber.add_secret(SECRET)
+        out = await h.dispatcher.dispatch("tb__shown", {}, call_context())
+        kind = getattr(h.prov, "kind", None)
+        if kind == "builtin":
+            assert out.result.content[0]["text"] == SECRET
+        else:
+            assert SECRET not in out.result.content[0]["text"]
+        assert SECRET not in str(out.result.structured)

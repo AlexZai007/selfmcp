@@ -60,6 +60,7 @@ log = logging.getLogger(__name__)
 # Registration order (owner workstream in brackets). Missing packages are skipped.
 DEFAULT_MODULES: tuple[str, ...] = (
     "selfmcp_server.calllog",          # WS6  -> CallLog
+    "selfmcp_server.modules.permissions",  # ADR 0096 -> permissions (what asks first)
     "selfmcp_server.auth",             # WS2  -> token_verifier, /oauth/*, /.well-known/*
     "selfmcp_server.devices",          # WS-C5 -> devices, wraps token_verifier, consent picker
     # before connectors (their secrets live in vaultd once it is on) and approvals
@@ -133,6 +134,8 @@ class Services:
     provenance: Any = None
     link_registry: Any = None
     guest_auth: Any = None
+    # ADR 0096: owner-configurable approvals (``modules.permissions.Permissions``)
+    permissions: Any = None
     builtin_providers: list[ToolProvider] = field(default_factory=list)
     # Live provider lists that change at run time (connector instances, F7); the gateway
     # reads them on every lookup.

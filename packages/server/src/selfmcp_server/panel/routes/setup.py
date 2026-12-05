@@ -1,5 +1,6 @@
-"""Setup: connected services and the generic setup page (config form and the steps a
-connector asks for), drawn by core inside the owner's panel session (ARCH §4.6)."""
+"""Setup: the generic setup page of one MCP (config form and the steps a connector asks
+for), drawn by core inside the owner's panel session (ARCH §4.6), and its notification
+switch. The list of MCPs is ``routes.mcp`` (ADR 0096)."""
 
 from __future__ import annotations
 
@@ -15,21 +16,6 @@ SETUP_STATES = ("needs_config", "authenticating", "auth_required", "error")
 
 
 def add(p: Panel) -> None:
-    @p.get("/panel/setup")
-    async def setup_list(rq: Rq) -> Response:
-        mod = p.d.connectors
-        rows: list[dict[str, Any]] = []
-        if mod is not None:
-            sinks = {o["instance"]: o for o in await mod.notify.options()} \
-                if mod.notify is not None else {}
-            for i in await mod.registry.instances():
-                if i.state == "removed":
-                    continue
-                rows.append({"i": i, "setup": i.state in SETUP_STATES,
-                             "sink": sinks.get(i.id)})
-        return p.page(rq, "setup_list.html", section="setup", title_key="setup.title",
-                      rows=rows, available=mod is not None)
-
     async def frame(iid: str) -> dict[str, Any] | None:
         from selfmcp_server.connectors import policy
 
@@ -59,7 +45,7 @@ def add(p: Panel) -> None:
 
         fr = await frame(iid)
         if fr is None or p.d.connectors is None:
-            return p.message(rq, "setup.unknown", 404, back="/panel/setup")
+            return p.message(rq, "setup.unknown", 404, back="/panel/mcp")
         sess = current(rq, iid)
         ctx: dict[str, Any] = {"view": "start", "form": None, "step": None, "fields": [],
                                "hosts": {}, "retry": None, "error": error, "why": None,
@@ -89,7 +75,7 @@ def add(p: Panel) -> None:
                     url = spec.get("x-help-url")
                     if isinstance(url, str) and url in sess.help_hosts:
                         ctx["hosts"][name] = sess.help_hosts[url]
-        return p.page(rq, "setup.html", status=status, section="setup",
+        return p.page(rq, "setup.html", status=status, section="mcp",
                       title_key="setup.page_title", iid=iid, **fr, **ctx)
 
     @p.get("/panel/setup/{iid}")
@@ -101,7 +87,7 @@ def add(p: Panel) -> None:
         iid = rq.path("iid")
         mod = p.d.connectors
         if mod is None or await frame(iid) is None:
-            return p.message(rq, "setup.unknown", 404, back="/panel/setup")
+            return p.message(rq, "setup.unknown", 404, back="/panel/mcp")
         action = rq.field("action")
         sess = current(rq, iid)
         inst = await mod.registry.instance(iid)
@@ -141,37 +127,38 @@ def add(p: Panel) -> None:
         iid = rq.path("iid")
         mod = p.d.connectors
         svc = mod.notify if mod is not None else None
+        page = f"/panel/mcp/{iid}"
         if svc is None:
-            return p.go("/panel/setup")
+            return p.go(page)
         action = rq.field("action")
         try:
             if action == "disable":
                 await svc.disable(iid)
-                return p.go("/panel/setup", "notify_off")
+                return p.go(page, "notify_off")
             if action == "previews_off":
                 await svc.set_previews(iid, False)
-                return p.go("/panel/setup", "notify_saved")
+                return p.go(page, "notify_saved")
             if action == "test":
                 got = await svc.test(iid)
-                return p.go("/panel/setup", "notify_test_ok" if got.ok else "notify_test_failed")
+                return p.go(page, "notify_test_ok" if got.ok else "notify_test_failed")
             if action not in ("enable", "previews_on") or rq.field("accept") != "1":
-                return p.go("/panel/setup", "notify_confirm")
+                return p.go(page, "notify_confirm")
             opts = {o["instance"]: o for o in await svc.options()}
             if iid not in opts:
-                return p.go("/panel/setup", "notify_refused")
+                return p.go(page, "notify_refused")
         except NotifyRefused:
-            return p.go("/panel/setup", "notify_refused")
+            return p.go(page, "notify_refused")
         previews = action == "previews_on" or rq.field("previews") == "1"
 
         async def run(_token: ApprovalToken) -> str:
             try:
                 await svc.enable(iid, accept_warning=True, previews=previews)
             except NotifyRefused:
-                return "/panel/setup?m=notify_refused"
-            return "/panel/setup?m=notify_on"
+                return page + "?m=notify_refused"
+            return page + "?m=notify_on"
 
         return await p.confirm(
-            rq, "notify.enable", iid, back="/panel/setup", run=run,
+            rq, "notify.enable", iid, back=page, run=run,
             summary=p.t("confirm.notify"),
             details=[(p.t("confirm.d.service"), str(opts[iid]["title"])),
                      (p.t("setup.sink.previews"),

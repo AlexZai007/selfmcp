@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block main %}
-<p><a href="/panel/connect">{{ t("common.back") }}</a></p>
+<p><a href="/panel/mcp/add">{{ t("common.back") }}</a></p>
 <h1>{{ t("review.heading") }}</h1>
+{% if failure %}<section class="card"><p class="err" role="alert">{{ t("review.failed_because") }}</p><div class="untrusted" data-v>{{ failure }}</div></section>{% endif %}
 <section class="card">
 <h2>{{ v(s.title or s.id or d.id) }}</h2>
 {% if d.channel == "model" %}<p class="warn">{{ t("review.from_model") }}</p>{% endif %}
@@ -45,6 +46,13 @@
 {% endfor %}</div>
 {% endif %}
 </section>
+{% if existing is not none %}
+<section class="card">
+<h2>{{ t("review.already") }}</h2>
+{% if diff %}<table><tbody>{% for what, part, text in diff %}<tr><td>{{ label("diff_what", what) }}</td><td>{{ label("diff_part", part) }}</td><td>{{ v(text) }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted">{{ t("review.already_same") }}</p>{% endif %}
+</section>
+{% endif %}
 {% if installable %}
 <section class="card">
 <form method="post" action="/panel/connect/review/{{ d.id }}/install">
@@ -54,7 +62,7 @@
 {% if effects %}<label class="check"><input type="checkbox" name="accept_effects" value="1"> {{ t("review.accept_effects") }}</label>{% endif %}
 <label class="check"><input type="checkbox" name="enable_hints" value="1"> {{ t("review.enable_hints") }}</label>
 <p class="muted">{{ t("review.install_note") }}</p>
-<button class="primary">{{ t("review.install") }}</button>
+<button class="primary">{{ t("review.update") if existing is not none else t("review.install") }}</button>
 </form>
 </section>
 {% endif %}

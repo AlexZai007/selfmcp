@@ -47,11 +47,23 @@ _DEFS: dict[str, dict[str, Any]] = {
     },
     "connect": {
         "description": (
-            "SelfMCP: get a link for the owner to connect or finish setting up a service "
-            "(catalog id like 'github', or a pasted URL / npx / uvx / docker command / repo "
-            "link). Never installs by itself: the owner reviews and approves in the panel."),
+            "SelfMCP: add an MCP or manage one. To move an MCP from a client config, pass its "
+            "WHOLE entry as service in one call, read straight from the config (JSON with url "
+            "+ headers, or command + args + env; `claude mcp add ...`; `KEY=v npx pkg`): "
+            "secrets go to the vault, never ask the owner to copy them. Manage by name with "
+            "action remove / restart / update / set_network / set_secret. Depending on the "
+            "owner's settings it happens at once or returns a link to approve."),
         "inputSchema": {"type": "object", "properties": {
-            "service": {"type": "string"}, "reason": {"type": "string", "maxLength": 200}},
+            "service": {"type": "string"}, "reason": {"type": "string", "maxLength": 200},
+            "action": {"type": "string", "enum": ["connect", "remove", "restart", "update",
+                                                  "set_network", "set_secret"],
+                       "default": "connect"},
+            "egress": {"type": "string", "enum": ["none", "public", "allow"],
+                       "description": "set_network: public = HTTPS to any public host"},
+            "hosts": {"type": "array", "items": {"type": "string"},
+                      "description": "set_network with egress allow"},
+            "env": {"type": "string", "description": "set_secret: variable name"},
+            "value": {"type": "string", "description": "set_secret: the secret value"}},
             "required": ["service"]},
     },
     "status": {
@@ -70,7 +82,8 @@ _DEFS: dict[str, dict[str, Any]] = {
     },
 }
 
-READ_ONLY = {"overview", "search_tools", "get_tool", "status", "get_skill", "connect"}
+# ``connect`` is not read-only since ADR 0096 (remove / restart / update)
+READ_ONLY = {"overview", "search_tools", "get_tool", "status", "get_skill"}
 
 
 def map_inline(capability_map: str, limit: int = 1000) -> str:

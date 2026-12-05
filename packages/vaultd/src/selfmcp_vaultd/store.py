@@ -18,7 +18,7 @@ from typing import Any, Protocol
 
 META_COLUMNS = ("kdf_params", "wrapped_vk", "wrapped_vk_recovery", "wrapped_sk", "passkey_pin",
                 "totp_sealed", "relock_after_s", "max_unlock_s", "unlocked_at",
-                "last_activity", "locked_reason")
+                "last_activity", "locked_reason", "reveal_open")
 
 
 class StoreError(Exception):
@@ -38,6 +38,7 @@ class Meta:
     unlocked_at: datetime | None = None
     last_activity: datetime | None = None
     locked_reason: str | None = None
+    reveal_open: bool = True  # ADR 0096
 
 
 @dataclass(frozen=True)
@@ -238,7 +239,7 @@ class PgStore:
         r = rows[0]
         blob = [None if v is None else bytes(v) for v in r[1:6]]
         return Meta(dict(r[0] or {}), blob[0], blob[1], blob[2], blob[3], blob[4],
-                    r[6], r[7], r[8], r[9], r[10])
+                    r[6], r[7], r[8], r[9], r[10], bool(r[11]) if r[11] is not None else True)
 
     def save_meta(self, meta: Meta) -> None:
         cols = ", ".join(META_COLUMNS)
@@ -249,7 +250,8 @@ class PgStore:
             f"ON CONFLICT (id) DO UPDATE SET {sets}, updated_at = now()",
             (json.dumps(meta.kdf_params), meta.wrapped_vk, meta.wrapped_vk_recovery,
              meta.wrapped_sk, meta.passkey_pin, meta.totp_sealed, meta.relock_after_s,
-             meta.max_unlock_s, meta.unlocked_at, meta.last_activity, meta.locked_reason))
+             meta.max_unlock_s, meta.unlocked_at, meta.last_activity, meta.locked_reason,
+             meta.reveal_open))
 
     def insert_item(self, row: ItemRow) -> None:
         self._run(

@@ -108,7 +108,8 @@ def test_worker_and_orchestrator_surface_is_minimal():
 def test_methods_that_release_plaintext_need_an_approval():
     for name in ("decrypt_for_reveal", "totp_code"):
         m = v.RPC_METHODS[name]
-        assert m.approval in ap.VAULT_VERIFIED_ACTIONS and "approval" in m.params
+        # ADR 0096: optional, vaultd accepts none only while ``reveal_open`` is on
+        assert m.approval in ap.VAULT_VERIFIED_ACTIONS and "approval?" in m.params
         assert m.roles == {"app"}
     assert v.RPC_METHODS["passkey_pin"].approval == "passkey.add"
     # whatever changes the owner's factors, or hands a personal item to a connector

@@ -1,4 +1,5 @@
-"""Connect -> Review: paste box, catalog, installed connectors, the review screen."""
+"""Add MCP -> Review: paste box, searchable catalog, the review screen (ADR 0096: under
+the MCP screen; the old ``/panel/connect`` redirects to ``/panel/mcp/add``)."""
 
 from __future__ import annotations
 
@@ -12,10 +13,31 @@ from selfmcp_core.contracts.connectors import ConnectorError
 from selfmcp_server.connectors.registry import NoRuntime
 from selfmcp_server.panel.core import Panel, Rq
 
-BACK = "/panel/connect"
+BACK = "/panel/mcp/add"
+MAX_FAILURES = 50
 NEEDS_SETUP = ("needs_config", "auth_required", "authenticating")
 _NS = re.compile(r"^[a-z][a-z0-9_]{0,11}$")
 _DRAFT = re.compile(r"^d_[A-Za-z0-9_-]{1,40}$")
+
+
+def diff_rows(diff: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """(what, part, text) for the review page: source/network from -> to, secret slots
+    and config fields added / removed. Texts are data (``v()``) on the page."""
+    def text(x: Any) -> str:
+        if isinstance(x, dict):
+            return ", ".join(f"{k}: {text(v)}" for k, v in x.items()) or "-"
+        if isinstance(x, list | tuple):
+            return ", ".join(text(v) for v in x) or "-"
+        return str(x)[:200]
+
+    rows: list[tuple[str, str, str]] = []
+    for what in ("source", "secrets", "network", "config"):
+        part = diff.get(what)
+        if isinstance(part, dict):
+            for key in ("from", "to", "added", "removed"):
+                if key in part:
+                    rows.append((what, key, text(part[key])[:400]))
+    return rows
 
 
 def add(p: Panel) -> None:
@@ -23,25 +45,27 @@ def add(p: Panel) -> None:
         mod = p.d.connectors
         return mod.review if mod is not None else None
 
+    # why the last install of a draft failed, in the connector's words (shown as data)
+    failures: dict[str, str] = {}
+
+    def failed(key: str, exc: Exception) -> None:
+        if len(failures) >= MAX_FAILURES:
+            failures.pop(next(iter(failures)))
+        failures[key] = str(exc)[:400] or type(exc).__name__
+
     async def overview(rq: Rq, *, results: list[Any] | None = None,
                        error: str | None = None, status: int = 200) -> Response:
         mod = p.d.connectors
-        installed: list[dict[str, Any]] = []
         drafts: list[Any] = []
-        if mod is not None:
-            insts = [i for i in await mod.registry.instances() if i.state != "removed"]
-            for c in await mod.registry.store.connectors():
-                mine = [i for i in insts if i.connector_id == c.id]
-                if mine:
-                    installed.append({
-                        "id": c.id, "title": str(c.manifest_json.get("title") or c.id),
-                        "trust": c.trust, "instances": mine,
-                        "multiple": c.manifest_json.get("instances") == "multiple"})
-            if mod.review is not None:
-                drafts = [d for d in await mod.review.drafts.all() if d.status == "pending"]
+        if mod is not None and mod.review is not None:
+            drafts = [d for d in await mod.review.drafts.all() if d.status == "pending"]
         catalog = list(await p.d.catalog.entries()) if p.d.catalog is not None else []
-        return p.page(rq, "connect.html", status=status, section="connect",
-                      title_key="connect.title", installed=installed, drafts=drafts,
+        q = rq.query("q").strip().lower()[:80]
+        if q:
+            catalog = [c for c in catalog
+                       if q in f"{c.id} {c.title} {c.description}".lower()]
+        return p.page(rq, "mcp_add.html", status=status, section="mcp",
+                      title_key="connect.title", drafts=drafts, q=q,
                       catalog=catalog, results=results, error=error,
                       available=mod is not None and mod.review is not None,
                       no_runtime=mod is not None and mod.registry.runtime_required
@@ -50,6 +74,10 @@ def add(p: Panel) -> None:
 
     @p.get("/panel/connect")
     async def connect(rq: Rq) -> Response:
+        return p.go(BACK)
+
+    @p.get("/panel/mcp/add")
+    async def add_page(rq: Rq) -> Response:
         return await overview(rq)
 
     @p.post("/panel/connect/paste")
@@ -117,13 +145,27 @@ def add(p: Panel) -> None:
             import dataclasses
 
             d = dataclasses.replace(d, outcome="no_runtime")  # shown, never stored
-        return p.page(rq, "review.html", section="connect", title_key="review.title", d=d,
+        existing = await existing_diff(d)
+        return p.page(rq, "review.html", section="mcp", title_key="review.title", d=d,
+                      failure=failures.get(d.id), existing=existing,
+                      diff=diff_rows(existing) if existing is not None else [],
                       s=s, confidence=conf, publisher=publisher(d),
                       can_check=bool(hints) and not d.probes
                       and getattr(review_backend(), "prober", None) is not None,
                       effects={k: list(v) for k, v in effects.items() if v},
                       installable=d.outcome == "draft" and d.manifest is not None,
                       error=None)
+
+    async def existing_diff(d: Any) -> dict[str, Any] | None:
+        """What this paste changes in an installed MCP of the same id (None: new)."""
+        fn = getattr(review_backend(), "existing_diff", None)
+        if fn is None:
+            return None
+        try:
+            got = await fn(d)
+        except ConnectorError:
+            return None
+        return dict(got) if got is not None else None
 
     @p.post("/panel/connect/review/{draft_id}/check")
     async def check(rq: Rq) -> Response:
@@ -145,17 +187,23 @@ def add(p: Panel) -> None:
             return p.go(f"/panel/connect/review/{d.id}", "bad_namespace")
         choices = ReviewChoices(accept_effects=rq.field("accept_effects") == "1",
                                 enable_hints=rq.field("enable_hints") == "1")
+        replace = await existing_diff(d) is not None
+        extra = {"replace": True} if replace else {}
 
         async def run(_token: ApprovalToken) -> str:
             try:
-                inst = await review.approve(d.id, namespace=ns, choices=choices)
+                inst = await review.approve(d.id, namespace=ns, choices=choices, **extra)
             except NoRuntime:
                 return f"/panel/connect/review/{d.id}?m=no_runtime"
-            except ConnectorError:
+            except ConnectorError as exc:
+                if type(exc).__name__ == "ManifestChanged":  # installed meanwhile: review it
+                    return f"/panel/connect/review/{d.id}?m=update_available"
+                failed(d.id, exc)  # the review page says why, in the connector's words
                 return f"/panel/connect/review/{d.id}?m=install_failed"
+            failures.pop(d.id, None)
             if inst.state in NEEDS_SETUP:
                 return f"/panel/setup/{inst.id}?m=installed_setup"
-            return "/panel/setup?m=installed"
+            return f"/panel/mcp/{inst.id}?m=installed"
 
         title = str((d.manifest or {}).get("title") or (d.manifest or {}).get("id") or d.id)
         s = review.summary(d)
@@ -166,7 +214,7 @@ def add(p: Panel) -> None:
         # everything this one approval decides is on the page the factor is asked on
         return await p.confirm(
             rq, "connector.install", d.id, back=f"/panel/connect/review/{d.id}", run=run,
-            summary=p.t("confirm.install"),
+            summary=p.t("confirm.update_mcp" if replace else "confirm.install"),
             details=[(p.t("confirm.d.service"), title),
                      (p.t("review.source"), str(s["source"] or "-")),
                      (p.t("review.egress"), p.label("egress", s["egress"])),
@@ -190,22 +238,25 @@ def add(p: Panel) -> None:
     async def add_instance(rq: Rq) -> Response:
         mod = p.d.connectors
         cid, ns = rq.field("connector"), rq.field("namespace")
+        back = rq.field("back") if rq.field("back").startswith("/panel/mcp/") else "/panel/mcp"
         conn = await mod.registry.connector(cid) if mod is not None else None
         if mod is None or conn is None or not _NS.match(ns):
-            return p.go(BACK, "bad_namespace")
+            return p.go(back, "bad_namespace")
+        session_hash = rq.owner.id_hash
 
         async def run(_token: ApprovalToken) -> str:
             try:
                 inst = await mod.registry.add_instance(cid, namespace=ns)
             except NoRuntime:
-                return BACK + "?m=no_runtime"
-            except ConnectorError:
-                return BACK + "?m=install_failed"
+                return back + "?m=no_runtime"
+            except ConnectorError as exc:
+                p.problem(session_hash, back, exc)
+                return back + "?m=install_failed"
             if inst.state in NEEDS_SETUP:
                 return f"/panel/setup/{inst.id}?m=installed_setup"
-            return "/panel/setup?m=installed"
+            return f"/panel/mcp/{inst.id}?m=installed"
 
-        return await p.confirm(rq, "connector.install", f"{cid}:{ns}", back=BACK, run=run,
+        return await p.confirm(rq, "connector.install", f"{cid}:{ns}", back=back, run=run,
                                summary=p.t("confirm.instance"),
                                details=[(p.t("confirm.d.connector"), cid),
                                         (p.t("confirm.d.account"), ns)])

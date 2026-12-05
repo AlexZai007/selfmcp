@@ -37,7 +37,7 @@ from selfmcp_core.contracts.types import InstanceState, RunMode, Trust
 from selfmcp_core.scrub import default_scrubber
 from selfmcp_server.connectors import policy
 from selfmcp_server.connectors.ports import DeriveTrust, Orchestrator
-from selfmcp_server.connectors.states import SERVING, check_transition
+from selfmcp_server.connectors.states import SERVING, InvalidTransition, check_transition
 from selfmcp_server.connectors.store import ConnectorStore
 
 log = logging.getLogger(__name__)
@@ -79,6 +79,40 @@ class NoRuntime(ConnectorError):
     """A package source on a server without the connector runtime (ADR 0095)."""
 
     code = "no_runtime"
+
+
+class ManifestChanged(ConnectorError):
+    """A connector with live instances was pasted again with a different manifest
+    (ADR 0096): not a dead end, the owner sees ``diff`` and may replace it in place."""
+
+    def __init__(self, connector_id: str, diff: Mapping[str, Any]) -> None:
+        super().__init__(f"{connector_id} is already installed; this paste changes "
+                         f"{', '.join(sorted(diff)) or 'its review choices'}")
+        self.connector_id, self.diff = connector_id, dict(diff)
+
+
+def manifest_diff(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
+    """What a re-paste changes, in owner terms: version, secret slots, network, config."""
+    out: dict[str, Any] = {}
+    os_, ns_ = old.get("source") or {}, new.get("source") or {}
+    if (os_.get("identifier"), os_.get("version"), os_.get("url")) != (
+            ns_.get("identifier"), ns_.get("version"), ns_.get("url")):
+        out["source"] = {"from": {k: os_.get(k) for k in ("kind", "identifier", "version", "url")
+                                  if os_.get(k)},
+                         "to": {k: ns_.get(k) for k in ("kind", "identifier", "version", "url")
+                                if ns_.get(k)}}
+    o_sl = {s.get("name") for s in old.get("secrets") or [] if isinstance(s, Mapping)}
+    n_sl = {s.get("name") for s in new.get("secrets") or [] if isinstance(s, Mapping)}
+    if o_sl != n_sl:
+        out["secrets"] = {"added": sorted(n_sl - o_sl), "removed": sorted(o_sl - n_sl)}
+    if (old.get("network") or {}) != (new.get("network") or {}):
+        out["network"] = {"from": old.get("network") or {"egress": "none"},
+                          "to": new.get("network") or {"egress": "none"}}
+    o_cfg = set((old.get("config") or {}).get("properties") or {})
+    n_cfg = set((new.get("config") or {}).get("properties") or {})
+    if o_cfg != n_cfg:
+        out["config"] = {"added": sorted(n_cfg - o_cfg), "removed": sorted(o_cfg - n_cfg)}
+    return out
 
 
 class UpdatePending(ConnectorError):
@@ -236,12 +270,21 @@ class ConnectorService:
                              "origin": origin.kind, "channel": origin.channel}
         mhash = manifest_hash(mjson)
         existing = await self.store.get_connector(manifest.id)
+        if existing is not None and not [
+                i for i in await self.store.instances(connector_id=manifest.id)
+                if i.state != "removed"]:
+            # every instance was removed (ADR 0096): a new install replaces the old row;
+            # the removed instances and the audit trail stay
+            await self.store.audit(actor=actor, action="connector.replaced",
+                                   connector_id=manifest.id,
+                                   detail={"old_manifest_hash": existing.manifest_hash,
+                                           "old_artifact_digest": existing.artifact_digest})
+            existing = None
         if existing is not None:
             if existing.manifest_hash != mhash or (
                     origin.digest is not None and existing.artifact_digest != origin.digest):
-                raise ConnectorError(f"{manifest.id} is already installed with a different "
-                                     "manifest or artifact; changes go through an update "
-                                     "proposal")
+                raise ManifestChanged(manifest.id, manifest_diff(existing.manifest_json,
+                                                                 mjson))
         else:
             rec = ConnectorRecord(id=manifest.id, trust=trust,
                                   source_kind=manifest.source.kind, manifest_hash=mhash,
@@ -274,7 +317,10 @@ class ConnectorService:
                 if i.state != "removed"]
         if mj.get("instances", "single") == "single" and live:
             raise InstanceLimit(f"{connector_id} allows one instance ({live[0].ns} exists)")
-        if await self.store.ns_taken(namespace):
+        revive = any(i.ns == namespace and i.state == "removed"
+                     and i.connector_id == connector_id and i.id == f"u_{namespace}"
+                     for i in await self.store.instances())
+        if not revive and await self.store.ns_taken(namespace):
             if any(i.ns == namespace and i.state == "removed"
                    for i in await self.store.instances()):
                 raise ConnectorError(f"namespace {namespace} is still used by a removed "
@@ -292,10 +338,13 @@ class ConnectorService:
                               title=self._safe_title(title or mj.get("title"), namespace),
                               state="installing", trust=conn.trust,
                               config=dict(config or {}))
+        # a removed instance of this connector under the same name comes back in place
+        # (same id, so its call history and audit trail stay attached; ADR 0096)
         await self.store.put_instance(inst, run_mode=run_mode)
         await self.store.audit(actor=actor, action="instance.added",
                                connector_id=connector_id, upstream_id=inst.id,
-                               detail={"ns": namespace, "run_mode": run_mode})
+                               detail={"ns": namespace, "run_mode": run_mode,
+                                       "reinstalled": revive})
         return await self._finish_install(inst, conn)
 
     def _safe_title(self, title: Any, namespace: str) -> str:
@@ -522,6 +571,147 @@ class ConnectorService:
                                detail={"trash": trash, "secrets_unbound": unbound,
                                        "note": TRASH_REASON if trash else "no volumes"})
         await self._tools_changed(inst.connector_id)
+
+    async def stop(self, instance_id: str, *, actor: str = "owner") -> InstanceRecord:
+        """Stop the runner now and mark the instance ``stopped`` (ADR 0096); its tools
+        stay listed and the next ``restart`` brings it back."""
+        inst = await self._inst(instance_id)
+        if inst.state == "removed":
+            raise ConnectorError(f"{instance_id} was removed")
+        if self.orchestrator is not None:
+            await self.orchestrator.stop(instance_id)
+        await self.store.audit(actor=actor, action="instance.stopped",
+                               connector_id=inst.connector_id, upstream_id=instance_id,
+                               detail={"from": inst.state})
+        if inst.state in ("ready", "running", "degraded", "error"):
+            return await self.set_state(instance_id, "stopped", actor=actor)
+        return inst
+
+    async def restart(self, instance_id: str, *, actor: str = "owner") -> InstanceRecord:
+        """Stop, then start again the way setup would (always-on: start the runner)."""
+        inst = await self._inst(instance_id)
+        if inst.state not in ("ready", "running", "stopped", "degraded", "error"):
+            raise ConnectorError(f"{instance_id} is not set up yet ({inst.state})")
+        if self.orchestrator is not None:
+            await self.orchestrator.stop(instance_id)
+        await self.store.audit(actor=actor, action="instance.restarted",
+                               connector_id=inst.connector_id, upstream_id=instance_id,
+                               detail={"from": inst.state})
+        if inst.state != "stopped":
+            await self.set_state(instance_id, "stopped", actor=actor)
+        try:
+            return await self.mark_configured(instance_id)
+        except InvalidTransition:  # settings went missing meanwhile: setup again
+            await self.set_state(instance_id, "installing", actor=actor)
+            return await self.mark_configured(instance_id)
+
+    async def replace(self, manifest: ConnectorManifest, *, origin: SourceOrigin,
+                      review: ReviewChoices | None = None,
+                      actor: str = "owner") -> InstanceRecord:
+        """The owner's "Update" after a re-paste (ADR 0096): the new manifest replaces the
+        old one in place, every live instance is installed again from it (same names, same
+        bound secrets where the slot still exists). Returns the first instance."""
+        self.check_runnable(manifest.source.kind)
+        mjson = manifest_to_json(manifest)
+        self._check_manifest(manifest, mjson)
+        old = await self._conn(manifest.id)
+        origin = replace(origin, manifest_hash=core_manifest_hash(mjson))
+        mjson[REVIEW_KEY] = {"accept_effects": bool(review and review.accept_effects),
+                             "enable_hints": bool(review and review.enable_hints),
+                             "origin": origin.kind, "channel": origin.channel}
+        same_source = (old.manifest_json.get("source") or {}) == (mjson.get("source") or {})
+        rec = ConnectorRecord(id=old.id, trust=self._derive_trust(origin),
+                              source_kind=manifest.source.kind, manifest_hash=manifest_hash(mjson),
+                              artifact_digest=old.artifact_digest if same_source else origin.digest,
+                              catalog_id=origin.path if origin.kind == "catalog" else None,
+                              manifest_json=mjson)
+        live = [i for i in await self.store.instances(connector_id=old.id)
+                if i.state != "removed"]
+        for inst in live:
+            if self.orchestrator is not None:
+                await self.orchestrator.stop(inst.id)
+        await self.store.put_connector(rec)
+        await self.store.audit(actor=actor, action="connector.replaced",
+                               connector_id=old.id,
+                               detail={"diff": manifest_diff(old.manifest_json, mjson),
+                                       "old_manifest_hash": old.manifest_hash})
+        out: list[InstanceRecord] = []
+        for inst in live:
+            await self.store.update_instance(inst.id, state="installing", last_error=None)
+            out.append(await self._finish_install(await self._inst(inst.id), rec))
+            rec = await self._conn(old.id)
+        await self._tools_changed(old.id)
+        if not out:
+            raise ConnectorError(f"{old.id} has no instance to update")
+        return out[0]
+
+    async def _edit_manifest(self, instance_id: str, change: Callable[[dict[str, Any]], None],
+                             *, action: str, detail: Mapping[str, Any],
+                             actor: str) -> InstanceRecord:
+        """Owner edit of the approved manifest (network, an env secret; ``change`` checks
+        its part with the manifest models), audited, then started again."""
+        inst = await self._inst(instance_id)
+        conn = await self._conn(inst.connector_id)
+        mj = dict(conn.manifest_json)
+        try:
+            change(mj)
+        except ValueError as exc:
+            raise ManifestRejected(f"not a valid change: {str(exc)[:200]}") from None
+        await self.store.put_connector(ConnectorRecord(**{
+            **_asdict(conn), "manifest_json": mj, "manifest_hash": manifest_hash(mj)}))
+        await self.store.audit(actor=actor, action=action, connector_id=conn.id,
+                               upstream_id=instance_id, detail=dict(detail))
+        if inst.state in ("ready", "running", "stopped", "degraded", "error"):
+            return await self.restart(instance_id, actor=actor)
+        return await self.mark_configured(instance_id) if inst.state == "needs_config" \
+            else inst
+
+    async def set_network(self, instance_id: str, *, egress: str,
+                          hosts: Sequence[str] = (), actor: str = "owner") -> InstanceRecord:
+        """``public`` (HTTPS to any public host; private ranges and the server's own
+        services stay blocked by the egress proxy), ``allow`` + hosts, or ``none``."""
+        if egress not in ("none", "allow", "public"):
+            raise ConnectorError("egress must be none, allow or public")
+        net: dict[str, Any] = {"egress": egress}
+        if egress == "allow":
+            net["hosts"] = [h.strip().lower() for h in hosts if h.strip()][:50]
+
+        def change(mj: dict[str, Any]) -> None:
+            from selfmcp_core.connectors.manifest import Network
+
+            Network.model_validate(net)
+            mj["network"] = net
+
+        return await self._edit_manifest(instance_id, change, action="instance.network",
+                                         detail=net, actor=actor)
+
+    async def add_env_secret(self, instance_id: str, env: str, *,
+                             actor: str = "owner") -> str:
+        """A new environment variable secret for this MCP (the value is bound by the
+        caller with ``secrets.bind_input``). Returns the slot name."""
+        import re as _re
+
+        if not _re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", env):
+            raise ConnectorError("an environment variable name is A-Z, 0-9 and _")
+        slot = env.lower()
+        conn = await self._conn((await self._inst(instance_id)).connector_id)
+        if any(s.get("name") == slot or s.get("env") == env
+               for s in conn.manifest_json.get("secrets") or [] if isinstance(s, Mapping)):
+            return slot
+
+        def change(mj: dict[str, Any]) -> None:
+            from selfmcp_core.connectors.manifest import SecretSlot
+
+            new = {"name": slot, "label": env, "inject": "env", "env": env, "required": True}
+            SecretSlot.model_validate(new)
+            mj["secrets"] = [*(mj.get("secrets") or []), new]
+
+        await self._edit_manifest(instance_id, change, action="instance.secret_added",
+                                  detail={"slot": slot}, actor=actor)
+        return slot
+
+    async def audit_rows(self, instance_id: str) -> Sequence[Any]:
+        return await self.store.audit_rows(upstream_id=instance_id)
 
     # ---- update proposals (ARCH §4.4)
     async def propose_update(self, connector_id: str, *, to_digest: str,

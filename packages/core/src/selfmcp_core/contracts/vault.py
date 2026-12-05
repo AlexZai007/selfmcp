@@ -166,7 +166,10 @@ _METHODS: tuple[RpcMethod, ...] = (
     # app only: activity is an owner tool call, never a background job (ARCH §6.3)
     _m("touch", "app", "none", "", "VaultStatus"),
     # a longer timer needs the password or a ``vault.policy`` approval (``policy_target``)
-    _m("set_policy", "app", "unlocked", "relock_after_s? max_unlock_s? password? approval?",
+    # ``reveal_open`` (ADR 0096): reveals without a per-value approval while unlocked;
+    # turning it on needs the password or a ``vault.policy`` approval for ``REVEAL_TARGET``
+    _m("set_policy", "app", "unlocked",
+       "relock_after_s? max_unlock_s? reveal_open? password? approval?",
        "VaultStatus", hide="password approval", approval="vault.policy"),
     _m("change_password", "app", "unlocked", "old new drop_wraps?", "{prf_passkeys,recovery}",
        hide="old new"),
@@ -186,15 +189,18 @@ _METHODS: tuple[RpcMethod, ...] = (
     _m("approval_verify", "app", "initialized", "approval", "{credential_id?,sign_count?}",
        hide="approval"),
     # ---- items
-    _m("list_meta", _ANY, "none", "query? type? cls? upstream_id?", "{items:[VaultItemMeta]}"),
+    _m("list_meta", _ANY, "none", "query? type? cls? upstream_id? trashed?",
+       "{items:[VaultItemMeta]}"),
     _m("add_item", "app", "by_class", "type cls title fields tags? bound_upstreams?",
        "VaultItemMeta", hide="fields"),
     _m("update_item", "app", "by_class",
-       "item version title? tags? fields? bound_upstreams?", "VaultItemMeta", hide="fields"),
+       "item version title? tags? fields? bound_upstreams? merge? remove_fields?",
+       "VaultItemMeta", hide="fields"),
     _m("trash_item", "app", "by_class", "item", "{}"),
-    _m("decrypt_for_reveal", "app", "by_class", "item field approval", "{value}",
+    _m("restore_item", "app", "by_class", "item", "VaultItemMeta"),  # out of the trash
+    _m("decrypt_for_reveal", "app", "by_class", "item field approval?", "{value}",
        hide="approval", approval="vault.reveal"),
-    _m("totp_code", "app", "by_class", "item approval", "{code,valid_until}",
+    _m("totp_code", "app", "by_class", "item approval?", "{code,valid_until}",
        hide="approval", approval="vault.totp"),
     _m("blob_put", "app", "by_class", "item seq data last", "{blob_id}", hide="data"),
     _m("blob_get", "app", "by_class", "item blob_id seq approval?", "{data,last}",
@@ -223,6 +229,9 @@ RPC_METHODS: Mapping[str, RpcMethod] = {m.name: m for m in _METHODS}
 # What the worker may never do, spelled out for the acceptance test (PLAN M3).
 WORKER_DENIED: frozenset[str] = frozenset(n for n, m in RPC_METHODS.items()
                                           if not m.allows("worker"))
+
+
+REVEAL_TARGET = ApprovalTarget("reveal_open")  # ``vault.policy`` for turning it on
 
 
 def bind_target(upstream_id: str, slot: str, item: str, field: str) -> ApprovalTarget:
@@ -297,6 +306,8 @@ class VaultStatus:
     passkeys: int = 0  # pinned
     prf_passkeys: int = 0  # of them, able to unlock
     totp: bool = False  # vaultd holds the approval TOTP secret (``totp_set``, ADR 0095)
+    # reveals need no per-value approval while unlocked (ADR 0096; default on)
+    reveal_open: bool = True
 
     @property
     def locked(self) -> bool:
@@ -319,6 +330,7 @@ class VaultItemMeta:
     blobs: int = 0
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    trashed_at: datetime | None = None  # set only in a ``trashed=True`` listing
 
 
 @dataclass(frozen=True)
@@ -360,6 +372,7 @@ class VaultClient(Protocol):
     # ``password`` or a ``vault.policy`` approval for ``policy_target`` (ADR 0051).
     async def set_policy(self, *, relock_after_s: int | None = None,
                          max_unlock_s: int | None = None,
+                         reveal_open: bool | None = None,
                          password: str | None = None,
                          approval: ApprovalToken | None = None) -> VaultStatus: ...
     # -> {"prf_passkeys": n, "recovery": bool}: the other ways in that still open the vault
@@ -386,20 +399,28 @@ class VaultClient(Protocol):
     async def approval_verify(self, approval: ApprovalToken) -> Mapping[str, Any]: ...
 
     # items
+    # ``trashed=True``: only the items in the trash (metadata, for restore; ADR 0096)
     async def list_meta(self, *, query: str | None = None, type: ItemType | None = None,
                         cls: SecretClass | None = None,
-                        upstream_id: str | None = None) -> list[VaultItemMeta]: ...
+                        upstream_id: str | None = None,
+                        trashed: bool = False) -> list[VaultItemMeta]: ...
     async def add_item(self, type: ItemType, cls: SecretClass, title: str,
                        fields: Mapping[str, str], *, tags: Sequence[str] = (),
                        bound_upstreams: Sequence[str] = ()) -> VaultItemMeta: ...
     async def update_item(self, item: str, version: int, *, title: str | None = None,
                           tags: Sequence[str] | None = None,
                           fields: Mapping[str, str] | None = None,
-                          bound_upstreams: Sequence[str] | None = None) -> VaultItemMeta: ...
+                          bound_upstreams: Sequence[str] | None = None,
+                          merge: bool = False,
+                          remove_fields: Sequence[str] = ()) -> VaultItemMeta: ...
+    # ``merge`` (ADR 0096): ``fields`` set or replace those fields and keep the others;
+    # ``remove_fields`` drops fields by name. Without ``merge``, ``fields`` is the full set.
     async def trash_item(self, item: str) -> None: ...
+    async def restore_item(self, item: str) -> VaultItemMeta: ...
+    # ``approval`` may be None only while ``reveal_open`` is on (ADR 0096)
     async def decrypt_for_reveal(self, item: str, field: str,
-                                 approval: ApprovalToken) -> str: ...
-    async def totp_code(self, item: str, approval: ApprovalToken) -> TotpCode: ...
+                                 approval: ApprovalToken | None) -> str: ...
+    async def totp_code(self, item: str, approval: ApprovalToken | None) -> TotpCode: ...
 
     # connector slots
     async def declare_slots(self, upstream_id: str, inputs: Sequence[str],

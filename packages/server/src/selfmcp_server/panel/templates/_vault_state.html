@@ -1,0 +1,24 @@
+<section class="card">
+<h2>{{ t("home.vault") }}</h2>
+{% if st is none %}
+<p class="muted">{{ t("home.vault_none") }}</p>
+{% elif st == "unavailable" %}
+<p class="warn">{{ t("home.vault_unavailable") }}</p>
+{% elif st.locked %}
+<p class="warn">{{ label("vault_state", st.state) }}</p>
+{% if st.state == "locked" %}
+<form method="post" action="/panel/vault/unlock" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/panel/vault">
+<label class="grow">{{ t("home.vault_password") }}<input type="password" name="password" autocomplete="current-password" required></label>
+<button class="primary">{{ t("home.vault_unlock") }}</button>
+</form>
+{% endif %}
+{% else %}
+<p class="ok">{{ label("vault_state", st.state) }}{% if st.relock_at %} · <span class="muted">{{ t("home.vault_relock") }} {{ dt(st.relock_at) }}</span>{% endif %}</p>
+<p class="muted">{{ t("vault.reveal_open") if st.reveal_open else t("vault.reveal_closed") }} <a href="/panel/permissions">{{ t("nav.permissions") }}</a></p>
+<form method="post" action="/panel/vault/lock" class="inline">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/panel/vault">
+<button>{{ t("home.vault_lock") }}</button>
+</form>
+{% endif %}
+</section>

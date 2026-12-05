@@ -34,7 +34,8 @@ MAX_SCHEMA_DEPTH = 32  # JSON nesting (each object level is 2: the map and "prop
 HUB_TOOLS: frozenset[str] = frozenset({
     # identifier-shaped only: plain words such as "connect" or "overview" are prose
     "search_tools", "call_tool", "get_tool", "catalog_annotate",
-    "vault_list", "vault_add", "vault_reveal", "vault_totp", "notes_read", "notes_write",
+    "vault_list", "vault_add", "vault_update", "vault_delete", "vault_reveal", "vault_totp",
+    "notes_read", "notes_write",
     "notes_search", "notes_list", "notes_delete", "outbox_list", "get_skill",
     "connectors_scaffold", "connectors_write_file", "connectors_test", "connectors_install",
 })

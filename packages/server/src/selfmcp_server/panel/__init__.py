@@ -96,7 +96,8 @@ def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
         auth = get_service(ctx)
     except (KeyError, ImportError):
         auth = None
-    for name in ("sessions", "approvals", "vault", "inbox", "taint", "outbox", "devices"):
+    for name in ("sessions", "approvals", "vault", "inbox", "taint", "outbox", "devices",
+                 "permissions"):
         if getattr(d, name) is None:
             slot = {"sessions": "panel_sessions"}.get(name, name)
             setattr(d, name, _slot(ctx, slot))

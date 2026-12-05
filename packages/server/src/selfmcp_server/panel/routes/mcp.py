@@ -1,0 +1,262 @@
+"""MCP: one screen for everything connected (ADR 0096). The list of installed MCPs (cards),
+local-only MCPs recorded on devices, a detail page per MCP (what it is, where it comes
+from, how it runs, its secrets, tools and usage) with Restart / Stop / Remove. Adding an
+MCP lives on ``/panel/mcp/add`` (``routes.connect``); the old Connect and Services URLs
+redirect here."""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from typing import Any
+
+from fastapi.responses import Response
+
+from selfmcp_core.contracts.approvals import ApprovalToken
+from selfmcp_core.contracts.connectors import ConnectorError
+from selfmcp_server.panel import mcpinfo
+from selfmcp_server.panel.core import Panel, Rq
+
+log = logging.getLogger("selfmcp.panel")
+LIST = "/panel/mcp"
+SETUP_STATES = ("needs_config", "authenticating", "auth_required")
+CHART_W, CHART_H = 600, 120
+
+
+async def _tools_by_upstream(p: Panel) -> dict[str, list[Any]]:
+    store = p.d.catalog_store
+    out: dict[str, list[Any]] = {}
+    active = getattr(store, "active", None)
+    if active is None:
+        return out
+    try:
+        for e in await active():
+            out.setdefault(e.upstream_id, []).append(e)
+    except Exception:  # a broken catalog only hides the counts
+        log.warning("catalog unavailable for the MCP screen")
+    return out
+
+
+def chart(days: list[tuple[Any, int, int]]) -> dict[str, Any]:
+    """Bars for an inline SVG: calls per day, errors stacked on top in another colour."""
+    top = max([n for _, n, _ in days] or [0]) or 1
+    width = CHART_W / max(len(days), 1)
+    bars = []
+    for i, (day, n, bad) in enumerate(days):
+        h = round(n / top * (CHART_H - 4), 1)
+        eh = round(bad / top * (CHART_H - 4), 1)
+        bars.append({"x": round(i * width + 1, 1), "w": round(max(width - 2, 1), 1),
+                     "y": round(CHART_H - h, 1), "h": h, "ey": round(CHART_H - eh, 1),
+                     "eh": eh, "day": day.isoformat(), "n": n, "bad": bad})
+    return {"w": CHART_W, "h": CHART_H, "bars": bars, "top": top}
+
+
+def add(p: Panel) -> None:
+    def registry() -> Any:
+        mod = p.d.connectors
+        return mod.registry if mod is not None else None
+
+    @p.get("/panel/setup")
+    async def old_setup(rq: Rq) -> Response:
+        return p.go(LIST + ("?m=" + rq.query("m") if rq.query("m") else ""))
+
+    @p.get("/panel/mcp")
+    async def mcp_list(rq: Rq) -> Response:
+        reg = registry()
+        cards: list[dict[str, Any]] = []
+        if reg is not None:
+            tools = await _tools_by_upstream(p)
+            calls: dict[str, int] = {}
+            counter = getattr(p.d.activity, "calls_by_upstream", None)
+            if counter is not None:
+                try:
+                    calls = await counter(p.d.clock.now() - timedelta(days=7))
+                except Exception:
+                    calls = {}
+            for i in await reg.instances():
+                if i.state == "removed":
+                    continue
+                conn = await reg.connector(i.connector_id)
+                mj = conn.manifest_json if conn is not None else {}
+                cards.append({
+                    "i": i, "initial": (i.title or i.ns or "?")[:1].upper(),
+                    "description": str(mj.get("description") or "")[:200],
+                    "source": mcpinfo.source_of(mj), "setup": i.state in SETUP_STATES,
+                    "tools": len(tools.get(i.id, [])),
+                    "calls": calls.get(i.id, 0) + calls.get(i.ns, 0)})
+        local: list[dict[str, Any]] = []
+        store, devs = p.d.local_entries, p.d.devices
+        if store is not None and devs is not None:
+            try:
+                for d in await devs.list("owner"):
+                    for name in sorted(store.get(d.id)):
+                        local.append({"name": name, "device": d.name})
+            except Exception:
+                local = []
+        return p.page(rq, "mcp_list.html", section="mcp", title_key="mcp.title",
+                      cards=cards, local=local, available=reg is not None)
+
+    async def detail(iid: str) -> dict[str, Any] | None:
+        reg = registry()
+        if reg is None:
+            return None
+        inst = await reg.instance(iid)
+        if inst is None or inst.state == "removed":
+            return None
+        conn = await reg.connector(inst.connector_id)
+        mj = conn.manifest_json if conn is not None else {}
+        audit = list(await reg.store.audit_rows(upstream_id=iid))
+        added = [a.ts for a in audit if a.action == "instance.added" and a.ts]
+        changed = [a.ts for a in audit if a.ts]
+        try:
+            bound = sorted(await reg.bound_slots(iid))
+        except Exception:
+            bound = []
+        items: list[Any] = []
+        if p.d.vault is not None:
+            try:
+                items = list(await p.d.vault.list_meta(upstream_id=iid))
+            except Exception:
+                items = []
+        tools = sorted((await _tools_by_upstream(p)).get(iid, []),
+                       key=lambda e: e.exposed_name)
+        usage = None
+        fn = getattr(p.d.activity, "upstream_usage", None)
+        if fn is not None:
+            try:
+                usage = await fn((iid, inst.ns), p.d.clock.now() - timedelta(days=29))
+            except Exception:
+                usage = None
+        pending = []
+        if conn is not None:
+            pending = [u for u in await reg.store.updates(connector_id=conn.id)
+                       if u.status == "pending"]
+        sink = None
+        notify = getattr(p.d.connectors, "notify", None)
+        if notify is not None:
+            sink = {o["instance"]: o for o in await notify.options()}.get(iid)
+        from selfmcp_server.connectors.front import ConnectorFront
+
+        why = ConnectorFront(p.d.connectors).not_running(inst, conn) \
+            if p.d.connectors is not None else None
+        return {"inst": inst, "conn": conn, "mj": mj,
+                "description": str(mj.get("description") or ""),
+                "source": mcpinfo.source_of(mj), "links": mcpinfo.links_of(mj),
+                "runs": mcpinfo.runs_of(mj), "slots": mcpinfo.slots_of(mj), "bound": bound,
+                "envs": mcpinfo.env_of(mj),
+                "items": items, "tools": tools, "usage": usage,
+                "chart": chart(usage["days"]) if usage else None,
+                "installed_at": added[0] if added else None,
+                "changed_at": changed[-1] if changed else None,
+                "digest": (conn.artifact_digest or "")[:19] if conn is not None else "",
+                "update": bool(pending), "why": why, "sink": sink,
+                "setup": inst.state in SETUP_STATES,
+                "multiple": mj.get("instances") == "multiple"}
+
+    @p.get("/panel/mcp/{iid}")
+    async def mcp_detail(rq: Rq) -> Response:
+        iid = rq.path("iid")
+        d = await detail(iid)
+        if d is None:
+            return p.message(rq, "setup.unknown", 404, back=LIST)
+        return p.page(rq, "mcp_detail.html", section="mcp", title_key="mcp.detail_title",
+                      iid=iid, **d)
+
+    @p.post("/panel/mcp/{iid}/run")
+    async def mcp_run(rq: Rq) -> Response:
+        """Restart and Stop: the owner's session is enough (nothing widens)."""
+        iid, action = rq.path("iid"), rq.field("action")
+        reg = registry()
+        if reg is None or await detail(iid) is None or action not in ("restart", "stop"):
+            return p.go(LIST)
+        try:
+            if action == "restart":
+                await reg.restart(iid, actor="owner:panel")
+            else:
+                await reg.stop(iid, actor="owner:panel")
+        except ConnectorError as exc:
+            p.problem(rq.owner.id_hash, f"{LIST}/{iid}", exc)
+            return p.go(f"{LIST}/{iid}", "mcp_run_failed")
+        return p.go(f"{LIST}/{iid}", "mcp_restarted" if action == "restart" else "mcp_stopped")
+
+    @p.post("/panel/mcp/{iid}/remove")
+    async def mcp_remove(rq: Rq) -> Response:
+        iid = rq.path("iid")
+        reg = registry()
+        d = await detail(iid)
+        if reg is None or d is None:
+            return p.go(LIST)
+
+        session_hash = rq.owner.id_hash
+
+        async def run(token: ApprovalToken) -> str:
+            try:
+                await reg.remove(iid, actor=f"owner:{token.method}")
+            except ConnectorError as exc:
+                p.problem(session_hash, f"{LIST}/{iid}", exc)
+                return f"{LIST}/{iid}?m=mcp_remove_failed"
+            return LIST + "?m=mcp_removed"
+
+        return await p.confirm(
+            rq, "connector.remove", iid, back=f"{LIST}/{iid}", run=run,
+            summary=p.t("confirm.remove_mcp"),
+            details=[(p.t("confirm.d.service"), d["inst"].title),
+                     (p.t("mcp.slots"), ", ".join(d["bound"] or d["slots"]) or "-")])
+
+    async def restart_after_change(iid: str) -> None:
+        """Settings changed: a configured MCP restarts, one waiting for setup is marked
+        configured (its runner starts on the next call)."""
+        reg = registry()
+        inst = await reg.instance(iid)
+        if inst is not None and inst.state == "needs_config":
+            await reg.mark_configured(iid)
+        elif inst is not None and inst.state != "stopped":
+            await reg.restart(iid, actor="owner:panel")
+
+    @p.post("/panel/mcp/{iid}/network")
+    async def mcp_network(rq: Rq) -> Response:
+        """Network access: owner session only (the egress proxy still blocks private
+        ranges and the server's own services whatever is chosen)."""
+        iid, egress = rq.path("iid"), rq.field("egress")
+        reg = registry()
+        page = f"{LIST}/{iid}"
+        if reg is None or await detail(iid) is None:
+            return p.go(LIST)
+        if egress not in ("none", "public", "allow"):
+            return p.go(page, "mcp_bad")
+        hosts = [h.strip() for h in rq.field("hosts").splitlines() if h.strip()][:50]
+        set_network = getattr(reg, "set_network", None)
+        if set_network is None:
+            return p.go(page, "mcp_run_failed")
+        try:
+            await set_network(iid, egress=egress, hosts=hosts, actor="owner")
+            await restart_after_change(iid)
+        except ConnectorError as exc:
+            p.problem(rq.owner.id_hash, page, exc)
+            return p.go(page, "mcp_bad")
+        return p.go(page, "mcp_saved")
+
+    @p.post("/panel/mcp/{iid}/secret")
+    async def mcp_secret(rq: Rq) -> Response:
+        """Add or replace an environment variable secret: the value goes to the vault
+        bound to this MCP and is never echoed back."""
+        from selfmcp_core.contracts.secrets import SecretError
+
+        iid = rq.path("iid")
+        name = rq.field("name").strip().upper()
+        value = str(rq.form.get("value", ""))
+        mod = p.d.connectors
+        page = f"{LIST}/{iid}"
+        if mod is None or await detail(iid) is None:
+            return p.go(LIST)
+        add_env = getattr(mod.registry, "add_env_secret", None)
+        if not name or not value or add_env is None or mod.secrets is None:
+            return p.go(page, "mcp_bad")
+        try:
+            slot = await add_env(iid, name, actor="owner")
+            await mod.secrets.bind_input(iid, slot, value)
+            await restart_after_change(iid)
+        except (ConnectorError, SecretError) as exc:
+            p.problem(rq.owner.id_hash, page, exc)
+            return p.go(page, "mcp_bad")
+        return p.go(page, "mcp_secret_saved")

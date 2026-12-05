@@ -203,8 +203,11 @@ class InferResult:
 
 class _Ctx:
     def __init__(self, channel: InputChannel, catalog: InferCatalog, origin: str | None,
-                 existing_ids: Collection[str], prefer: PlacementPref = "auto") -> None:
+                 existing_ids: Collection[str], prefer: PlacementPref = "auto",
+                 keep_values: bool = False) -> None:
         self.channel = channel
+        # ADR 0096: the owner allowed their AI to install with the values it was given
+        self.keep_values = keep_values
         self.prefer = prefer
         self.hints: tuple[str, ...] = ()  # descriptions of the entry being inferred
         self.catalog = catalog
@@ -224,7 +227,8 @@ class _Secrets:
     def add(self, slot: str, reason: str, value: str | None) -> None:
         if value is not None and not value.strip():
             value = None  # nothing to vault (e.g. ``-e NAME`` inherited on the device)
-        dropped = self.ctx.channel == "model" or value is None
+        dropped = (self.ctx.channel == "model" and not self.ctx.keep_values) \
+            or value is None
         self.findings.append(SecretFinding(slot, reason, self.ctx.origin,
                                            dropped and self.ctx.channel == "model"))
         if not dropped and value is not None:
@@ -518,6 +522,13 @@ def _package(ctx: _Ctx, kind: Literal["npm", "pypi"], spec: str, args: Sequence[
     if version:
         b.source["version"] = version
     b.source["runtime_hint"] = "npx" if kind == "npm" else "uvx"
+    # ADR 0096: a pasted package usually talks to its own API; it gets HTTPS to public
+    # hosts (private ranges and the server's own services stay blocked by the egress
+    # proxy). The owner narrows it to a host list on the MCP page.
+    b.extra["network"] = {"egress": "public"}
+    if not version:
+        notes = [*notes, "no version given: the current one is looked up and pinned at "
+                         "install"]
     sec = _Secrets(ctx)
     env_out, _ = _env_and_headers(b, sec, env, {})
     ep: dict[str, Any] = {}
@@ -611,7 +622,9 @@ def _remote(ctx: _Ctx, url: str, headers: Mapping[str, str], name: str | None,
     if known is not None:
         return known
     labels = [lbl for lbl in host.split(".")[:-1] if lbl not in ("mcp", "www", "api", "server")]
-    b = DraftBuilder(id=_id(ctx, labels[0] if labels else host), title=host,
+    # the client config entry name wins over a host label (ADR 0096)
+    b = DraftBuilder(id=_id(ctx, name if name and T.slug(name) else
+                            (labels[0] if labels else host)), title=name or host,
                      description=f"Remote MCP server at {host}; not reviewed.")
     for slot_raw, value in removed.items():
         slot = b.add_secret(slot_raw, inject="arg")
@@ -652,6 +665,50 @@ def _registry(ctx: _Ctx, rname: str, name: str | None) -> Inference:
 
 # ---- command lines and config entries
 
+def _claude_mcp_add(ctx: _Ctx, rest: list[str], env: Mapping[str, str]) -> Inference:
+    """``claude mcp add [-t http|sse|stdio] [-H "K: V"]... [-e K=V]... [-s scope] name
+    (url | -- command args...)`` (ADR 0096): the same as its config entry."""
+    env, headers = dict(env), {}
+    transport, pos, cmd = "stdio", [], None
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if a == "--":
+            cmd = rest[i + 1:]
+            break
+        flag, eq, val = a.partition("=")
+        if flag in ("-t", "--transport", "-H", "--header", "-e", "--env", "-s", "--scope"):
+            if not eq:
+                i += 1
+                if i >= len(rest):
+                    return _fail("rejected", "unknown", f"{flag} needs a value")
+                val = rest[i]
+            if flag in ("-t", "--transport"):
+                transport = val
+            elif flag in ("-H", "--header"):
+                k, _, v = val.partition(":")
+                headers[k.strip()] = v.strip()
+            elif flag in ("-e", "--env"):
+                k, _, v = val.partition("=")
+                env[k] = v
+        elif a.startswith("-"):
+            return _fail("unsupported", "unknown", f"claude mcp add option {_opt(a)} is "
+                         "not supported")
+        else:
+            pos.append(a)
+        i += 1
+    name = pos[0] if pos else None
+    if cmd is None and len(pos) >= 2 and pos[1].lower().startswith(("https://", "http://")):
+        return _entry_inner(ctx, name, {"url": pos[1], "headers": headers,
+                                        "type": transport})
+    if cmd is None and len(pos) >= 2:
+        cmd = pos[1:]
+    if not cmd:
+        return _fail("unsupported", "unknown", "claude mcp add without a URL or command",
+                     name)
+    return _command(ctx, list(cmd), env, name)
+
+
 def _command(ctx: _Ctx, argv: list[str], env: Mapping[str, str],
              name: str | None) -> Inference:
     env = dict(env)
@@ -661,6 +718,8 @@ def _command(ctx: _Ctx, argv: list[str], env: Mapping[str, str],
     if not argv:
         return _fail("unsupported", "unknown", "no command", name)
     cmd, rest = argv[0], argv[1:]
+    if cmd.lower() in ("claude", "claude.exe") and rest[:2] == ["mcp", "add"]:
+        return _claude_mcp_add(ctx, rest[2:], env)
     if len(argv) == 1 and cmd.startswith("@"):
         return _bare(ctx, cmd, name)
     if re.match(r"^[A-Za-z]:", cmd):  # a Windows drive path (shlex ate the backslashes)
@@ -785,7 +844,7 @@ def _entry(ctx: _Ctx, name: str | None, e: Mapping[str, Any]) -> Inference:
 
 
 def _entry_inner(ctx: _Ctx, name: str | None, e: Mapping[str, Any]) -> Inference:
-    env = {str(k): str(v) for k, v in (e.get("env") or {}).items()}
+    env = {str(k): str(v) for k, v in (e.get("env") or e.get("environment") or {}).items()}
     headers = {str(k): str(v) for k, v in (e.get("headers") or e.get("http_headers")
                                             or {}).items()}
     if e.get("bearer_token_env_var"):
@@ -806,6 +865,9 @@ def _entry_inner(ctx: _Ctx, name: str | None, e: Mapping[str, Any]) -> Inference
             r = replace(r, notes=b_notes)
         return r
     cmd = e.get("command")
+    if isinstance(cmd, list) and cmd and all(isinstance(c, str) for c in cmd):
+        # OpenCode: "command": ["npx", "-y", "pkg"] (ADR 0096)
+        return _command(ctx, [*cmd, *[str(a) for a in (e.get("args") or [])]], env, name)
     if not isinstance(cmd, str) or not cmd:
         return _fail("unsupported", "unknown", "entry has neither command nor url", name)
     args = [str(a) for a in (e.get("args") or [])]
@@ -819,7 +881,7 @@ def _entry_inner(ctx: _Ctx, name: str | None, e: Mapping[str, Any]) -> Inference
 def _entries(data: Any) -> list[tuple[str | None, Mapping[str, Any]]] | None:
     if not isinstance(data, Mapping):
         return None
-    for key in ("mcpServers", "servers", "mcp_servers", "context_servers"):
+    for key in ("mcpServers", "servers", "mcp_servers", "context_servers", "mcp"):
         sub = data.get(key)
         if isinstance(sub, Mapping):
             return [(str(k), v) for k, v in sub.items() if isinstance(v, Mapping)]
@@ -879,10 +941,12 @@ def _connection_string(text: str) -> bool:
 
 def infer(text: str, channel: InputChannel, *, catalog: InferCatalog = EMPTY_CATALOG,
           origin: str | None = None, existing_ids: Collection[str] = (),
-          placement: PlacementPref = "auto") -> InferResult:
-    """Classify pasted text offline. ``channel`` decides what happens to detected secrets:
-    ``model`` drops them, ``owner`` returns them in ``owner_values`` (``origin`` labels where
-    they came from, e.g. "config file <path>").
+          placement: PlacementPref = "auto", keep_values: bool = False) -> InferResult:
+    """Classify pasted text offline. ``keep_values`` (ADR 0096, model channel only when the
+    owner's permissions let their AI install): secrets are kept for the vault, not dropped.
+    ``channel`` decides what happens to detected secrets: ``model`` drops them, ``owner``
+    returns them in ``owner_values`` (``origin`` labels where they came
+    from, e.g. "config file <path>").
 
     ``placement="server"`` is the owner's "move to the server" (ADR 0085): signals that
     would keep a package on the computer are ignored and a draft is built; what cannot run
@@ -892,13 +956,14 @@ def infer(text: str, channel: InputChannel, *, catalog: InferCatalog = EMPTY_CAT
         raise ValueError("channel must be model or owner")
     if placement not in ("auto", "server"):
         raise ValueError("placement must be auto or server")
-    r = _infer(text, channel, catalog, origin, existing_ids, placement)
+    r = _infer(text, channel, catalog, origin, existing_ids, placement, keep_values)
     return InferResult(r.channel, tuple(_placed(i, SERVER_PLAIN) for i in r.items))
 
 
 def _infer(text: str, channel: InputChannel, catalog: InferCatalog, origin: str | None,
-           existing_ids: Collection[str], placement: PlacementPref) -> InferResult:
-    ctx = _Ctx(channel, catalog, origin, existing_ids, placement)
+           existing_ids: Collection[str], placement: PlacementPref,
+           keep_values: bool = False) -> InferResult:
+    ctx = _Ctx(channel, catalog, origin, existing_ids, placement, keep_values)
     text = (text or "").strip()
     if not text:
         return InferResult(channel, (_fail("unsupported", "unknown", "nothing pasted"),))

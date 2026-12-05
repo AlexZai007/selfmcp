@@ -40,7 +40,8 @@ def make_app(tmp_path: Path, **panel_kw):
         auth_register(config=AuthConfig(argon2_memory_kib=1024, argon2_time_cost=1,
                                         store="memory"), store=MemoryAuthStore(),
                       clock=WallClock()),
-        "selfmcp_server.devices", "selfmcp_server.connectors", make_register(deps=deps)])
+        "selfmcp_server.modules.permissions", "selfmcp_server.devices",
+        "selfmcp_server.connectors", make_register(deps=deps)])
     return app, deps
 
 
@@ -83,7 +84,8 @@ async def _owner_flow(app, deps) -> None:
         home = await c.get("/panel/")
         assert home.status_code == 200
         token = csrf_of(home.text)
-        for path in ("/panel/inbox", "/panel/connect", "/panel/setup", "/panel/activity",
+        for path in ("/panel/inbox", "/panel/mcp", "/panel/mcp/add", "/panel/vault",
+                     "/panel/permissions", "/panel/activity",
                      "/panel/devices", "/panel/advanced/connections",
                      "/panel/advanced/analytics", "/panel/advanced/settings"):
             assert (await c.get(path)).status_code == 200, path

@@ -59,6 +59,9 @@ class ToolResult:
     is_error: bool = False
     # M3: set instead of a final result when the call waits for the human (see InputRequest).
     input_required: InputRequest | None = None
+    # ADR 0096: a vault value the owner let their AI see (vault builtin only). The
+    # dispatcher returns its content unscrubbed; the call log never stores content.
+    revealed: bool = field(default=False, repr=False)
 
     @classmethod
     def text(cls, text: str, *, structured: dict[str, Any] | None = None,

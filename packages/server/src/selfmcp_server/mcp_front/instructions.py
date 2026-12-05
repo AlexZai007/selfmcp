@@ -19,8 +19,11 @@ PROFILE_MAX = 2000
 RULES = (
     "1) Call overview at the start of conversations about the owner.",
     "2) Call search_tools before saying you can't do something.",
-    "3) Sending creates a draft the owner confirms - never say \"sent\" until status says sent.",
+    "3) A send may be a draft the owner confirms - say \"sent\" only when the result says so.",
     "4) Never ask for passwords; use {\"$secret\":...}.",
+    # ADR 0096: moving an MCP from the client config is one call, no copying by hand
+    "5) To add an MCP, pass its whole client config entry (URL + headers, or command + env) "
+    "to connect in one call.",
 )
 
 

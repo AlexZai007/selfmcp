@@ -274,6 +274,10 @@ async def test_shipped_app_sends_a_draft_approved_on_its_page(
         totp = pyotp.TOTP(auth.owner.totp_secret(owner))
         issued = await auth.create_static_token(label="it", preset="full")
         me = auth.principal(await auth.lookup(issued.token))
+        from selfmcp_server.modules.permissions import Policy
+
+        # the draft flow is the owner's "ask" setting since ADR 0096 (default: full access)
+        ctx.services.permissions.set(Policy("balanced"))
         ns = "s" + uuid.uuid4().hex[:7]
         await ctx.services.upstreams.add_remote(ns, remote_fixture_url, {},
                                                 effects={"read": support.READ_TOOLS})

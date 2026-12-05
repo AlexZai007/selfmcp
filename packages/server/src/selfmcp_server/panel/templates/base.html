@@ -27,6 +27,7 @@
 </header>
 <main>
 {% if flash %}<p class="flash" role="status">{{ t("flash." + flash, n=flash_n) }}</p>{% endif %}
+{% if failure_reason is defined and failure_reason %}<div class="card"><p class="err">{{ t("common.reason") }}</p><div class="untrusted" data-v>{{ failure_reason }}</div></div>{% endif %}
 {% block main %}{% endblock %}
 </main>
 <footer><small>{{ t("app.footer") }}</small></footer>

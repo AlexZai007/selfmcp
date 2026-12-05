@@ -37,29 +37,35 @@ def add(p: Panel) -> None:
                       vault=await vault_status(), attention=attention, recent=recent,
                       awake=awake)
 
+    def back(rq: Rq) -> str:
+        return "/panel/vault" if rq.field("back") == "/panel/vault" else "/panel/"
+
     @p.post("/panel/vault/unlock")
     async def unlock(rq: Rq) -> Response:
-        # Reached only from Home in an owner session; never from a model-relayed link (S3).
+        # Reached only from Home or the Vault screen in an owner session; never from a
+        # model-relayed link (S3).
+        to = back(rq)
         if p.d.vault is None:
-            return p.go("/panel/", "vault_unavailable")
+            return p.go(to, "vault_unavailable")
         try:
             await p.d.vault.unlock(password=rq.form.get("password", ""))
         except VaultBadCredentials:
-            return p.go("/panel/", "vault_wrong")
+            return p.go(to, "vault_wrong")
         except VaultRateLimited:
-            return p.go("/panel/", "vault_slow")
+            return p.go(to, "vault_slow")
         except VaultError:
-            return p.go("/panel/", "vault_unavailable")
-        return p.go("/panel/", "vault_unlocked")
+            return p.go(to, "vault_unavailable")
+        return p.go(to, "vault_unlocked")
 
     @p.post("/panel/vault/lock")
     async def lock(rq: Rq) -> Response:
+        to = back(rq)
         if p.d.vault is None:
-            return p.go("/panel/", "vault_unavailable")
+            return p.go(to, "vault_unavailable")
         try:
             # offered after a revoke on the connections page (ARCH §6.3)
             await p.d.vault.lock("connection_revoked"
                                  if rq.field("reason") == "connection_revoked" else "manual")
         except VaultError:
-            return p.go("/panel/", "vault_unavailable")
-        return p.go("/panel/", "vault_locked")
+            return p.go(to, "vault_unavailable")
+        return p.go(to, "vault_locked")

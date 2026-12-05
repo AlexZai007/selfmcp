@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block main %}
+<p><a href="/panel/mcp">{{ t("common.back") }}</a></p>
+<div class="row head">
+<span class="mcp-icon" aria-hidden="true" data-v>{{ (inst.title or inst.ns)[:1]|upper }}</span>
+<h1 class="grow"><span data-v>{{ inst.title }}</span> <span class="tag state-{{ inst.state }}">{{ label("mcp_state", inst.state) }}</span> <span class="tag">{{ label("trust", inst.trust) }}</span></h1>
+</div>
+{% if inst.last_error %}<p class="err" role="alert">{{ t("setup.last_error") }} {{ v(inst.last_error) }}</p>{% endif %}
+{% if why %}<p class="warn">{{ t("setup.not_running") }} {{ v(why) }}</p>{% endif %}
+{% if setup %}<p class="warn">{{ t("mcp.needs_setup") }} <a href="/panel/setup/{{ iid }}">{{ t("setup.continue") }}</a></p>{% endif %}
+
+<section class="card">
+<h2>{{ t("mcp.what") }}</h2>
+{% if description %}<p data-v>{{ description }}</p>{% else %}<p class="muted">{{ t("mcp.no_description") }}</p>{% endif %}
+<dl>
+<dt>{{ t("mcp.name") }}</dt><dd><code>{{ inst.ns }}</code></dd>
+<dt>{{ t("mcp.source") }}</dt><dd>{{ label("source_kind", source.kind) }} {% if source.what %}<code>{{ source.what }}</code>{% endif %}</dd>
+<dt>{{ t("mcp.version") }}</dt><dd>{% if source.version %}<code>{{ source.version }}</code>{% else %}{{ t("mcp.unknown") }}{% endif %}{% if digest %} · <code>{{ digest }}</code>{% endif %}</dd>
+<dt>{{ t("mcp.links") }}</dt><dd>{% for kind, url in links %}<a href="{{ url }}" rel="noopener noreferrer" target="_blank">{{ t("mcp.link_" + kind) }}</a>{% if not loop.last %} · {% endif %}{% else %}{{ t("mcp.unknown") }}{% endfor %}</dd>
+<dt>{{ t("mcp.installed_at") }}</dt><dd>{% if installed_at %}{{ dt(installed_at) }}{% else %}{{ t("mcp.unknown") }}{% endif %}</dd>
+<dt>{{ t("mcp.changed_at") }}</dt><dd>{% if changed_at %}{{ dt(changed_at) }}{% else %}{{ t("mcp.unknown") }}{% endif %}</dd>
+{% if inst.account_label %}<dt>{{ t("setup.connected_as") }}</dt><dd><span class="untrusted" data-v>{{ inst.account_label }}</span></dd>{% endif %}
+</dl>
+</section>
+
+<section class="card">
+<h2>{{ t("mcp.actions") }}</h2>
+<div class="row">
+<form method="post" action="/panel/mcp/{{ iid }}/run" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="restart"><button{% if inst.state == "stopped" %} class="primary"{% endif %}>{{ t("mcp.start") if inst.state == "stopped" else t("mcp.restart") }}</button></form>
+{% if inst.state != "stopped" %}<form method="post" action="/panel/mcp/{{ iid }}/run" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="stop"><button>{{ t("mcp.stop") }}</button></form>{% endif %}
+<a class="button" href="/panel/setup/{{ iid }}">{{ t("mcp.settings") }}</a>
+{% if update %}<a class="button" href="/panel/inbox">{{ t("mcp.update") }}</a>{% endif %}
+<form method="post" action="/panel/mcp/{{ iid }}/remove" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">{{ t("mcp.remove") }}</button></form>
+</div>
+<p class="muted">{{ t("mcp.remove_note") }}</p>
+</section>
+
+<section class="card">
+<h2>{{ t("mcp.runs") }}</h2>
+<dl>
+<dt>{{ t("mcp.run_mode") }}</dt><dd>{{ label("run_mode", runs.mode) }}</dd>
+<dt>{{ t("mcp.memory") }}</dt><dd>{% if runs.memory_mb %}<span data-v>{{ runs.memory_mb }}</span> {{ t("mcp.mb") }}{% else %}{{ t("mcp.unknown") }}{% endif %}</dd>
+<dt>{{ t("review.egress") }}</dt><dd>{{ label("egress", runs.egress) }}{% if runs.hosts %}: {% for h in runs.hosts %}<code>{{ h }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</dd>
+</dl>
+<h3>{{ t("mcp.network") }}</h3>
+<form method="post" action="/panel/mcp/{{ iid }}/network">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="check"><input type="radio" name="egress" value="none"{% if runs.egress == "none" %} checked{% endif %}> {{ t("mcp.net_none") }}</label>
+<label class="check"><input type="radio" name="egress" value="public"{% if runs.egress == "public" %} checked{% endif %}> {{ t("mcp.net_public") }}</label>
+<label class="check"><input type="radio" name="egress" value="allow"{% if runs.egress == "allow" %} checked{% endif %}> {{ t("mcp.net_allow") }}</label>
+<label>{{ t("mcp.net_hosts") }}<textarea name="hosts" rows="3" maxlength="4000">{{ runs.hosts|join("\n") }}</textarea></label>
+<p class="muted">{{ t("mcp.net_note") }}</p>
+<button>{{ t("mcp.net_save") }}</button>
+</form>
+</section>
+
+<section class="card">
+<h2>{{ t("mcp.secrets") }}</h2>
+{% if not slots and not items %}<p class="muted">{{ t("review.secrets_none") }}</p>{% endif %}
+{% if slots %}<p>{{ t("mcp.slots") }}: {% for s in slots %}<code>{{ s }}</code> <span class="tag">{{ t("mcp.slot_set") if s in bound else t("mcp.slot_empty") }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+{% if items %}<p>{{ t("mcp.items") }}: {% for m in items %}<a href="/panel/vault/{{ m.id }}" data-v>{{ m.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+<p><a href="/panel/vault">{{ t("mcp.to_vault") }}</a> · <a href="/panel/setup/{{ iid }}">{{ t("mcp.settings") }}</a></p>
+{% if envs %}<ul class="plain">{% for slot, env in envs.items() %}<li><code>{{ env }}</code> <span class="tag">{{ t("mcp.slot_set") if slot in bound else t("mcp.slot_empty") }}</span>
+<form method="post" action="/panel/mcp/{{ iid }}/secret" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ env }}">
+<label class="grow">{{ t("mcp.secret_value") }}<input name="value" type="password" autocomplete="new-password" required></label>
+<button>{{ t("mcp.replace_value") }}</button>
+</form></li>{% endfor %}</ul>{% endif %}
+<h3>{{ t("mcp.secret_heading") }}</h3>
+<form method="post" action="/panel/mcp/{{ iid }}/secret">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row">
+<label class="grow">{{ t("mcp.secret_name") }}<input name="name" pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" maxlength="64" autocomplete="off" required></label>
+<label class="grow">{{ t("mcp.secret_value") }}<input name="value" type="password" autocomplete="new-password" required></label>
+</div>
+<p class="muted">{{ t("mcp.secret_note") }}</p>
+<button>{{ t("mcp.secret_save") }}</button>
+</form>
+</section>
+
+<section class="card">
+<h2>{{ t("mcp.tools") }} <span class="tag">{{ tools|length }}</span></h2>
+{% if not tools %}<p class="muted">{{ t("mcp.tools_none") }}</p>{% else %}
+<table>
+<thead><tr><th>{{ t("mcp.col_tool") }}</th><th>{{ t("mcp.col_does") }}</th><th>{{ t("mcp.col_effect") }}</th><th>{{ t("mcp.col_pinned") }}</th></tr></thead>
+<tbody>
+{% for e in tools %}<tr><td><code>{{ e.exposed_name }}</code></td><td>{{ v(e.purpose_line) }}</td><td>{{ label("effect", e.effect) }}</td><td>{{ t("common.yes") if e.pinned_manual or e.pinned_auto else t("common.no") }}</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endif %}
+</section>
+
+<section class="card">
+<h2>{{ t("mcp.usage") }}</h2>
+{% if not usage %}<p class="muted">{{ t("activity.unavailable") }}</p>{% else %}
+<dl>
+<dt>{{ t("mcp.calls_30d") }}</dt><dd>{{ v(usage.total) }}</dd>
+<dt>{{ t("mcp.error_rate") }}</dt><dd>{{ v((usage.error_rate * 100)|round(1)) }} %</dd>
+<dt>{{ t("mcp.avg_ms") }}</dt><dd>{{ v(usage.avg_ms) }} {{ t("mcp.ms") }}</dd>
+</dl>
+<svg class="chart" viewBox="0 0 {{ chart.w }} {{ chart.h }}" role="img" aria-label="{{ t('mcp.chart_label') }}" preserveAspectRatio="none">
+{% for b in chart.bars %}<rect class="bar" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.day }}: {{ b.n }}</title></rect>{% if b.bad %}<rect class="bar-err" x="{{ b.x }}" y="{{ b.ey }}" width="{{ b.w }}" height="{{ b.eh }}"></rect>{% endif %}{% endfor %}
+</svg>
+<p class="muted">{{ t("mcp.chart_note", top=chart.top) }}</p>
+{% if usage.top_tools %}<h3>{{ t("mcp.top_tools") }}</h3><ul class="plain">{% for r in usage.top_tools %}<li><code>{{ r.tool }}</code> {{ tn("mcp.calls_n", r.calls) }}{% if r.errors %} · <span class="err">{{ tn("mcp.errors_n", r.errors) }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if usage.recent_errors %}<h3>{{ t("mcp.recent_errors") }}</h3><ul class="plain">{% for r in usage.recent_errors %}<li>{{ dt(r.ts) }} <code>{{ r.tool }}</code> {{ label("call_status", r.status) }}{% if r.error_code %} <code>{{ r.error_code }}</code>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% endif %}
+</section>
+
+{% if multiple %}
+<section class="card">
+<h2>{{ t("connect.instance_name") }}</h2>
+<form method="post" action="/panel/connect/instance" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="connector" value="{{ inst.connector_id }}"><input type="hidden" name="back" value="/panel/mcp/{{ iid }}">
+<label>{{ t("connect.instance_name") }}<input name="namespace" pattern="[a-z][a-z0-9_]{0,11}" maxlength="12" required></label>
+<button>{{ t("connect.instance_add") }}</button>
+</form>
+</section>
+{% endif %}
+
+{% if sink %}
+<section class="card">
+<h2>{{ t("setup.sink.heading") }} <span class="tag">{{ t("setup.sink.on") if sink.enabled else t("setup.sink.off") }}</span></h2>
+<form method="post" action="/panel/setup/{{ iid }}/notify">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% if sink.enabled %}
+<p class="muted">{{ t("setup.sink.previews") }}: {{ t("common.yes") if sink.previews else t("common.no") }}</p>
+<div class="row">
+{% if sink.previews %}<button name="action" value="previews_off">{{ t("setup.sink.previews_off") }}</button>
+{% else %}<label class="check"><input type="checkbox" name="accept" value="1"> {{ t("setup.sink.accept") }}</label><button name="action" value="previews_on">{{ t("setup.sink.previews_on") }}</button>{% endif %}
+<button name="action" value="test">{{ t("setup.sink.test") }}</button>
+<button name="action" value="disable">{{ t("setup.sink.disable") }}</button>
+</div>
+{% else %}
+<p class="warn">{{ t("setup.sink.warning") }}</p>
+<label class="check"><input type="checkbox" name="accept" value="1" required> {{ t("setup.sink.accept") }}</label>
+<label class="check"><input type="checkbox" name="previews" value="1"{% if sink.previews_default %} checked{% endif %}> {{ t("setup.sink.previews_label") }}</label>
+<button name="action" value="enable">{{ t("setup.sink.enable") }}</button>
+{% endif %}
+</form>
+</section>
+{% endif %}
+{% endblock %}

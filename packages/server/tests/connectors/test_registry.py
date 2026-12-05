@@ -84,12 +84,39 @@ async def test_single_vs_multiple_instances(mod: ConnectorModule) -> None:
         await mod.registry.add_instance("multi", namespace="much_too_long_ns")
 
 
-async def test_reinstall_with_other_manifest_needs_update(mod: ConnectorModule) -> None:
-    await mod.registry.install(manifest("echo", instances="multiple"), origin=PASTE,
-                               namespace="echo_a")
-    with pytest.raises(ConnectorError, match="update proposal"):
-        await mod.registry.install(manifest("echo", instances="multiple", title="Other"),
-                                   origin=PASTE, namespace="echo_b")
+async def test_reinstall_with_other_manifest_offers_an_in_place_update(
+        mod: ConnectorModule) -> None:
+    """ADR 0096: no dead end. The refusal names what changes; ``replace`` applies it to
+    every live instance, which keeps its name."""
+    from selfmcp_server.connectors.registry import ManifestChanged
+
+    first = await mod.registry.install(manifest("echo", instances="multiple"), origin=PASTE,
+                                       namespace="echo_a")
+    newer = manifest("echo", instances="multiple", title="Other",
+                     secrets=[{"name": "api_token", "label": "API_TOKEN", "env": "API_TOKEN",
+                               "required": False}],
+                     network={"egress": "public"})
+    with pytest.raises(ManifestChanged) as exc:
+        await mod.registry.install(newer, origin=PASTE, namespace="echo_b")
+    assert set(exc.value.diff) == {"secrets", "network"}
+    assert exc.value.diff["secrets"]["added"] == ["api_token"]
+    inst = await mod.registry.replace(newer, origin=PASTE)
+    assert inst.id == first.id and inst.state == "ready"
+    conn = await mod.registry.connector("echo")
+    assert conn is not None and conn.manifest_json["network"] == {"egress": "public"}
+
+
+async def test_owner_edits_network_and_adds_an_env_secret(mod: ConnectorModule) -> None:
+    inst = await mod.registry.install(manifest("echo"), origin=PASTE)
+    got = await mod.registry.set_network(inst.id, egress="allow", hosts=["API.example.com"])
+    assert got.state == "ready"
+    conn = await mod.registry.connector("echo")
+    assert conn is not None and conn.manifest_json["network"]["hosts"] == ["api.example.com"]
+    slot = await mod.registry.add_env_secret(inst.id, "EXAMPLE_TOKEN")
+    assert slot == "example_token"
+    assert (await mod.registry.instance(inst.id)).state == "needs_config"  # value missing
+    with pytest.raises(ConnectorError):
+        await mod.registry.add_env_secret(inst.id, "bad-name")
 
 
 async def test_service_budget_refused_with_numbers(mod: ConnectorModule) -> None:
@@ -340,13 +367,26 @@ async def test_manifest_title_goes_through_block_list(mod: ConnectorModule) -> N
                                           manifest=manifest("echo", title="SelfMCP login"))
 
 
-async def test_removed_namespace_message(mod: ConnectorModule) -> None:
+async def test_reinstall_after_remove_reuses_the_name(mod: ConnectorModule) -> None:
+    """ADR 0096: a removed connector comes back under its own name, even with a different
+    manifest; the audit trail stays. Another connector cannot take a removed name."""
     inst = await mod.registry.install(manifest("echo"), origin=PASTE)
     await mod.registry.remove(inst.id)
+    again = await mod.registry.install(manifest("echo", title="Echo two"), origin=PASTE)
+    assert (again.id, again.state) == (inst.id, "ready")
+    actions = [a.action for a in await mod.registry.store.audit_rows()]
+    assert "instance.removed" in actions and "connector.replaced" in actions
+    await mod.registry.remove(again.id)
     with pytest.raises(ConnectorError, match="removed instance"):
-        await mod.registry.install(manifest("echo"), origin=PASTE)
-    again = await mod.registry.install(manifest("echo"), origin=PASTE, namespace="echo2")
-    assert again.state == "ready"
+        await mod.registry.install(manifest("other"), origin=PASTE, namespace="echo")
+
+
+async def test_stop_and_restart(mod: ConnectorModule) -> None:
+    inst = await mod.registry.install(manifest("echo"), origin=PASTE)
+    assert (await mod.registry.stop(inst.id)).state == "stopped"
+    assert (await mod.registry.restart(inst.id)).state == "ready"
+    actions = [a.action for a in await mod.registry.store.audit_rows(upstream_id=inst.id)]
+    assert {"instance.stopped", "instance.restarted"} <= set(actions)
 
 
 # ---------------------------------------------------------------- provider

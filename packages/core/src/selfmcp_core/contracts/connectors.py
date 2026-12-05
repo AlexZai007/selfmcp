@@ -421,7 +421,9 @@ class NotificationRule:
 
 
 # ------------------------------------------------------------------ connect (fix F12)
-ConnectKind = Literal["connected", "setup", "catalog", "review", "unsupported", "refused"]
+ConnectKind = Literal["connected", "setup", "catalog", "review", "unsupported", "refused",
+                      # ADR 0096: remove / restart / update, done at once or asked for
+                      "done", "approval"]
 
 
 @dataclass(frozen=True)

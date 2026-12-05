@@ -17,7 +17,7 @@ Interface:
   `0003_m2a_identity_connectors.py` (devices, connector vs instance, events; ADR 0022),
   `0005`/`0006` (M3; ADR 0040), `0007`/`0008` (M4; ADR 0050), `0009` (call-log write key,
   ADR 0073), `0010_m6_ops_history.py` (update/backup/statistics history; ADR 0074),
-  `0011_m7_spaces.py` (spaces, share links, guests, thread, provenance, guest login and
+  `0012_vault_reveal_open.py` (ADR 0096), `0011_m7_spaces.py` (spaces, share links, guests, thread, provenance, guest login and
   tokens; ADR 0088).
 - `expand_only.check_after(head)` — static expand-only check (`selfmcp db expand-check`).
 

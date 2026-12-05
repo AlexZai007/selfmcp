@@ -57,6 +57,7 @@ from selfmcp_core.contracts.vault import (
     DEFAULT_RELOCK_S,
     MAX_RELOCK_S,
     MIN_RELOCK_S,
+    REVEAL_TARGET,
     ItemType,
     LockReason,
     PinnedPasskey,
@@ -254,6 +255,9 @@ class FakeVaultState:
     last_activity: datetime | None = None
     locked_reason: LockReason | None = None
     relock_after_s: int = DEFAULT_RELOCK_S
+    # real vaultd starts with this on (ADR 0096); the fake starts closed so tests of the
+    # approval flow stay explicit, and full-access tests switch it on
+    reveal_open: bool = False
     max_unlock_s: int = DEFAULT_MAX_UNLOCK_S
     items: dict[str, _Item] = field(default_factory=dict)
     inputs: dict[str, set[str]] = field(default_factory=dict)
@@ -360,7 +364,7 @@ class FakeVault:
             relock_after_s=s.relock_after_s, max_unlock_s=s.max_unlock_s,
             locked_reason=None if state == "unlocked" else s.locked_reason,
             passkeys=len(s.passkeys), prf_passkeys=len(s.prf),
-            totp=s.totp_secret is not None)
+            totp=s.totp_secret is not None, reveal_open=s.reveal_open)
 
     def _item(self, item: str) -> _Item:
         it = self.state.items.get(item)
@@ -461,9 +465,18 @@ class FakeVault:
     @_rpc
     async def set_policy(self, *, relock_after_s: int | None = None,
                          max_unlock_s: int | None = None,
+                         reveal_open: bool | None = None,
                          password: str | None = None,
                          approval: ApprovalToken | None = None) -> VaultStatus:
         s = self.state
+        if reveal_open is True and not s.reveal_open:
+            self._owner_proof(password, approval, "vault.policy", REVEAL_TARGET)
+            s.reveal_open = True
+            if relock_after_s is None and max_unlock_s is None:
+                return self._status()
+            password, approval = None, None
+        elif reveal_open is False:
+            s.reveal_open = False
         if relock_after_s is not None and not MIN_RELOCK_S <= relock_after_s <= MAX_RELOCK_S:
             raise VaultInvalidParams("relock_after_s out of range (1 h - 90 d)")
         if max_unlock_s not in (None, 0) and not MIN_RELOCK_S <= max_unlock_s <= MAX_RELOCK_S:
@@ -593,11 +606,12 @@ class FakeVault:
     @_rpc
     async def list_meta(self, *, query: str | None = None, type: ItemType | None = None,
                         cls: SecretClass | None = None,
-                        upstream_id: str | None = None) -> list[VaultItemMeta]:
+                        upstream_id: str | None = None,
+                        trashed: bool = False) -> list[VaultItemMeta]:
         out = []
         for it in self.state.items.values():
             m = it.meta
-            if it.trashed or (type and m.type != type) or (cls and m.cls != cls):
+            if it.trashed != trashed or (type and m.type != type) or (cls and m.cls != cls):
                 continue
             if upstream_id and upstream_id not in m.bound_upstreams:
                 continue
@@ -617,8 +631,16 @@ class FakeVault:
     async def update_item(self, item: str, version: int, *, title: str | None = None,
                           tags: Sequence[str] | None = None,
                           fields: Mapping[str, str] | None = None,
-                          bound_upstreams: Sequence[str] | None = None) -> VaultItemMeta:
+                          bound_upstreams: Sequence[str] | None = None,
+                          merge: bool = False,
+                          remove_fields: Sequence[str] = ()) -> VaultItemMeta:
         it = self._item(item)
+        if merge or remove_fields:
+            base = {**it.fields, **(fields or {})} if merge else dict(
+                fields if fields is not None else it.fields)
+            fields = {k: v for k, v in base.items() if k not in set(remove_fields)}
+            if not fields:
+                raise VaultInvalidParams("fields must be a non-empty object")
         self._need_class(it.meta.cls)
         if it.core_created:
             raise SecretNotAllowed("core-created slot items are not edited by hand")
@@ -641,24 +663,37 @@ class FakeVault:
         it = self._item(item)
         self._need_class(it.meta.cls)
         it.trashed = True
+        it.meta = dataclasses.replace(it.meta, trashed_at=self.state.clock.now())
+
+    @_rpc
+    async def restore_item(self, item: str) -> VaultItemMeta:
+        it = self.state.items.get(item)
+        if it is None or not it.trashed:
+            raise SecretNotFound(item)
+        self._need_class(it.meta.cls)
+        it.trashed = False
+        it.meta = dataclasses.replace(it.meta, trashed_at=None)
+        return it.meta
 
     @_rpc
     async def decrypt_for_reveal(self, item: str, field: str,
-                                 approval: ApprovalToken) -> str:
+                                 approval: ApprovalToken | None) -> str:
         it = self._item(item)
         self._need_class(it.meta.cls)
-        self._approval(approval, "vault.reveal",
-                       ApprovalTarget(item, field, approval.target.draft_id if approval else None))
+        if approval is not None or not self.state.reveal_open:
+            self._approval(approval, "vault.reveal", ApprovalTarget(
+                item, field, approval.target.draft_id if approval else None))
         if field not in it.fields:
             raise SecretNotFound(f"{item}#{field}")
         self.state.decrypts.append((item, field))
         return it.fields[field]
 
     @_rpc
-    async def totp_code(self, item: str, approval: ApprovalToken) -> TotpCode:
+    async def totp_code(self, item: str, approval: ApprovalToken | None) -> TotpCode:
         it = self._item(item)
         self._need_class(it.meta.cls)
-        self._approval(approval, "vault.totp", ApprovalTarget(item))
+        if approval is not None or not self.state.reveal_open:
+            self._approval(approval, "vault.totp", ApprovalTarget(item))
         if it.meta.type != "totp" or "seed" not in it.fields:
             raise SecretNotFound(item)
         now = self.state.clock.now()

@@ -31,4 +31,4 @@ def test_tool_call_partitioned_and_argless():
 
 
 def test_single_linear_head():
-    assert migrate.heads(Settings()) == ["0011_m7_spaces"]
+    assert migrate.heads(Settings()) == ["0012_vault_reveal_open"]

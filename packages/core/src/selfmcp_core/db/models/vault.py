@@ -49,6 +49,8 @@ class VaultMeta(Base):
     unlocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_activity: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     locked_reason: Mapped[str | None] = mapped_column(Text)
+    # ADR 0096: reveals need no per-value approval while unlocked (owner-configurable)
+    reveal_open: Mapped[bool] = mapped_column(Boolean, server_default="true")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
 

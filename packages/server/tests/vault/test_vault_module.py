@@ -91,9 +91,11 @@ async def owner_approves(service, approvals, auth, request_id, **sign):
 async def test_tool_definitions(provider):
     assert isinstance(provider, ToolProvider)
     tools = {t.name: t for t in await provider.list_tools()}
-    assert set(tools) == {"vault_list", "vault_add", "vault_reveal", "vault_totp"}
+    assert set(tools) == {"vault_list", "vault_add", "vault_update", "vault_delete",
+                          "vault_reveal", "vault_totp"}
     assert {n: TOOL_SCOPES[n] for n in tools} == {
         "vault_list": "vault:use", "vault_add": "vault:use",
+        "vault_update": "vault:use", "vault_delete": "vault:use",
         "vault_reveal": "vault:reveal", "vault_totp": "vault:reveal"}
     assert tools["vault_reveal"].sensitive_output and tools["vault_totp"].sensitive_output
     assert tools["vault_add"].effect == "write"

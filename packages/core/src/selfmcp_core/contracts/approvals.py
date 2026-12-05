@@ -43,6 +43,12 @@ ApprovalAction = Literal[
     # M4 (ADR 0050)
     "connector.build",      # Dockerfile build with rootless BuildKit (never for ai sources)
     "registry.allow",       # pull from a third-party OCI registry
+    # ADR 0096
+    "connector.remove",     # stop and remove an installed connector instance
+    "vault.edit",           # change a vault item's values (the app verifies)
+    "vault.delete",         # move a vault item to the vault trash (the app verifies)
+    "notes.delete",         # delete a note when the owner set deletes to "ask"
+    "permissions.lower",    # less protection in the owner's permission settings
 ]
 ACTIONS: frozenset[str] = frozenset(get_args(ApprovalAction))
 # vaultd, not the app, verifies the proof for these (ARCH §6.4). The app only relays it.

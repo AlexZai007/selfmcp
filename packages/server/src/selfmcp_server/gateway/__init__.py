@@ -131,7 +131,8 @@ def build_gateway(ctx: AppContext, *, store: GatewayStore,
     deps = Deps(catalog=lambda: svc.require("catalog"), calllog=lambda: svc.calllog,
                 secrets=secrets, outbox=lambda: svc.outbox, on_draft=on_draft, taint=taint,
                 activity=activity, spaces=spaces,
-                link_registry=lambda: getattr(svc, "link_registry", None))
+                link_registry=lambda: getattr(svc, "link_registry", None),
+                permissions=lambda: getattr(svc, "permissions", None))
     dispatcher = GatewayDispatcher(deps, registry, jobs,
                                    hasher=lambda: args_hasher(ctx.settings),
                                    max_result_bytes=mine.max_result_bytes, clock=ctx.clock)

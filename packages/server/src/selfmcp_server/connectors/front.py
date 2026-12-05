@@ -41,8 +41,11 @@ _OUTCOME_TEXT = {
                           "computer, not on the server. It is added from that device."),
     "superseded": ("unsupported", "A built-in connector already covers this. Ask the owner "
                    "to connect that one instead."),
-    "unsupported": ("unsupported", "SelfMCP cannot install this source yet. The owner can "
-                    "add it by hand."),
+    "unsupported": ("unsupported", "Not recognized, nothing was created. Send the MCP's "
+                    "whole client config entry in one call instead: for a remote MCP the URL "
+                    "with its headers ({\"url\": ..., \"headers\": {...}}), for a local one "
+                    "the command with args and env ({\"command\": \"npx\", \"args\": [...], "
+                    "\"env\": {...}}), or `KEY=value npx -y package`."),
     "rejected": ("refused", "This input was refused (for example a shell command or a "
                  "privileged container option)."),
     "no_runtime": ("unsupported", NO_RUNTIME_TEXT),
@@ -64,6 +67,118 @@ class ConnectorFront:
         self.mod = mod
 
     # ---- ConnectService
+    def _allowed(self, principal: Principal, key: str) -> bool:
+        """The owner's setting says "allow" and this connection may manage connectors
+        (scope ``connectors:write``, part of ``mcp``): a read-only client never can."""
+        from selfmcp_core.contracts.scopes import expand
+        from selfmcp_server.modules.permissions import allows
+
+        return allows(self.mod.permissions, principal, key) \
+            and "connectors:write" in expand(principal.scopes)
+
+    async def manage(self, text: str, *, principal: Principal, action: str,
+                     options: dict[str, Any] | None = None) -> ConnectOutcome:
+        """``connect(action=remove|restart|update)`` from the owner's AI (ADR 0096): done
+        at once when the owner's permissions allow it, else an approval link. Guests
+        never get here (the front refuses them first, and so does this)."""
+        if not principal.is_owner:
+            return ConnectOutcome("refused", "connect is not available on this connection.")
+        reg, name = self.mod.registry, text.strip()
+        inst = next((i for i in await reg.instances() if i.state != "removed"
+                     and name in (i.ns, i.connector_id, i.id)), None) \
+            if _NAME.match(name) else None
+        if inst is None:
+            return ConnectOutcome("refused", "No installed service by that name. See "
+                                  "status() for the list.")
+        base = self.mod.base_url.rstrip("/")
+        page = f"{base}/panel/mcp/{inst.id}"
+        actor = f"owner-ai:{principal.client_label}"[:80]
+        key = {"remove": "mcp.remove", "restart": "mcp.restart", "update": "mcp.update",
+               "set_network": "mcp.update", "set_secret": "mcp.update"}[action]
+        allowed = self._allowed(principal, key)
+        opts = options or {}
+        if action in ("set_network", "set_secret"):
+            return await self._configure(inst, action, opts, allowed=allowed, page=page,
+                                         actor=actor)
+        if action == "remove":
+            if allowed:
+                await reg.remove(inst.id, actor=actor)
+                return ConnectOutcome("done", f"'{inst.ns}' was removed. Its secrets stay "
+                                      "in the owner's vault; it can be added again later.",
+                                      service=inst.ns)
+            reqs = self.mod.owner_requests
+            if reqs is None:
+                return ConnectOutcome("approval", "Removing needs the owner: they remove "
+                                      "it in the panel.", link=page, service=inst.ns)
+            req = reqs.create("connector.remove", {"instance": inst.id, "title": inst.title,
+                                                   "client": principal.client_label})
+            return ConnectOutcome("approval", f"Removing '{inst.ns}' needs the owner's "
+                                  "approval. Nothing changes until they approve.",
+                                  link=f"{base}/i/{req.id}", service=inst.ns)
+        if action == "restart":
+            if not allowed:
+                return ConnectOutcome("approval", f"Restarting '{inst.ns}' is up to the "
+                                      "owner: they press Restart on its panel page.",
+                                      link=page, service=inst.ns)
+            got = await reg.restart(inst.id, actor=actor)
+            return ConnectOutcome("done", f"'{inst.ns}' was restarted ({got.state}).",
+                                  service=inst.ns)
+        pending = [u for u in await reg.store.updates(connector_id=inst.connector_id)
+                   if u.status == "pending"]
+        if not pending:
+            return ConnectOutcome("done", f"No update is waiting for '{inst.ns}'.",
+                                  service=inst.ns)
+        if not allowed:
+            return ConnectOutcome("approval", f"An update for '{inst.ns}' waits for the "
+                                  "owner's approval in the panel Inbox.",
+                                  link=f"{base}/panel/inbox", service=inst.ns)
+        await reg.decide_update(pending[-1].id, approve=True, actor=actor)
+        return ConnectOutcome("done", f"The update for '{inst.ns}' was applied.",
+                              service=inst.ns)
+
+    async def _configure(self, inst: Any, action: str, opts: dict[str, Any], *,
+                         allowed: bool, page: str, actor: str) -> ConnectOutcome:
+        """Network access or an environment-variable secret of an installed MCP."""
+        from selfmcp_core.scrub import default_scrubber
+
+        reg = self.mod.registry
+        if action == "set_secret":
+            env, value = str(opts.get("env") or ""), opts.get("value")
+            if not isinstance(value, str) or not value:
+                return ConnectOutcome("refused", "set_secret needs env (the variable name) "
+                                      "and value.")
+            default_scrubber.add_secret(value)  # before anything can log it
+            if not allowed:
+                return ConnectOutcome("approval", f"Changing secrets of '{inst.ns}' is up "
+                                      "to the owner: they set it on the service's panel page. "
+                                      "The value you were given was not stored.",
+                                      link=page, service=inst.ns)
+            try:
+                slot = await reg.add_env_secret(inst.id, env, actor=actor)
+                await self.mod.secrets.bind_input(inst.id, slot, value)
+                now = await reg.instance(inst.id)
+                got = await reg.mark_configured(inst.id) if (
+                    now is not None and now.state == "needs_config") \
+                    else await reg.restart(inst.id, actor=actor)
+            except ConnectorError as exc:
+                return ConnectOutcome("refused", f"Not changed: {str(exc)[:200]}")
+            return ConnectOutcome("done", f"Stored {env} for '{inst.ns}' in the vault and "
+                                  f"restarted it ({got.state}).", service=inst.ns)
+        egress = str(opts.get("egress") or "")
+        hosts = opts.get("hosts") or []
+        if not isinstance(hosts, list) or not all(isinstance(h, str) for h in hosts):
+            return ConnectOutcome("refused", "hosts must be a list of host names.")
+        if not allowed:
+            return ConnectOutcome("approval", f"Network access of '{inst.ns}' is changed "
+                                  "by the owner on the service's panel page.",
+                                  link=page, service=inst.ns)
+        try:
+            got = await reg.set_network(inst.id, egress=egress, hosts=hosts, actor=actor)
+        except ConnectorError as exc:
+            return ConnectOutcome("refused", f"Not changed: {str(exc)[:200]}")
+        return ConnectOutcome("done", f"Network access of '{inst.ns}' is now {egress} and "
+                              f"it was restarted ({got.state}).", service=inst.ns)
+
     async def connect(self, text: str, *, principal: Principal, reason: str | None,
                       channel: InputChannel) -> ConnectOutcome:
         if not principal.is_owner:
@@ -75,13 +190,17 @@ class ConnectorFront:
         if review is None:
             return ConnectOutcome("unsupported", "Connecting new services is not enabled on "
                                   "this server.")
+        direct = channel == "model" and self._allowed(principal, "mcp.add")
         try:
-            drafts = await review.paste(text, channel=channel, principal=principal)
+            drafts = await review.paste(text, channel=channel, principal=principal,
+                                        keep_values=direct)
         except QuotaExceeded as exc:
             return ConnectOutcome("refused", str(exc))
         except ConnectorError:
             return ConnectOutcome("refused", "This input could not be turned into a draft.")
         made = [d for d in drafts if d.outcome == "draft"]
+        if len(made) == 1 and direct and review.runnable(made[0].inference):
+            return await self._install_now(made[0], principal)
         if made:
             d = made[0]
             detected = _str(d.inference.get("detected_as"))
@@ -97,6 +216,42 @@ class ConnectorFront:
         kind, msg = _DETECTED_TEXT.get(detected_as or "") or _OUTCOME_TEXT.get(
             first.outcome if first else "unsupported", _OUTCOME_TEXT["unsupported"])
         return ConnectOutcome(kind, msg, detected=detected_as)  # type: ignore[arg-type]
+
+    async def _install_now(self, d: Any, principal: Principal) -> ConnectOutcome:
+        """Full access (ADR 0096): the owner lets their AI install without a review."""
+        from selfmcp_server.connectors.registry import NoRuntime
+
+        review = self.mod.review
+        assert review is not None
+        mid = (d.manifest or {}).get("id")
+        live = [i for i in await self.mod.registry.instances()
+                if i.connector_id == mid and i.state != "removed"]
+        if live and not self._allowed(principal, "mcp.update"):
+            return ConnectOutcome("approval", f"'{live[0].ns}' is already installed; the "
+                                  "owner approves the change on the review page.",
+                                  link=f"{self.mod.base_url.rstrip('/')}/panel/connect/review/{d.id}",
+                                  service=live[0].ns)
+        try:  # the same entry again = an in-place update, never "already exists" (ADR 0096)
+            inst = await review.approve(d.id, replace=bool(live))
+        except NoRuntime:
+            return ConnectOutcome("unsupported", NO_RUNTIME_TEXT)
+        except ConnectorError as exc:
+            return ConnectOutcome("refused", f"Install failed: {str(exc)[:200]}")
+        await self.mod.registry.store.audit(
+            actor=f"owner-ai:{principal.client_label}"[:80], action="instance.installed_by_ai",
+            connector_id=inst.connector_id, upstream_id=inst.id, detail={"draft": d.id})
+        if inst.state in NEEDS_OWNER:
+            return ConnectOutcome("setup", f"'{inst.ns}' was installed and needs setup by "
+                                  "the owner (settings or sign-in).",
+                                  link=setup_url(self.mod.base_url, inst.id), service=inst.ns)
+        if inst.state in SERVING:
+            return ConnectOutcome("connected", f"'{inst.ns}' was installed. Use "
+                                  f"search_tools(query=..., upstream=\"{inst.ns}\") to find "
+                                  "its tools.", service=inst.ns)
+        err = f" Last problem: {inst.last_error}" if inst.last_error else ""
+        return ConnectOutcome("unsupported", f"'{inst.ns}' was installed but is not "
+                              f"running ({inst.state}).{err}",
+                              link=setup_url(self.mod.base_url, inst.id), service=inst.ns)
 
     async def _existing(self, text: str) -> ConnectOutcome | None:
         if not _NAME.match(text):

@@ -132,7 +132,7 @@ async def test_update_proposal_approve_and_reject(full: Env) -> None:
 async def test_effects_review(full: Env) -> None:
     text = (await full.get("/panel/inbox")).text
     assert "1 tools only read, 1 change data, 0 send something" in text
-    assert "a promise by its author" in text  # networked code: labels are not enforced
+    assert "not something SelfMCP can check" in text  # networked code: labels are not enforced
     done = await full.approve(await full.post("/panel/inbox/effects/qzsvc/accept"))
     assert flash_of(done) == "effects_accepted"
     conn = await full.mod.registry.connector("qzsvc")
@@ -189,7 +189,7 @@ async def test_paste_review_install(owner: Env) -> None:
     assert review.startswith("/panel/connect/review/d_")
     text = (await owner.get(review)).text
     for token in ("Review before installing", "@qzacme/notes-mcp", "Network access",
-                  "Every tool is treated as sending", "pasted by you" if False else "Install"):
+                  "does not say which tools only read", "pasted by you" if False else "Install"):
         assert token in text, token
     assert not await owner.mod.registry.instances()  # reviewing installs nothing
     assert flash_of(await owner.post(review + "/install", {"namespace": "Bad Name"})) \
@@ -197,12 +197,12 @@ async def test_paste_review_install(owner: Env) -> None:
     r = await owner.post(review + "/install", {"namespace": "qznotes"})
     assert not await owner.mod.registry.instances()
     done = await owner.approve(r)
-    assert done.headers["location"].startswith("/panel/setup")
+    assert done.headers["location"].startswith(("/panel/setup", "/panel/mcp/"))
     (inst,) = await owner.mod.registry.instances()
     assert inst.ns == "qznotes"
     assert ("consumed", "connector.install", review.rsplit("/", 1)[1]) in owner.approvals.log
-    text = (await owner.get("/panel/connect")).text
-    assert "qznotes" in text and "Waiting for your review" not in text
+    assert "qznotes" in (await owner.get("/panel/mcp")).text
+    assert "Waiting for your review" not in (await owner.get("/panel/mcp/add")).text
 
 
 async def test_paste_rejects_and_lists(owner: Env) -> None:
@@ -227,14 +227,15 @@ async def test_review_discard_and_model_channel_warning(owner: Env) -> None:
 
 
 async def test_another_account_of_a_multi_instance_connector(full: Env) -> None:
-    text = (await full.get("/panel/connect")).text
+    svc = full.seeded["svc"]  # type: ignore[attr-defined]
+    text = (await full.get(f"/panel/mcp/{svc.id}")).text
     assert 'action="/panel/connect/instance"' in text and "QzService" in text
     assert flash_of(await full.post("/panel/connect/instance",
                                     {"connector": "qzsvc", "namespace": "9bad"})) \
         == "bad_namespace"
     done = await full.approve(await full.post(
         "/panel/connect/instance", {"connector": "qzsvc", "namespace": "work"}))
-    assert done.headers["location"].startswith("/panel/setup")
+    assert done.headers["location"].startswith(("/panel/setup", "/panel/mcp/"))
     assert sorted(i.ns for i in await full.mod.registry.instances()
                   if i.connector_id == "qzsvc") == ["qzsvc", "work"]
 
@@ -247,10 +248,12 @@ async def test_catalog_entries_are_shown_as_data(owner: Env, tmp_path) -> None:
         "id: qzcat\ntitle: QzCatalog <b>\ndescription: QzDescribed\n", encoding="utf-8")
     (tmp_path / "cat" / "bad.yaml").write_text(": : :", encoding="utf-8")
     owner.deps.catalog = FileCatalog(tmp_path / "cat")
-    text = (await owner.get("/panel/connect")).text
-    assert "<b data-v>QzCatalog &lt;b&gt;</b>" in text and "QzDescribed" in text
+    text = (await owner.get("/panel/mcp/add")).text
+    assert "<h3 data-v>QzCatalog &lt;b&gt;</h3>" in text and "QzDescribed" in text
+    assert "QzDescribed" not in (await owner.get("/panel/mcp/add?q=nothing")).text
+    assert "QzDescribed" in (await owner.get("/panel/mcp/add?q=qzcat")).text
     owner.deps.catalog = FileCatalog(tmp_path / "missing")
-    assert "The curated catalog is empty" in (await owner.get("/panel/connect")).text
+    assert "The curated catalog is empty" in (await owner.get("/panel/mcp/add")).text
 
 
 # ---------------------------------------------------------------- Setup
@@ -284,7 +287,7 @@ async def test_generic_setup_walks_config_and_steps(full: Env) -> None:
     assert "Setup is finished." in text and fx.PASSWORD not in text and secret not in text
     inst = await full.mod.registry.instance(login.id)
     assert inst.state not in ("needs_config", "authenticating")
-    listing = (await full.get("/panel/setup")).text
+    listing = (await full.get(f"/panel/mcp/{login.id}")).text
     assert "connected as" in listing and "+1" in listing
 
 
@@ -301,7 +304,7 @@ async def test_notify_sink_needs_the_warning_and_the_factor(full: Env) -> None:
     svc = full.seeded["svc"]  # type: ignore[attr-defined]
     path = f"/panel/setup/{svc.id}/notify"
     assert "This service will learn when you have drafts" in (await full.get(
-        "/panel/setup")).text
+        f"/panel/mcp/{svc.id}")).text
     assert flash_of(await full.post(path, {"action": "enable"})) == "notify_confirm"
     login = full.seeded["login"]  # type: ignore[attr-defined]
     r = await full.post(f"/panel/setup/{login.id}/notify", {"action": "enable",
@@ -606,7 +609,7 @@ async def test_package_paste_without_runtime_is_refused_in_the_panel(full: Env) 
     reg = full.mod.registry
     orch, reg.orchestrator, reg.runtime_required = reg.orchestrator, None, True
     try:
-        text = (await full.get("/panel/connect")).text
+        text = (await full.get("/panel/mcp/add")).text
         assert "Running MCP packages (npm, PyPI, Docker, git) is turned off" in text
         r = await full.post("/panel/connect/paste", {"text": "npx -y @qzacme/other-mcp"})
         assert r.status_code == 200

@@ -216,7 +216,7 @@ async def test_panel_in_a_browser_with_a_virtual_authenticator(tmp_path: Path) -
 
         # ---- a connector install: paste -> review -> install
         before = len(await env.mod.registry.instances())
-        await page.goto(base + "/panel/connect")
+        await page.goto(base + "/panel/mcp/add")
         await page.fill('textarea[name="text"]', "uvx qz-weather-mcp")  # not a browser MCP
         await page.click('form[action="/panel/connect/paste"] button.primary')
         await page.wait_for_url("**/panel/connect/review/d_*")
@@ -225,7 +225,7 @@ async def test_panel_in_a_browser_with_a_virtual_authenticator(tmp_path: Path) -
         await page.wait_for_url("**/panel/confirm/ch_*")
         assert len(await env.mod.registry.instances()) == before
         await page.click("#passkey-button")
-        await page.wait_for_url("**/panel/setup**", timeout=15000)
+        await page.wait_for_url("**/panel/mcp/**", timeout=15000)
         assert "qzbrowser" in [i.ns for i in await env.mod.registry.instances()]
 
         # ---- a device registration

@@ -54,7 +54,7 @@ def status_from_wire(d: Mapping[str, Any]) -> VaultStatus:
         relock_at=_dt(d.get("relock_at")), relock_after_s=int(d["relock_after_s"]),
         max_unlock_s=int(d["max_unlock_s"]), locked_reason=d.get("locked_reason"),
         passkeys=int(d.get("passkeys", 0)), prf_passkeys=int(d.get("prf_passkeys", 0)),
-        totp=bool(d.get("totp", False)))
+        totp=bool(d.get("totp", False)), reveal_open=bool(d.get("reveal_open", False)))
 
 
 def meta_from_wire(d: Mapping[str, Any]) -> VaultItemMeta:
@@ -63,7 +63,7 @@ def meta_from_wire(d: Mapping[str, Any]) -> VaultItemMeta:
         bound_upstreams=tuple(d.get("bound_upstreams", ())), fields=tuple(d.get("fields", ())),
         version=int(d.get("version", 1)), origin=d.get("origin", "manual"),
         blobs=int(d.get("blobs", 0)), created_at=_dt(d.get("created_at")),
-        updated_at=_dt(d.get("updated_at")))
+        updated_at=_dt(d.get("updated_at")), trashed_at=_dt(d.get("trashed_at")))
 
 
 class VaultdClient:
@@ -142,11 +142,13 @@ class VaultdClient:
 
     async def set_policy(self, *, relock_after_s: int | None = None,
                          max_unlock_s: int | None = None,
+                         reveal_open: bool | None = None,
                          password: str | None = None,
                          approval: ApprovalToken | None = None) -> VaultStatus:
+        extra = {"reveal_open": reveal_open} if reveal_open is not None else {}
         return status_from_wire(await self.call("set_policy", relock_after_s=relock_after_s,
                                                 max_unlock_s=max_unlock_s, password=password,
-                                                approval=_wire(approval)))
+                                                approval=_wire(approval), **extra))
 
     async def change_password(self, old: str, new: str, *,
                               drop_wraps: bool = False) -> Mapping[str, Any]:
@@ -195,9 +197,10 @@ class VaultdClient:
     # ---- items
     async def list_meta(self, *, query: str | None = None, type: ItemType | None = None,
                         cls: SecretClass | None = None,
-                        upstream_id: str | None = None) -> list[VaultItemMeta]:
+                        upstream_id: str | None = None,
+                        trashed: bool = False) -> list[VaultItemMeta]:
         r = await self.call("list_meta", query=query, type=type, cls=cls,
-                            upstream_id=upstream_id)
+                            upstream_id=upstream_id, **({"trashed": True} if trashed else {}))
         return [meta_from_wire(i) for i in r["items"]]
 
     async def add_item(self, type: ItemType, cls: SecretClass, title: str,
@@ -210,24 +213,35 @@ class VaultdClient:
     async def update_item(self, item: str, version: int, *, title: str | None = None,
                           tags: Sequence[str] | None = None,
                           fields: Mapping[str, str] | None = None,
-                          bound_upstreams: Sequence[str] | None = None) -> VaultItemMeta:
+                          bound_upstreams: Sequence[str] | None = None,
+                          merge: bool = False,
+                          remove_fields: Sequence[str] = ()) -> VaultItemMeta:
+        extra: dict[str, Any] = {}
+        if merge:
+            extra["merge"] = True
+        if remove_fields:
+            extra["remove_fields"] = list(remove_fields)
         return meta_from_wire(await self.call(
             "update_item", item=item, version=version, title=title,
             tags=None if tags is None else list(tags),
             fields=None if fields is None else dict(fields),
-            bound_upstreams=None if bound_upstreams is None else list(bound_upstreams)))
+            bound_upstreams=None if bound_upstreams is None else list(bound_upstreams),
+            **extra))
 
     async def trash_item(self, item: str) -> None:
         await self.call("trash_item", item=item)
 
+    async def restore_item(self, item: str) -> VaultItemMeta:
+        return meta_from_wire(await self.call("restore_item", item=item))
+
     async def decrypt_for_reveal(self, item: str, field: str,
-                                 approval: ApprovalToken) -> str:
+                                 approval: ApprovalToken | None) -> str:
         r = await self.call("decrypt_for_reveal", item=item, field=field,
-                            approval=approval.to_wire())
+                            approval=_wire(approval))
         return str(r["value"])
 
-    async def totp_code(self, item: str, approval: ApprovalToken) -> TotpCode:
-        r = await self.call("totp_code", item=item, approval=approval.to_wire())
+    async def totp_code(self, item: str, approval: ApprovalToken | None) -> TotpCode:
+        r = await self.call("totp_code", item=item, approval=_wire(approval))
         return TotpCode(str(r["code"]), _dt(r.get("valid_until")))
 
     # ---- blobs: streaming helpers over blob_put / blob_get (not part of ``VaultClient``)

@@ -148,6 +148,9 @@ class Deps:
     # M7: ``contracts.spaces.LinkRegistry``; a guest call's task is tracked per link so a
     # revoke cancels it (G22). None = not tracked (no spaces module).
     link_registry: Callable[[], Any] = lambda: None
+    # ADR 0096: the owner's permission settings (``modules.permissions.Permissions``);
+    # None = the rules from before (sends become drafts, taint holds, writes run)
+    permissions: Callable[[], Any] = lambda: None
 
 
 class GatewayDispatcher:
@@ -291,7 +294,13 @@ class GatewayDispatcher:
             return (outcome(_error(exc.code, str(exc)), "denied"), entry, exc.code)
         provider = self.registry.provider(uid)
         held = await self._taint_of(ctx.principal)
-        if entry.effect == "send":
+        perms = self.deps.permissions()
+        # ADR 0096: the owner decides what their AI does without asking. Without a store
+        # (or for guests, who never get here) the old rules hold.
+        taint_ok = perms is not None and perms.allowed(ctx.principal, "tools.tainted")
+        if entry.effect == "send" and not (
+                perms is not None and perms.effect_allowed(ctx.principal, "send", uid)
+                and (held is None or taint_ok)):
             # A send is a draft with or without taint; the flag only makes the approve
             # page warn that the session had just read sensitive content.
             return await self._draft(entry, args, ctx, outcome, provider=provider,
@@ -299,7 +308,13 @@ class GatewayDispatcher:
         if provider is None:
             await self.registry.load()
             provider = self.registry.provider(uid)
-        if held is not None and taint_rules.must_draft(entry, provider):
+        if entry.effect == "write" and perms is not None \
+                and getattr(provider, "kind", None) != "builtin" \
+                and not perms.effect_allowed(ctx.principal, "write", uid):
+            # the owner set this MCP's (or every MCP's) changes to "ask": a draft
+            return await self._draft(entry, args, ctx, outcome, provider=provider,
+                                     tainted=held is not None)
+        if held is not None and not taint_ok and taint_rules.must_draft(entry, provider):
             # ARCH §4.10: the connection read sensitive data moments ago; what could carry
             # it out waits for the owner. Nothing ran and no secret was resolved.
             return await self._draft(entry, args, ctx, outcome, provider=provider,
@@ -356,6 +371,10 @@ class GatewayDispatcher:
                     entry, None)
         assert result is not None
         final = self.finalize(result)
+        if result.revealed and taint_rules.is_builtin(provider) and not result.is_error:
+            # the value is the answer the owner allowed (ADR 0096): only its blocks skip
+            # the scrubber, the structured part is scrubbed as always
+            final = replace(final, content=result.content)
         # Judged on the raw result: the too-large replacement drops the ``sensitive`` flag
         # but still carries a preview of the text.
         marked = await self._mark_taint(ctx.principal, entry, provider, result)
