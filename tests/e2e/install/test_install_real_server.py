@@ -144,12 +144,19 @@ def test_whole_install_against_the_deployed_server(bed: Any, tmp_path: Path) -> 
 
     # owner approval came from a real sign-in: one device, every token bound to it
     assert out.upload is not None and out.upload.device_id is not None
-    assert sorted(calls) == ["claude_code", "codex", "cursor"]
+    assert sorted(calls) == ["claude_code", "codex", "cursor", "opencode"]
     for c in out.clients:
         assert c.verified == (c.client != "claude_desktop"), c.client
     verify = out.phases["verify"].detail
     assert verify["manifest_ok"] is True and verify["restic_verified"] is False
-    assert len(await_drafts(h)) == len(exp["drafts"])
+    # connect path (ADR 0103): what the server took has a draft; a bed without the
+    # connector runtime takes remote MCPs only, the rest stay in the clients
+    from selfmcp_installer.migrate.ledger import LANDED
+
+    led = json.loads((w.ctx.home.root / "migration.json").read_text())
+    landed = [r for r in led["connected"].values() if r["status"] in LANDED]
+    assert landed and len(led["connected"]) == len(exp["drafts"])
+    assert len(await_drafts(h)) >= len(landed)
 
     # nothing planted reached the installer's state or log; no backup -> nothing trashed
     from selfmcp_installer.contracts.state import dump_state
