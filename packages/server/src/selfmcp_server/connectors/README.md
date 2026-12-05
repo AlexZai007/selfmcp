@@ -17,7 +17,9 @@ proposals, review, `__setup`, events and rules (ARCH §4, ADR 0017, 0020, 0027).
   (long-poll + `secret_update` re-validation), `review.ReviewBackend` (offline paste).
 - `front.ConnectorFront` = slot `connectors`: `connect` (paste -> install at once under
   the owner's Permissions, else draft + review link; `manage` remove/restart/update/
-  set_network/set_secret, ADR 0096) and `cold_start_hints` (F6, F12). `pkgmeta`: latest
+  set_network/set_secret/configure/copy/clear_data, ADR 0096, 0100) and
+  `cold_start_hints` (F6, F12). `runsettings.RunSettings`: args, env, files, copies, data
+  folder of one MCP (ADR 0100). `pkgmeta`: latest
   version + README env hints from npm/PyPI.
 - `runner.RunnerOrchestrator` (lifecycle port over the orchestrator + bridge socket; reads
   the bridge's message stream, so runner connectors can ask, ADR 0044), `hub.ConnectorHub`

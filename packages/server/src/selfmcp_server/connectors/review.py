@@ -71,6 +71,11 @@ class Draft:
     probes: dict[str, Any] = field(default_factory=dict)
     status: DraftStatus = "pending"
     instance_id: str | None = None
+    # ADR 0100: config files given with the paste. Plain ones keep their content here;
+    # secret ones are owner items in the vault (path -> ref), never content
+    files: list[dict[str, str]] = field(default_factory=list)
+    file_refs: dict[str, str] = field(default_factory=dict)
+    file_notes: list[str] = field(default_factory=list)
 
     @property
     def manifest(self) -> dict[str, Any] | None:
@@ -155,7 +160,8 @@ class ReviewBackend:
     async def paste(self, text: str, *, channel: InputChannel,
                     principal: Principal | None = None,
                     origin_label: str | None = None,
-                    to_server: bool = False, keep_values: bool = False) -> list[Draft]:
+                    to_server: bool = False, keep_values: bool = False,
+                    files: Sequence[Mapping[str, Any]] = ()) -> list[Draft]:
         """``to_server``: the owner's "move to the server" of a local MCP (Devices screen,
         ADR 0085); inference then ignores the signals that keep it on the computer. Owner
         channel only."""
@@ -192,6 +198,8 @@ class ReviewBackend:
                       connection_id=conn_id, outcome=outcome, inference=pub,
                       secret_refs=refs,
                       secret_origin=(origin_label or "panel paste") if refs else None)
+            if outcome == "draft" and files:
+                await self._take_files(d, files, keep=channel == "owner" or keep_values)
             if outcome != "draft":
                 # ADR 0096: nothing to review, so no draft and no review page; the
                 # caller tells the AI (or the panel) what to send instead
@@ -207,6 +215,42 @@ class ReviewBackend:
                         "detected_as": pub.get("detected_as"), "slots": sorted(refs)})
             out.append(d)
         return out
+
+    async def _take_files(self, d: Draft, given: Sequence[Mapping[str, Any]], *,
+                          keep: bool) -> None:
+        """Match given files to what the entry reads (by local path, mount path or name;
+        a ``/config/...`` path is taken as is). A file holding secrets goes to the vault
+        when the values may be kept, else it is dropped and the owner adds it on review."""
+        from selfmcp_core.connectors import runconf as RC
+
+        needs = [n for n in d.inference.get("files") or [] if isinstance(n, Mapping)]
+        for f in list(given)[:RC.MAX_FILES]:
+            raw = str(f.get("path") or f.get("name") or "")
+            content = f.get("content")
+            path = RC.match_file(needs, raw) or (raw if raw.startswith(RC.FILES_DIR + "/")
+                                                 else None)
+            if path is None or not isinstance(content, str):
+                d.file_notes.append(f"not used: {raw[:80] or 'a file without a path'} "
+                                    "(the entry does not read it)")
+                continue
+            try:
+                path = RC.check_path(path)
+                RC.check_content(path, content)
+            except RC.RunConfError as exc:
+                d.file_notes.append(str(exc))
+                continue
+            found = RC.secret_values_in(content)
+            for v in found:
+                default_scrubber.add_secret(v)
+            if found or f.get("secret"):
+                if not keep or self.owner_items is None:
+                    d.file_notes.append(f"{path} holds secrets and was not kept; the owner "
+                                        "adds it on the review page")
+                    continue
+                d.file_refs[path] = await self.owner_items.add_owner_item(content)
+            else:
+                d.files = [x for x in d.files if x.get("path") != path]
+                d.files.append({"path": path, "content": content})
 
     async def purge_unusable(self) -> int:
         """Pending drafts with nothing to install (made before ADR 0096) are dropped from
@@ -352,7 +396,8 @@ class ReviewBackend:
     async def approve(self, draft_id: str, *, namespace: str | None = None,
                       choices: ReviewChoices | None = None,
                       config: Mapping[str, Any] | None = None,
-                      replace: bool = False) -> InstanceRecord:
+                      replace: bool = False,
+                      files: Sequence[Mapping[str, Any]] | None = None) -> InstanceRecord:
         """Owner pressed Install (or Update, ``replace``: the connector is installed
         already and this draft replaces its manifest in place, ADR 0096). Trust comes
         from the observed origin, never the draft."""
@@ -378,9 +423,36 @@ class ReviewBackend:
                 await self.owner_items.bind_existing(inst.id, slot, ref)
             inst = await self.registry.mark_configured(inst.id) \
                 if inst.state == "needs_config" else inst
+        inst = await self._install_files(inst, d, files or ())
         d.status, d.instance_id = "approved", inst.id
         await self.drafts.put(d)
         return inst
+
+    async def _install_files(self, inst: InstanceRecord, d: Draft,
+                             given: Sequence[Mapping[str, Any]]) -> InstanceRecord:
+        """The draft's files and the ones given now (review page) become the instance's
+        config files (ADR 0100); secret ones are bound from the vault. Then the MCP is
+        (re)started with them."""
+        from selfmcp_server.connectors.runsettings import Change, RunSettings
+
+        by_path = {str(f["path"]): dict(f) for f in d.files}
+        refs = dict(d.file_refs)
+        for f in given:
+            p = str(f.get("path") or "")
+            by_path[p] = dict(f)
+            refs.pop(p, None)
+        if not by_path and not refs:
+            return inst
+        rs = RunSettings(self.registry)
+        try:
+            inst = await rs.apply(inst.id, Change(files=list(by_path.values())),
+                                  restart=False)
+            if refs:
+                inst = await rs.bind_file_refs(inst.id, refs, self.owner_items)
+        except ConnectorError as exc:
+            return await self.registry.set_state(inst.id, "error", reason=str(exc)[:300]) \
+                if inst.state != "error" else inst
+        return await rs._restart(inst.id, "owner")
 
     async def _pending(self, draft_id: str) -> Draft:
         d = await self.drafts.get(draft_id)

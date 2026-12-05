@@ -80,6 +80,7 @@ class RunRecord:
     secrets: Mapping[str, str]
     pin: str | None
     run_mode: RunMode
+    run: Any = None  # ``runconf.RunConf`` of this copy (ADR 0100); None = defaults
 
 
 RecordSource = Callable[[str], Awaitable[RunRecord]]
@@ -379,14 +380,20 @@ class RunnerOrchestrator:
         try:
             return run_spec(rec.manifest, instance=instance_id, artifact=art.get("artifact"),
                             image=image, config=rec.config, secrets=rec.secrets,
-                            launcher=art.get("launcher"), approved_registries=approved)
+                            launcher=art.get("launcher"), approved_registries=approved,
+                            run=rec.run)
         except (MappingError, ValueError) as exc:
             raise RunnerError(f"cannot build the run: {default_scrubber.scrub(str(exc))[:300]}"
                               ) from None
 
     async def _register_scrub(self, instance_id: str) -> None:
+        from selfmcp_core.connectors.runconf import file_slot, secret_values_in
+
         rec = await self.records(instance_id)
         values = [v for v in rec.secrets.values() if v]
+        for f in getattr(rec.run, "files", ()):  # each secret inside a config file too
+            if f.secret and rec.secrets.get(f.slot or file_slot(f.path)):
+                values += secret_values_in(rec.secrets[f.slot or file_slot(f.path)])
         for v in values:
             if self.scrub is not None:
                 self.scrub(instance_id, v)
@@ -431,6 +438,29 @@ class RunnerOrchestrator:
             raise RunnerError("volume copy to trash was not verified; nothing was removed")
         return ", ".join(paths) or None
 
+    async def data_usage(self, instance_id: str) -> int | None:
+        """Bytes in the MCP's data folder (ADR 0100); None before its first start."""
+        from selfmcp_core.connectors.runconf import DATA_VOLUME
+        from selfmcp_orchestrator.client import OrchestratorError
+
+        try:
+            return int(await self.api.volume_usage(instance_id, DATA_VOLUME))
+        except OrchestratorError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    async def clear_data(self, instance_id: str) -> str | None:
+        """Data folder -> server trash (verified copy), then removed; the next start makes
+        an empty one. Returns the trash path."""
+        from selfmcp_core.connectors.runconf import DATA_VOLUME
+
+        self._forget(instance_id)
+        res = await self.api.clear_volume(instance_id, DATA_VOLUME)
+        if not res.get("verified"):
+            raise RunnerError("the copy to the trash was not verified; nothing was removed")
+        return str(res["trash"]) if res.get("trash") else None
+
     async def call_reserved(self, instance_id: str, tool: str,
                             arguments: Mapping[str, Any]) -> Any:
         result = await self.rpc(instance_id, "tools/call",
@@ -473,6 +503,8 @@ class RunnerOrchestrator:
                 self._forget(instance_id)  # an older child: its stream reader goes too
                 cur = _Live(socket=str(st.socket), token=str(st.app_token))
                 self._live[instance_id] = cur
+                if rec.run_mode != "service":  # a new child: its log scrub values
+                    await self._register_scrub(instance_id)
             if not cur.initialized:
                 await self._wait_socket(cur)
                 await self._open_stream(instance_id, cur)

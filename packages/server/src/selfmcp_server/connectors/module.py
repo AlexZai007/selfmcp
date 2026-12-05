@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from selfmcp_core.clock import Clock, system_clock
+from selfmcp_core.connectors import runconf
 from selfmcp_core.contracts.connectors import ConnectorManifest, SourceOrigin
 from selfmcp_core.contracts.types import InputChannel, Trust
 from selfmcp_server.connectors import policy
@@ -168,6 +169,13 @@ class ConnectorModule:
     permissions: Any = None
     owner_requests: Any = None
 
+    @property
+    def run_settings(self) -> Any:
+        """``runsettings.RunSettings`` over the registry (ADR 0100)."""
+        from selfmcp_server.connectors.runsettings import RunSettings
+
+        return RunSettings(self.registry)
+
 
 def curated_lock_files(root: Path | None = None) -> Callable[[Mapping[str, Any]],
                                                               dict[str, str]]:
@@ -219,9 +227,12 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
     async def slots(upstream_id: str) -> tuple[frozenset[str], frozenset[str]]:
         try:
             mj = await holder["r"].manifest_json(upstream_id)
+            inst = await holder["r"].instance(upstream_id)
         except Exception:
             return frozenset(), frozenset()
-        return frozenset(_input_slots(mj)), output_slot_names(mj)
+        # ADR 0100: this copy's own vault env values and secret files are slots too
+        own = runconf.from_config(inst.config if inst else None).slots()
+        return frozenset(_input_slots(mj)) | own, output_slot_names(mj)
 
     file_store = FileSecretStore(secrets_file, cipher, slots=slots, scrubber=scrubber,
                                  clock=clock)
@@ -242,16 +253,20 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
             if conn is None:
                 raise KeyError(inst.connector_id)
             mj = conn.manifest_json
+            run = runconf.from_config(inst.config)
             values: dict[str, str] = {}
-            for name in [*_input_slots(mj), *sorted(output_slot_names(mj))]:
+            for name in [*_input_slots(mj), *sorted(run.slots()),
+                         *sorted(output_slot_names(mj))]:
                 try:
                     values[name] = await secret_store.resolve(instance_id, name)
                 except Exception:  # noqa: S112 - unbound optional slot
                     continue
             mode = await reg.store.run_mode(instance_id) or "on_demand"
-            return RunRecord(manifest=mj, config=effective_config(mj, inst.config),
-                             secrets=values, pin=conn.artifact_digest,
-                             run_mode=mode)  # type: ignore[arg-type]
+            cfg = {k: v for k, v in effective_config(mj, inst.config).items()
+                   if k != runconf.RUN_KEY}
+            return RunRecord(manifest=mj, config=cfg, secrets=values,
+                             pin=conn.artifact_digest, run_mode=mode,  # type: ignore[arg-type]
+                             run=run)
 
         runner = RunnerOrchestrator(runner_api, bridge_client, records=records,
                                     index=ArtifactIndex(artifacts_file or

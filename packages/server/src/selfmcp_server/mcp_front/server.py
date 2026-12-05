@@ -65,6 +65,19 @@ def _ok(text: str, structured: dict[str, Any] | None = None) -> ToolResult:
     return ToolResult.text(text, structured=structured)
 
 
+def _files_problem(files: list[Any]) -> str | None:
+    """``connect(files=...)``: at most 8 text files of 64 KB, each with path and content."""
+    if len(files) > 8:
+        return "connect takes at most 8 files."
+    for f in files:
+        if not isinstance(f, dict) or not isinstance(f.get("path"), str) \
+                or not isinstance(f.get("content"), str):
+            return "each file is {\"path\": \"...\", \"content\": \"...\"} (text)."
+        if len(f["content"].encode()) > 64 * 1024:
+            return f"{f['path'][:80]} is larger than 64 KB; config files only."
+    return None
+
+
 def _err(text: str, code: str, **extra: Any) -> ToolResult:
     return ToolResult.text(text, is_error=True, structured={"error": code, **extra})
 
@@ -558,7 +571,8 @@ class FrontServer:
                         "URL, command or config entry.", "bad_request")
         service = self._opt("connectors")
         action = str(args.get("action") or "connect").strip().lower()
-        actions = ("connect", "remove", "restart", "update", "set_network", "set_secret")
+        actions = ("connect", "remove", "restart", "update", "set_network", "set_secret",
+                   "configure", "copy", "clear_data")
         if action not in actions:
             return _err(f"action must be one of {', '.join(actions)}.", "bad_request")
         if action != "connect":  # ADR 0096
@@ -566,14 +580,26 @@ class FrontServer:
             if manage is None:
                 return _err("Managing services is not available on this server.",
                             "not_available")
-            opts = {k: args.get(k) for k in ("egress", "hosts", "env", "value")}
+            opts = {k: args.get(k) for k in ("egress", "hosts", "env", "value", "args",
+                                              "secret_env", "plain_env", "remove_env",
+                                              "files", "remove_files", "name")}
+            if action == "set_secret" and isinstance(opts.get("env"), dict):
+                return _err("set_secret takes env as a name; use action=configure with "
+                            "env/secret_env objects.", "bad_request")
             return self._connect_result(await manage(raw, principal=principal,
                                                      action=action, options=opts))
         fn = getattr(service, "connect", None)
         if fn is not None:
             reason = str(args.get("reason") or "").strip()[:200] or None
+            files = args.get("files")
+            extra: dict[str, Any] = {}
+            if isinstance(files, list) and files:
+                bad = _files_problem(files)
+                if bad:
+                    return _err(bad, "bad_request")
+                extra["files"] = files
             out: ConnectOutcome = await fn(raw, principal=principal, reason=reason,
-                                           channel="model")
+                                           channel="model", **extra)
             return self._connect_result(out)
         return await self._connect_m1(raw[:60], principal)
 

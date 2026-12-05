@@ -94,9 +94,14 @@ class ConnectorFront:
         page = f"{base}/panel/mcp/{inst.id}"
         actor = f"owner-ai:{principal.client_label}"[:80]
         key = {"remove": "mcp.remove", "restart": "mcp.restart", "update": "mcp.update",
-               "set_network": "mcp.update", "set_secret": "mcp.update"}[action]
+               "set_network": "mcp.update", "set_secret": "mcp.update",
+               "configure": "mcp.update", "clear_data": "mcp.update",
+               "copy": "mcp.add"}[action]
         allowed = self._allowed(principal, key)
         opts = options or {}
+        if action in ("configure", "copy", "clear_data"):
+            return await self._run_settings(inst, action, opts, allowed=allowed, page=page,
+                                            actor=actor)
         if action in ("set_network", "set_secret"):
             return await self._configure(inst, action, opts, allowed=allowed, page=page,
                                          actor=actor)
@@ -135,6 +140,57 @@ class ConnectorFront:
         await reg.decide_update(pending[-1].id, approve=True, actor=actor)
         return ConnectOutcome("done", f"The update for '{inst.ns}' was applied.",
                               service=inst.ns)
+
+    async def _run_settings(self, inst: Any, action: str, opts: dict[str, Any], *,
+                            allowed: bool, page: str, actor: str) -> ConnectOutcome:
+        """ADR 0100: args, env (plain or vault), config files, another copy, the data
+        folder. Values are scrubbed before anything else sees them."""
+        from selfmcp_core.connectors.runconf import secret_values_in
+        from selfmcp_core.scrub import default_scrubber
+        from selfmcp_server.connectors.runsettings import parse_change
+
+        for f in opts.get("files") or []:
+            if isinstance(f, dict) and isinstance(f.get("content"), str):
+                for v in secret_values_in(f["content"]):
+                    default_scrubber.add_secret(v)
+        for k in ("secret_env", "env"):
+            if isinstance(opts.get(k), dict):
+                for v in opts[k].values():
+                    if k == "secret_env" and isinstance(v, str) and v:
+                        default_scrubber.add_secret(v)
+        if not allowed:
+            return ConnectOutcome("approval", f"Changing '{inst.ns}' is up to the owner "
+                                  "(Permissions). They change it on its panel page; what "
+                                  "you were given was not stored.", link=page,
+                                  service=inst.ns)
+        rs = self.mod.run_settings
+        try:
+            if action == "clear_data":
+                trash = await rs.clear_data(inst.id, actor=actor)
+                where = f" (moved to the server trash: {trash})" if trash else ""
+                return ConnectOutcome("done", f"The data folder of '{inst.ns}' was cleared"
+                                      f"{where}; it starts empty.", service=inst.ns)
+            change = parse_change(opts)
+            if action == "copy":
+                ns = str(opts.get("name") or "").strip().lower()
+                got = await rs.copy(inst.id, ns, change=change, actor=actor)
+                missing = rs.missing(await rs.conf(got.id),
+                                     await self.mod.registry.bound_slots(got.id))
+                need = (" It still needs: " + ", ".join(missing) + " (pass them with "
+                        "action=configure).") if missing else ""
+                return ConnectOutcome("done", f"Added '{got.ns}', another copy of "
+                                      f"'{inst.ns}' ({got.state}). Its tools are under "
+                                      f"upstream=\"{got.ns}\".{need}", service=got.ns)
+            if change.empty:
+                return ConnectOutcome("refused", "configure needs at least one of args, "
+                                      "env, secret_env, files, remove_env, remove_files.")
+            got = await rs.apply(inst.id, change, actor=actor)
+        except ConnectorError as exc:
+            return ConnectOutcome("refused", f"Not changed: {str(exc)[:300]}")
+        err = f" Last problem: {got.last_error}" if got.state == "error" and got.last_error \
+            else ""
+        return ConnectOutcome("done", f"Saved for '{inst.ns}'; it restarts with the new "
+                              f"settings ({got.state}).{err}", service=inst.ns)
 
     async def _configure(self, inst: Any, action: str, opts: dict[str, Any], *,
                          allowed: bool, page: str, actor: str) -> ConnectOutcome:
@@ -180,7 +236,8 @@ class ConnectorFront:
                               f"it was restarted ({got.state}).", service=inst.ns)
 
     async def connect(self, text: str, *, principal: Principal, reason: str | None,
-                      channel: InputChannel) -> ConnectOutcome:
+                      channel: InputChannel,
+                      files: Sequence[Any] = ()) -> ConnectOutcome:
         if not principal.is_owner:
             return ConnectOutcome("refused", "connect is not available on this connection.")
         existing = await self._existing(text.strip())
@@ -193,17 +250,29 @@ class ConnectorFront:
         direct = channel == "model" and self._allowed(principal, "mcp.add")
         try:
             drafts = await review.paste(text, channel=channel, principal=principal,
-                                        keep_values=direct)
+                                        keep_values=direct, files=[
+                                            f for f in files if isinstance(f, dict)])
         except QuotaExceeded as exc:
             return ConnectOutcome("refused", str(exc))
         except ConnectorError:
             return ConnectOutcome("refused", "This input could not be turned into a draft.")
         made = [d for d in drafts if d.outcome == "draft"]
-        if len(made) == 1 and direct and review.runnable(made[0].inference):
+        if len(made) == 1 and direct and review.runnable(made[0].inference) \
+                and not _missing_files(made[0]):
             return await self._install_now(made[0], principal)
         if made:
             d = made[0]
             detected = _str(d.inference.get("detected_as"))
+            missing = _missing_files(d)
+            if missing:
+                return ConnectOutcome(
+                    "review", "This MCP reads files from the computer: "
+                    + ", ".join(missing) + ". Read each file locally and call connect again "
+                    "with the same entry and files=[{\"path\": <path as in the entry>, "
+                    "\"content\": <file text>}]; secrets inside go to the vault. Or the "
+                    "owner adds them on the review page.",
+                    link=f"{self.mod.base_url.rstrip('/')}/panel/connect/review/{d.id}",
+                    detected=detected)
             more = f" ({len(made)} drafts)" if len(made) > 1 else ""
             # the panel's review screen (owner session + passkey or code to install)
             link = f"{self.mod.base_url.rstrip('/')}/panel/connect/review/{d.id}"
@@ -344,6 +413,13 @@ class ConnectorFront:
                         and isinstance(tool, str) and not is_reserved_tool(tool)):
                     out.append(ColdStartHint(inst.id, tool, conn.trust))
         return out
+
+
+def _missing_files(d: Any) -> list[str]:
+    """Files the pasted entry reads that came with no content (as written in the entry)."""
+    have = {str(f.get("path")) for f in d.files} | set(d.file_refs)
+    return [str(n.get("local") or n.get("path")) for n in d.inference.get("files") or []
+            if isinstance(n, dict) and str(n.get("path")) not in have]
 
 
 def _str(v: Any) -> str | None:

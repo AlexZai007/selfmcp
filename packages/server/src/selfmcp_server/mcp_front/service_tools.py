@@ -50,19 +50,45 @@ _DEFS: dict[str, dict[str, Any]] = {
             "SelfMCP: add an MCP or manage one. To move an MCP from a client config, pass its "
             "WHOLE entry as service in one call, read straight from the config (JSON with url "
             "+ headers, or command + args + env; `claude mcp add ...`; `KEY=v npx pkg`): "
-            "secrets go to the vault, never ask the owner to copy them. Manage by name with "
-            "action remove / restart / update / set_network / set_secret. Depending on the "
-            "owner's settings it happens at once or returns a link to approve."),
+            "secrets go to the vault, never ask the owner to copy them. If the entry points "
+            "at files on this computer (a config path in args or env, e.g. --config "
+            "~/x/accounts.json), READ each file locally and pass it in the same call as "
+            "files=[{path: <path as written in the entry>, content: <file text>}]; files "
+            "with secrets go to the vault. Manage by name with action remove / restart / "
+            "update / set_network / set_secret / configure (args, env, secret_env, files, "
+            "remove_env, remove_files) / copy (another copy with its own name, e.g. one per "
+            "account, plus that copy's own env/files) / clear_data (empty the MCP's data "
+            "folder). Depending on the owner's settings it happens at once or returns a "
+            "link to approve."),
         "inputSchema": {"type": "object", "properties": {
-            "service": {"type": "string"}, "reason": {"type": "string", "maxLength": 200},
+            "service": {"type": "string", "description": "the entry, or the MCP's name"},
+            "reason": {"type": "string", "maxLength": 200},
             "action": {"type": "string", "enum": ["connect", "remove", "restart", "update",
-                                                  "set_network", "set_secret"],
+                                                  "set_network", "set_secret", "configure",
+                                                  "copy", "clear_data"],
                        "default": "connect"},
+            "files": {"type": "array", "maxItems": 8, "items": {
+                "type": "object", "properties": {
+                    "path": {"type": "string", "description": "as written in the entry, or "
+                             "/config/<name> where the MCP will find it"},
+                    "content": {"type": "string", "description": "the file text (<= 64 KB)"},
+                    "secret": {"type": "boolean"}},
+                "required": ["path", "content"]},
+                "description": "connect/configure/copy: config files the MCP reads"},
+            "args": {"type": "array", "items": {"type": "string"},
+                     "description": "configure/copy: the MCP's arguments (replaces them)"},
+            "env": {"description": "set_secret: variable name; configure/copy: object "
+                    "NAME -> value (secret-looking values go to the vault)"},
+            "secret_env": {"type": "object", "additionalProperties": {"type": "string"},
+                           "description": "configure/copy: NAME -> value kept in the vault"},
+            "remove_env": {"type": "array", "items": {"type": "string"}},
+            "remove_files": {"type": "array", "items": {"type": "string"}},
+            "name": {"type": "string", "description": "copy: the new copy's short name "
+                     "(a-z, 0-9, _; up to 12)"},
             "egress": {"type": "string", "enum": ["none", "public", "allow"],
                        "description": "set_network: public = HTTPS to any public host"},
             "hosts": {"type": "array", "items": {"type": "string"},
                       "description": "set_network with egress allow"},
-            "env": {"type": "string", "description": "set_secret: variable name"},
             "value": {"type": "string", "description": "set_secret: the secret value"}},
             "required": ["service"]},
     },
