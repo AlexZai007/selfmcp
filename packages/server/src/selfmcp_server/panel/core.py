@@ -68,14 +68,15 @@ NAV_PATHS = {"home": "/panel/", "inbox": "/panel/inbox", "mcp": "/panel/mcp",
              "sharing": "/panel/share", "settings": "/panel/devices"}
 TABS = {
     "settings": (("devices", "/panel/devices"), ("permissions", "/panel/permissions"),
-                 ("activity", "/panel/activity"), ("security", "/panel/advanced/security"),
+                 ("activity", "/panel/activity"), ("telegram", "/panel/telegram"),
+                 ("security", "/panel/advanced/security"),
                  ("backups", "/panel/backups"), ("updates", "/panel/updates"),
                  ("advanced", "/panel/advanced")),
     "sharing": (("groups", "/panel/share"), ("public", "/notes/public")),
 }
 SECTION_NAV = {"share": "sharing", "activity": "settings", "devices": "settings",
                "permissions": "settings", "updates": "settings", "backups": "settings",
-               "advanced": "settings", "security": "settings"}
+               "advanced": "settings", "security": "settings", "telegram": "settings"}
 
 
 def nav_state(section: str, here: str) -> dict[str, Any]:

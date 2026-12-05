@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("telegram.heading") }}</h1>
+<p class="muted">{{ t("telegram.intro") }}</p>
+{% if msg %}<p class="{{ 'warn' if msg in ('failed', 'bad_token', 'no_bot') else 'flash' }}" role="status"><span>{{ t("telegram.msg_" + msg) }}</span></p>{% endif %}
+{% if error %}<p class="warn" data-v>{{ error }}</p>{% endif %}
+{% if bot is none %}
+<section class="card"><p class="muted">{{ t("telegram.unavailable") }}</p></section>
+{% else %}
+<section class="card">
+<h2>{{ t("telegram.bot") }}</h2>
+{% if not bot.connected %}
+<p>{{ t("telegram.steps_intro") }}</p>
+<ol>
+<li>{{ t("telegram.step1") }}</li>
+<li>{{ t("telegram.step2") }}</li>
+<li>{{ t("telegram.step3") }}</li>
+</ol>
+<form method="post" action="/panel/telegram/connect" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("telegram.token") }}<input type="password" name="token" autocomplete="off" spellcheck="false" required></label>
+<button>{{ t("telegram.connect") }}</button>
+</form>
+<p class="muted">{{ t("telegram.token_note") }}</p>
+{% else %}
+<p>{{ t("telegram.bot_is") }} <b data-v>@{{ bot.username }}</b>
+<span class="tag">{{ t("telegram.state_bound") if bot.bound else t("telegram.state_unbound") }}</span></p>
+{% if not bot.bound %}
+{% if code %}
+<p>{{ t("telegram.bind_intro") }}</p>
+{% if start_link %}<p><a class="button" href="{{ start_link }}" target="_blank" rel="noopener noreferrer">{{ t("telegram.bind_open") }}</a></p>{% endif %}
+<p>{{ t("telegram.bind_manual") }} <code data-v>/start {{ code }}</code></p>
+<p class="muted">{{ t("telegram.bind_note") }}</p>
+{% else %}
+<p class="muted">{{ t("telegram.bind_expired") }}</p>
+{% endif %}
+{% endif %}
+<div class="row">
+{% if bot.bound %}<form method="post" action="/panel/telegram/test"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("telegram.test") }}</button></form>{% endif %}
+<form method="post" action="/panel/telegram/code"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("telegram.rebind") if bot.bound else t("telegram.new_code") }}</button></form>
+<form method="post" action="/panel/telegram/disconnect"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">{{ t("telegram.disconnect") }}</button></form>
+</div>
+{% if bot.last_error %}<p class="warn">{{ t("telegram.last_error") }} <span data-v>{{ bot.last_error }}</span></p>{% endif %}
+{% endif %}
+</section>
+
+<section class="card">
+<h2>{{ t("telegram.classes") }}</h2>
+<p class="muted">{{ t("telegram.classes_note") }}</p>
+<form method="post" action="/panel/telegram/classes">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<table>
+<thead><tr><th>{{ t("telegram.col_action") }}</th><th>{{ t("telegram.col_choice") }}</th></tr></thead>
+<tbody>
+{% for c in classes %}<tr>
+<td>{{ t("telegram.cls_" + c) }}</td>
+<td><select name="cls.{{ c }}" aria-label="{{ t('telegram.cls_' + c) }}">
+<option value="telegram"{% if bot.classes[c] == "telegram" %} selected{% endif %}>{{ t("telegram.choice_telegram") }}</option>
+<option value="factor"{% if bot.classes[c] == "factor" %} selected{% endif %}>{{ t("telegram.choice_factor") }}</option>
+</select></td>
+</tr>{% endfor %}
+</tbody>
+</table>
+<button>{{ t("common.save") }}</button>
+</form>
+<p class="muted">{{ t("telegram.floors") }}</p>
+</section>
+{% endif %}
+{% endblock %}

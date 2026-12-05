@@ -163,6 +163,8 @@ class PanelDeps:
     # the skills store (Skills screen)
     access: Any = None
     skills: Any = None
+    # ADR 0102: Settings -> Notifications & Telegram (``modules.owner_bot.OwnerBot``)
+    owner_bot: Any = None
     # ADR 0101: the owner's notes for the Home dashboard (a callable giving
     # ``modules.notes_web.owner_ops.OwnerNotes`` or None), set by the notes viewer
     notes: Any = None
