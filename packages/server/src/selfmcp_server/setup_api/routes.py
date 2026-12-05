@@ -224,6 +224,10 @@ def build_router(svc: SetupService) -> APIRouter:
         return {"id": await svc.create_draft(b.get("manifest"), b.get("secret_refs") or {},
                                              b.get("origin"))}
 
+    async def connect(rq: Request, _s: Any) -> Any:
+        b = await _body(rq)
+        return await svc.connect(b.get("entry"), b.get("files"), b.get("origin"))
+
     async def connections(rq: Request, _s: Any) -> Any:
         return {"connections": await svc.connections()}
 
@@ -251,6 +255,7 @@ def build_router(svc: SetupService) -> APIRouter:
             ("/vault/items/read", read_secret, "POST", True),
             ("/vault/documents", put_document, "POST", False),
             ("/drafts", create_draft, "POST", False),
+            ("/connect", connect, "POST", True),
             ("/connections", connections, "GET", False),
             ("/files", put_file, "PUT", False),
             ("/manifest", manifest, "GET", False),

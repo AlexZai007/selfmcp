@@ -513,3 +513,37 @@ def test_local_entries_for_a_registered_device_only(h: Any) -> None:
     got = store.get(UUID(did))
     assert set(got) == {"browser", "blender"} and got["blender"] == {"fixed": True}
     assert key not in store.path.read_text()
+
+
+def test_connect_moves_a_remote_mcp_with_its_header(h: Any) -> None:
+    """ADR 0103: the installer moves a client entry like a paste (ADR 0096): the header
+    value goes to the vault bound to the MCP, never into a draft, and it is installed at
+    once; the same entry again updates it in place; a local program is not installed."""
+    import asyncio
+    import json
+
+    totp = owner_ready(h)
+    s = signed_in(h, totp)
+    basic = "Basic " + base64.b64encode(b"owner:" + secrets.token_hex(12).encode()).decode()
+    entry = json.dumps({"mcpServers": {"tg": {
+        "type": "http", "url": "https://mcp.example.org/tg/mcp",
+        "headers": {"Authorization": basic}}}})
+    r = h.c.post("/setup/api/connect", headers=s, json={"entry": entry, "files": [],
+                                                       "origin": "Claude Code"})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["status"] in ("connected", "installed", "setup"), out
+    assert out["ns"] == "tg" and basic not in r.text
+    review = h.svc.deps.connectors.review
+    (d,) = asyncio.run(review.drafts.all())
+    assert d.status == "approved" and basic not in json.dumps(d.inference)
+    assert set(d.secret_refs) and basic not in h.svc.store.path.read_text()
+    again = h.c.post("/setup/api/connect", headers=s, json={"entry": entry})
+    assert again.status_code == 200 and again.json()["ns"] == "tg", again.text
+    local = json.dumps({"mcpServers": {"files": {
+        "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem",
+                                   "/Users/sam/Documents"]}}})
+    r = h.c.post("/setup/api/connect", headers=s, json={"entry": local})
+    assert r.status_code == 200 and r.json()["status"] == "unsupported", r.text
+    assert h.c.post("/setup/api/connect", headers=s, json={"entry": 3}).status_code == 400
+    assert h.c.post("/setup/api/connect", json={"entry": entry}).status_code == 401

@@ -26,6 +26,8 @@ from selfmcp_installer.contracts.types import OsName
 
 LEDGER_NAME = "migration.json"
 LEDGER_SCHEMA = "selfmcp.migration-ledger/v1"
+# connect answers whose values reached the vault (the client entry may then be removed)
+LANDED = frozenset({"connected", "installed", "setup", "review", "failed"})
 
 
 @dataclass
@@ -40,6 +42,13 @@ class Ledger:
     plan: Mapping[str, Any] = field(default_factory=dict)  # MigrationPlan.public()
     vault_fps: dict[str, str] = field(default_factory=dict)  # vault title -> value HMAC
     fp_key: str = field(default_factory=lambda: secrets.token_hex(16), repr=False)
+    # ADR 0103: planned draft id -> what the server's connect answered (status, ns, link,
+    # message, ``fp`` = HMAC of the entry sent); no values
+    connected: dict[str, dict[str, str]] = field(default_factory=dict)
+
+    def not_moved(self) -> set[str]:
+        """Draft ids the server could not take: their entries stay in the clients."""
+        return {d for d, r in self.connected.items() if r.get("status") not in LANDED}
 
     def fingerprint(self, value: str) -> str:
         return hmac.new(self.fp_key.encode("ascii"), value.encode("utf-8"),
@@ -66,6 +75,10 @@ class Ledger:
                   dict(data.get("drafts", {})), data.get("device_id"),
                   data.get("device_name"), data.get("helper_connection"),
                   dict(data.get("plan", {})), dict(data.get("vault_fps", {})))
+        conn = data.get("connected")
+        if isinstance(conn, dict):
+            led.connected = {str(k): {str(a): str(b) for a, b in v.items()}
+                             for k, v in conn.items() if isinstance(v, dict)}
         if isinstance(data.get("fp_key"), str) and data["fp_key"]:
             led.fp_key = data["fp_key"]
         else:
@@ -77,7 +90,8 @@ class Ledger:
                 "vault_refs": self.vault_refs, "drafts": self.drafts,
                 "device_id": self.device_id, "device_name": self.device_name,
                 "helper_connection": self.helper_connection, "plan": dict(self.plan),
-                "vault_fps": self.vault_fps, "fp_key": self.fp_key}
+                "vault_fps": self.vault_fps, "fp_key": self.fp_key,
+                "connected": self.connected}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_private_file(self.path, json.dumps(data, indent=2, ensure_ascii=False) + "\n",
                            os_name, runner)

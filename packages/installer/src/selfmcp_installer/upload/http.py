@@ -74,6 +74,9 @@ def _dt(v: Any) -> datetime | None:
         return None
 
 
+CONNECT_TIMEOUT = 600.0  # an MCP install may pull its package on the server first
+
+
 class HttpInstallerApi:
     """Implements ``upload.api.InstallerApi`` (``HubApi`` + ``ContentApi``)."""
 
@@ -108,15 +111,18 @@ class HttpInstallerApi:
 
     async def _send(self, method: str, path: str, *, bearer: str | None,
                     json: Mapping[str, Any] | None = None, content: bytes | None = None,
-                    params: Mapping[str, str] | None = None) -> httpx.Response:
+                    params: Mapping[str, str] | None = None,
+                    timeout: float | None = None) -> httpx.Response:  # noqa: ASYNC109
         headers = {"Accept": "application/json"}
         if bearer:
             headers["Authorization"] = f"Bearer {bearer}"
         if content is not None:
             headers["Content-Type"] = "application/octet-stream"
         try:
+            extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
             return await self.http.request(method, f"{self.origin}{API}{path}", json=json,
-                                           content=content, params=params, headers=headers)
+                                           content=content, params=params, headers=headers,
+                                           **extra)
         except httpx.HTTPError as e:
             raise HubError(f"your server did not answer ({type(e).__name__}); check that it "
                            "is running and press Retry") from None
@@ -131,11 +137,12 @@ class HttpInstallerApi:
 
     async def _call(self, owner: OwnerSession, method: str, path: str, *,
                     json: Mapping[str, Any] | None = None, content: bytes | None = None,
-                    params: Mapping[str, str] | None = None) -> dict[str, Any]:
+                    params: Mapping[str, str] | None = None,
+                    timeout: float | None = None) -> dict[str, Any]:  # noqa: ASYNC109
         for attempt in (1, 2):
             sess = self.current(owner)
             r = await self._send(method, path, bearer=sess.cookie.get_secret_value(),
-                                 json=json, content=content, params=params)
+                                 json=json, content=content, params=params, timeout=timeout)
             data = self._data(r)
             if r.status_code in (401, 423) and data.get("reauth") and attempt == 1:
                 if self.reauth is None:
@@ -234,6 +241,15 @@ class HttpInstallerApi:
         d = await self._call(owner, "POST", "/drafts", json={
             "manifest": dict(manifest), "secret_refs": dict(secret_refs), "origin": origin})
         return str(d["id"])
+
+    async def connect_entry(self, owner: OwnerSession, *, entry: str,
+                            files: Sequence[Mapping[str, str]] = (),
+                            origin: str = "") -> dict[str, Any]:
+        """ADR 0103: one client MCP entry through the server's connect path (values to
+        the vault there, installed at once). Installing may pull a package: long wait."""
+        return await self._call(owner, "POST", "/connect", json={
+            "entry": entry, "files": [dict(f) for f in files], "origin": origin},
+            timeout=CONNECT_TIMEOUT)
 
     async def connections(self, owner: OwnerSession) -> Sequence[ConnectionInfo]:
         d = await self._call(owner, "GET", "/connections")

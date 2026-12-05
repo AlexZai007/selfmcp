@@ -132,9 +132,23 @@ class Runtime:
     def plan(self, os_name: OsName) -> MigrationPlan:
         """The migration plan with the owner's saved placement choices (ADR 0085)."""
         if self._plan is None:
-            self._plan = plan_migration(self.scan(os_name).findings, self.catalog,
-                                        load_choices(self.selfmcp_dir) or {})
+            plan = plan_migration(self.scan(os_name).findings, self.catalog,
+                                  load_choices(self.selfmcp_dir) or {})
+            # MCPs the server could not take stay in the clients (ADR 0103)
+            self._plan = plan.keeping(self._not_moved())
         return self._plan
+
+    def _not_moved(self) -> set[str]:
+        led = self._ledger
+        if led is None:
+            try:
+                state = self.ctx.home.load()
+            except Exception:
+                state = None
+            if state is None:
+                return set()
+            led = self.ledger(state)
+        return led.not_moved()
 
     @property
     def catalog(self) -> InferCatalog:

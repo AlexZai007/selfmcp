@@ -38,7 +38,8 @@ def setup(request, tmp_path):
     findings = _findings(fx)
     plan = plan_migration(findings, repo_catalog())
     hub = FakeHub()
-    state = new_state(fx.os)
+    hub.connect_entry = None  # the draft path of servers before ADR 0103 (tests/migrate/
+    state = new_state(fx.os)  # test_connect.py covers the connect path)
     ctx = MigrationContext(hub, hub.login(),
                            Ledger(ledger_path(tmp_path / ".selfmcp"), str(state.install_id)),
                            RecordingRunner(), shell="zsh" if fx.os == "macos" else "git-bash")

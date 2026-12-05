@@ -33,7 +33,7 @@ from selfmcp_installer.migrate.unwrap import unwrap_cmd
 CHOICES_FILE = "placement.json"
 FORM_ID = "upload.placement"
 CLIENT_NAMES = {"claude_code": "Claude Code", "claude_desktop": "Claude Desktop",
-                "cursor": "Cursor", "codex": "Codex"}
+                "cursor": "Cursor", "codex": "Codex", "opencode": "OpenCode"}
 KEEP = "Keep on this computer"
 MOVE = "Move to the server"
 
@@ -99,7 +99,7 @@ def placement_form(plan: MigrationPlan, skip: Collection[str] = ()) -> Form | No
                                  "other devices are told it is only here"),
                      Choice(value="server", label=MOVE, disabled=not it.movable,
                             hint=move_hint or "runs on your SelfMCP server for every AI "
-                                              "app; you review it in the panel first"))))
+                                              "app; its keys go to your vault"))))
     return Form(id=FORM_ID, phase="upload", title="Where should each AI tool run?",
                 intro="Tools that drive this computer (its browser with your sign-ins, "
                       "desktop apps like Blender or Figma, AppleScript, your files) only "

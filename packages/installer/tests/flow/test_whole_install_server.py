@@ -7,6 +7,7 @@ the provisioned fake VPS with Postgres and vaultd."""
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import sys
@@ -96,13 +97,16 @@ async def test_whole_install_against_the_real_routes(tmp_path: Path, os_name: st
     conns = [c for c in await svc.deps.auth.store.list_connections()]
     assert conns and all(c.device_id == dev.id for c in conns)
 
-    # drafts on the server, secrets named by connector refs only
+    # MCPs moved through the connect path (ADR 0103): one draft each, installed at once,
+    # values held by the server's secret store, never in a draft
     drafts = await svc.deps.connectors.review.drafts.all()
     assert len(drafts) == len(exp["drafts"])
-    items = st["items"]
     for d in drafts:
-        assert d.channel == "owner"
-        assert all(items[r]["kind"] == "connector" for r in d.secret_refs.values())
+        assert d.channel == "owner" and d.status == "approved", (d.id, d.status)
+        blob = json.dumps(d.inference) + json.dumps(d.files)
+        assert not [p for p in exp["planted"] if w.fx.values[p["id"]] in blob]
+    docs = next(d for d in drafts if (d.manifest or {}).get("id") == "docs-remote")
+    assert len(docs.secret_refs) == 2  # the URL key and the Authorization header
 
     # uploads: the server holds exactly what was sent; planted values never in a file
     manifest = svc.store.load()["uploads"]

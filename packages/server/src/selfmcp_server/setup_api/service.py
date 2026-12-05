@@ -64,9 +64,9 @@ BACKUP_FIELDS: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 OPTIONAL_SETTINGS = {"s3": ("endpoint",)}
 OPTIONAL_SECRETS = {"sftp": ("password",)}
 FAMILY = {"claude_code": "claude-code", "codex": "codex", "cursor": "other",
-          "claude_desktop": "claude-web"}
+          "claude_desktop": "claude-web", "opencode": "other"}
 CLIENT_TITLE = {"claude_code": "Claude Code", "codex": "Codex", "cursor": "Cursor",
-                "claude_desktop": "Claude Desktop"}
+                "claude_desktop": "Claude Desktop", "opencode": "OpenCode"}
 _PLAIN = re.compile(r"^[^\x00-\x1f\x7f]{0,300}$")
 _AAD_BACKUP = b"setup-backup"
 _AAD_RESTIC = b"setup-restic"
@@ -756,6 +756,68 @@ class SetupService:
             detail={"draft": d.id, "outcome": d.outcome, "channel": "owner",
                     "detected_as": "installer", "slots": sorted(refs)})
         return d.id
+
+    async def connect(self, entry: object, files: object, origin: object) -> dict[str, Any]:
+        """One client MCP entry moved by the installer (ADR 0103) through the same path as
+        a pasted config (ADR 0096, 0100): headers and env values go to the vault bound to
+        the MCP, config files are mounted, pasted packages get public network, and it is
+        installed at once (the installer session is the owner's password and code). An
+        entry for an MCP that is already installed updates it in place. Anything that
+        cannot be installed now answers with the review link instead of failing."""
+        from selfmcp_core.contracts.connectors import ConnectorError
+        from selfmcp_server.connectors.elicitation import setup_url
+        from selfmcp_server.connectors.front import _OUTCOME_TEXT, _missing_files
+        from selfmcp_server.connectors.registry import NO_RUNTIME_TEXT, NoRuntime
+        from selfmcp_server.connectors.states import NEEDS_OWNER, SERVING
+
+        mod = self.deps.refresh().connectors
+        review = getattr(mod, "review", None)
+        if review is None:
+            raise SetupError(503, "this server cannot install MCPs (connectors are off)")
+        if not isinstance(entry, str) or not entry.strip() or len(entry) > MAX_MANIFEST:
+            raise SetupError(400, "entry must be the MCP's config entry as JSON text")
+        given = [f for f in files if isinstance(f, Mapping)][:8] \
+            if isinstance(files, list) else []
+        label = str(origin)[:200] if isinstance(origin, str) else "installer"
+        base = str(getattr(mod, "base_url", "")).rstrip("/")
+        try:
+            drafts = await review.paste(entry, channel="owner", origin_label=f"installer: "
+                                        f"{label}", files=given)
+        except ConnectorError as e:
+            return {"status": "refused", "message": str(e)[:300]}
+        made = [d for d in drafts if d.outcome == "draft"]
+        if len(made) != 1:
+            first = drafts[0] if drafts else None
+            _kind, msg = _OUTCOME_TEXT.get(first.outcome if first else "unsupported",
+                                           _OUTCOME_TEXT["unsupported"])
+            return {"status": "unsupported", "message": msg}
+        d = made[0]
+        link = f"{base}/panel/connect/review/{d.id}"
+        missing = _missing_files(d)
+        if missing:
+            return {"status": "review", "draft": d.id, "link": link,
+                    "message": "it reads files that were not sent: " + ", ".join(missing)}
+        mid = (d.manifest or {}).get("id")
+        live = [i for i in await mod.registry.instances()
+                if i.connector_id == mid and i.state != "removed"]
+        try:
+            inst = await review.approve(d.id, replace=bool(live))
+        except NoRuntime:
+            return {"status": "review", "draft": d.id, "link": link,
+                    "message": NO_RUNTIME_TEXT}
+        except ConnectorError as e:
+            return {"status": "failed", "draft": d.id, "link": link,
+                    "message": f"install failed: {str(e)[:200]}"}
+        await mod.registry.store.audit(
+            actor="owner", action="instance.installed_by_installer",
+            connector_id=inst.connector_id, upstream_id=inst.id,
+            detail={"draft": d.id, "origin": label[:80]})
+        status = ("connected" if inst.state in SERVING else
+                  "setup" if inst.state in NEEDS_OWNER else "installed")
+        return {"status": status, "ns": inst.ns, "state": str(inst.state),
+                "link": setup_url(base, inst.id),
+                "message": (f"needs setup: {inst.last_error}"[:300] if status == "setup"
+                            and inst.last_error else "")}
 
     # ------------------------------------------------------------- connections
 

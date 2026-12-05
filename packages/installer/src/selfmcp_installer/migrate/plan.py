@@ -32,7 +32,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -50,6 +50,7 @@ from selfmcp_installer.migrate.unwrap import unwrap_cmd
 Action = Literal["draft", "duplicate", "device_capability", "superseded", "unsupported",
                  "rejected"]
 SELF = "self"
+NOT_MOVED = "the server could not take it; it stays in the client"
 _SLOT = re.compile(r"[^a-z0-9_]+")
 _FACT = re.compile(r"[^a-z0-9._-]+")
 
@@ -172,6 +173,18 @@ class MigrationPlan:
         if it.action == "duplicate" and it.draft_id is not None:
             return next((d.secrets for d in self.drafts if d.draft_id == it.draft_id), ())
         return it.secrets
+
+    def keeping(self, draft_ids: set[str], why: str = NOT_MOVED) -> MigrationPlan:
+        """The plan with these drafts not moved (the server could not take them): their
+        items stay in the clients like an unsupported entry (ADR 0103)."""
+        if not draft_ids:
+            return self
+        items = tuple(replace(it, action="unsupported", reason=why, draft_id=None)
+                      if it.draft_id in draft_ids and it.action in ("draft", "duplicate")
+                      else it for it in self.items)
+        return MigrationPlan(items, tuple(d for d in self.drafts
+                                          if d.draft_id not in draft_ids),
+                             self.offered, self.local_mcps)
 
     def public(self) -> dict[str, Any]:
         return {"items": [i.public() for i in self.items],

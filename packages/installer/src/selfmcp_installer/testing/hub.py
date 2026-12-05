@@ -41,7 +41,7 @@ def fake_token() -> str:
 
 
 FAMILY = {"claude_code": "claude-code", "codex": "codex", "cursor": "other",
-          "claude_desktop": "claude-web"}
+          "claude_desktop": "claude-web", "opencode": "other"}
 
 
 @dataclass
@@ -115,6 +115,33 @@ class FakeHub:
         ref = f"vault:{len(self.vault) + 1}"
         self.vault[ref] = value.get_secret_value()
         return ref
+
+    async def connect_entry(self, owner: OwnerSession, *, entry: str,
+                            files: Sequence[Mapping[str, str]] = (),
+                            origin: str = "") -> dict[str, Any]:
+        """The server's connect path (ADR 0103) in memory: the owner channel's inference
+        finds the values, they go to the vault as connector items, and the MCP counts as
+        installed under its entry name (recorded in ``drafts``, approved)."""
+        from selfmcp_core.connectors.infer import infer
+
+        self._owner(owner, "connect")
+        inf = infer(entry, "owner").single
+        if inf.outcome != "draft" or inf.draft is None:
+            return {"status": "unsupported", "message": inf.reason or inf.outcome}
+        refs = {}
+        for slot, value in inf.owner_values.items():
+            ref = f"vault:{len(self.vault) + 1}"
+            self.vault[ref], self.kinds[ref] = value, "connector"
+            refs[slot] = ref
+        text = json.dumps(inf.public())
+        for v in self.vault.values():
+            if v in text:
+                raise AssertionError("a draft holds a secret value")
+        ns = str(inf.draft["id"])
+        self.drafts[ns] = {"manifest": dict(inf.draft), "secret_refs": refs,
+                           "origin": origin, "files": [dict(f) for f in files],
+                           "installed": True}
+        return {"status": "connected", "ns": ns, "link": f"/panel/mcp/{ns}"}
 
     async def read_secret(self, owner: OwnerSession, ref: str) -> SecretStr:
         self._owner(owner, "read_secret")
