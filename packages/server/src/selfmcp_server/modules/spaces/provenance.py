@@ -187,11 +187,15 @@ class NotesGuard:
             return res
         if real_dst == pre_marked:
             return res
-        try:  # the stored spelling differed from the request (case-insensitive disks)
-            await self.provenance.carry(real_src, real_dst)
+        pairs = [(a, b) for a, b in d.get("moved") or () if isinstance(a, str)
+                 and isinstance(b, str)] if d.get("folder") else [(real_src, real_dst)]
+        try:  # a folder (ADR 0097), or the stored spelling differed from the request
+            for a, b in pairs:
+                await self.provenance.carry(a, b)
         except Exception:
             log.exception("provenance carry failed after a move; moving back")
-            back = await self.inner.call("notes_move", {"from": real_dst, "to": real_src},
+            back = await self.inner.call("notes_move", {"from": real_dst, "to": real_src,
+                                                        "recursive": bool(d.get("folder"))},
                                          ctx)
             note = "it was moved back" if not back.is_error else \
                 f"moving it back failed too: {real_dst} may hold guest text"

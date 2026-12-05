@@ -213,6 +213,15 @@ class Permissions:
                   if folder == "" or r.key.startswith(fkey + "/")]
         return any(self.access(r.prefix, principal).read for r in inside if r.key != fkey)
 
+    def append_only_at_or_under(self, path: str) -> bool:
+        """True when ``path`` itself, or any folder rule inside it, is ``write: append``
+        (ADR 0097): such notes never leave by a delete or a move, not even from the panel."""
+        if self._field(path, "write") == "append":
+            return True
+        key = path_key(path)
+        return any(r.write == "append" and (key == "" or r.key.startswith(key + "/"))
+                   for r in self.rules)
+
     def writable_prefixes(self, principal: Principal) -> list[str]:
         """Human hint for denials: folders where this caller may write."""
         out = []

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block main %}
+<link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
+<p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a></p>
+<h1>{{ t("notes_web.public_list_title") }}</h1>
+<p class="muted">{{ t("notes_web.help.public_list") }}</p>
+{% if not public_on %}<p class="muted">{{ t("notes_web.public_disabled") }}</p>{% endif %}
+{% if public_on and not rows %}<p class="muted">{{ t("notes_web.public_none") }}</p>{% endif %}
+{% if rows %}
+<table>
+<thead><tr><th>{{ t("notes_web.public_what") }}</th><th>{{ t("notes_web.public_state") }}</th><th>{{ t("notes_web.public_made") }}</th><th>{{ t("notes_web.public_expires") }}</th><th></th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+<td><a href="/notes/item/{{ r.l.path.rstrip('/') | urlencode }}"><code>{{ r.l.path }}</code></a></td>
+<td>{{ t("notes_web.public_state_" + r.state) }}</td>
+<td>{{ dt(r.l.created_at) }}</td>
+<td>{% if r.l.expires_at %}{{ dt(r.l.expires_at) }}{% else %}{{ t("notes_web.never") }}{% endif %}</td>
+<td>{% if r.state == "active" %}<form method="post" action="/notes/public/{{ r.l.id }}/revoke" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" data-confirm="{{ t('notes_web.public_revoke_confirm') }}">{{ t("notes_web.public_revoke") }}</button></form>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% endblock %}

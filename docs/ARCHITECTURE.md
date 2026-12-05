@@ -829,11 +829,12 @@ Path validator (shared with federation and git push): reject `..`, absolute, sym
 
 ### 8.3 Search and tools
 
-`note_chunk(path, chunk_no, heading, text, tsv, embedding?, mtime, sha)`, chunk by heading ≤ 1,200 chars, reindexed by a worker job per commit. Tools: `notes_search(query, folder?, limit)`, `notes_read(path, range?)`, `notes_write(path, content, mode ∈ {create, replace, append, patch})`, `notes_list(folder)`, `notes_move`, `notes_delete(path)` (one commit; `notes_revert` restores it; guests only with a full write grant on the path, ADR 0095), `notes_history`, `notes_revert`.
+`note_chunk(path, chunk_no, heading, text, tsv, embedding?, mtime, sha)`, chunk by heading ≤ 1,200 chars, reindexed by a worker job per commit. Tools: `notes_search(query, folder?, limit)`, `notes_read(path, range?)`, `notes_write(path, content, mode ∈ {create, replace, append, patch})`, `notes_list(folder)`, `notes_move(from, to, recursive?)`, `notes_delete(path, recursive?)` (one commit; `notes_revert` restores it; guests only with a full write grant on the path, ADR 0095; a folder needs `recursive: true` and full write on every note inside, and a folder that is or holds an append-only rule is refused, ADR 0097), `notes_history`, `notes_revert`.
 
 ### 8.4 Web viewer
 
 `/notes/*`: tree, rendered Markdown (`markdown-it-py`, sanitized HTML), backlinks, history with diffs, revert, plain textarea editor (commits; an edit must carry the version it started from, else 409). Panel session, CSRF and CSP apply. The owner sees every note; notes that `permissions.yaml` restricts for AI clients are marked as such. Linked from the panel navigation (ADR 0059).
+File manager (ADR 0097): folders (create, rename, move, delete), multi-select delete/move and drag and drop, search, recent changes with per-change revert; one commit per action, append-only folders never lose notes, panel moves carry guest provenance marks. Graph `/notes/graph` (wikilinks and relative Markdown links, filter by folder or space; self-hosted `graph.js`). Groups = M7 spaces: membership shown per item, add/remove, "Share" opens the space. Public read-only links `/p/<token>[/<path>]` to one note or folder: off until the owner makes one (explicit confirmation, optional expiry ≤ 365 d, revocable), token SHA-256 only in `<data>/notes-public/links.json`, `/p/` redacted like `/s/` in app and Caddy logs, own CSP without script or images, `noindex`, never a `read: none` note, links outside the share as plain text.
 
 ### 8.5 Device applicability
 

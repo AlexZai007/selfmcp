@@ -11,3 +11,20 @@ padding:.5rem;border:1px solid var(--line);border-radius:6px;background:var(--ca
 .diff{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:none}
 .diff .add{color:var(--ok)}.diff .del{color:var(--err)}.diff .hunk{color:var(--muted)}
 .diff span{display:block;white-space:pre-wrap}
+/* File manager, graph (ADR 0097) */
+.tools{display:flex;flex-wrap:wrap;gap:.25rem 1rem;margin:0 0 .75rem}
+.search{margin:0 0 .75rem}
+.files tr[draggable=true]{cursor:grab}
+.files .drop,.crumbs .drop{outline:2px dashed var(--accent);outline-offset:2px}
+.tag.space{text-decoration:none;color:var(--accent);border-color:var(--accent)}
+.tag.public{color:var(--warn);border-color:var(--warn)}
+.bulk{margin:.75rem 0}
+.hits li{padding:.4rem 0}
+.graph-box{padding:0;overflow:hidden}
+#graph{display:block;width:100%;height:70vh;touch-action:none;cursor:move}
+#graph line{stroke:var(--line);stroke-width:1}
+#graph text{font-size:10px;fill:var(--muted);pointer-events:none}
+#graph circle{stroke:var(--card);stroke-width:1;cursor:pointer}
+#graph a:hover circle{stroke:var(--ink);stroke-width:2}
+#graph .g0{fill:#1d4ed8}#graph .g1{fill:#0a8f4a}#graph .g2{fill:#c2410c}#graph .g3{fill:#7c3aed}
+#graph .g4{fill:#0e7490}#graph .g5{fill:#be185d}#graph .g6{fill:#a16207}#graph .g7{fill:#4b5563}

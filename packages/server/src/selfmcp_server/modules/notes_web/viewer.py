@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -19,6 +19,7 @@ from jinja2 import ChoiceLoader, Environment, FileSystemLoader, StrictUndefined,
 from markupsafe import Markup
 
 from selfmcp_server.modules.notes_web.owner_ops import OwnerNotes, OwnerOpError
+from selfmcp_server.modules.notes_web.public import PublicLinks
 from selfmcp_server.modules.notes_web.render import diff_lines, render, split_front_matter
 from selfmcp_server.panel.core import Panel, Rq, csrf_token
 from selfmcp_server.panel.i18n import Strings
@@ -43,14 +44,18 @@ def _crumbs(path: str, *, include_last: bool) -> list[dict[str, str]]:
     parts = [p for p in path.split("/") if p]
     if not include_last:
         parts = parts[:-1]
-    return [{"name": p, "href": quote("/".join(parts[: i + 1]), safe="/")}
+    return [{"name": p, "href": quote("/".join(parts[: i + 1]), safe="/"),
+             "path": "/".join(parts[: i + 1])}
             for i, p in enumerate(parts)]
 
 
 class NotesViewer:
-    def __init__(self, panel: Panel, notes: Callable[[], OwnerNotes | None]) -> None:
+    def __init__(self, panel: Panel, notes: Callable[[], OwnerNotes | None], *,
+                 public_store: Callable[[], PublicLinks | None] = lambda: None) -> None:
         self.panel = panel
         self.notes = notes
+        self.public_store = public_store
+        self.tree_handler: Callable[[Rq, str], Awaitable[Response]] | None = None
         self.strings = merged_strings(panel.strings)
         self.env = Environment(
             loader=ChoiceLoader([FileSystemLoader(HERE / "templates"),
@@ -59,7 +64,9 @@ class NotesViewer:
             undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
         self.env.globals.update(panel.env.globals)
         self.env.globals.update(t=self.strings.t, tn=self.strings.tn, label=self.strings.label)
-        self.css_v = hashlib.sha256((HERE / "static" / "notes.css").read_bytes()).hexdigest()[:12]
+        self.css_v = hashlib.sha256(b"".join(  # cache key of every file in static/
+            f.read_bytes() for f in sorted((HERE / "static").iterdir()) if f.is_file())
+        ).hexdigest()[:12]
 
     # ---- rendering (same base context as Panel.page)
     def page(self, rq: Rq, template: str, *, status: int = 200, **ctx: Any) -> Response:
@@ -175,7 +182,8 @@ class NotesViewer:
             try:
                 sha = await svc.delete(path)
             except OwnerOpError as exc:
-                return self.error(rq, exc.code, 404 if exc.code == "not_found" else 400)
+                return self.error(rq, exc.code, 404 if exc.code == "not_found" else 400,
+                                  back=f"/notes/item/{quote(path, safe='/')}")
             if sha:  # the delete commit's page: its Revert button brings the note back
                 return p.go(f"/notes/commit/{sha}", "note_deleted")
             folder = path.rsplit("/", 1)[0] if "/" in path else ""
@@ -217,19 +225,14 @@ class NotesViewer:
             return p.go(f"/notes/commit/{new}" if new else "/notes/history/",
                         "note_reverted" if new else "note_unchanged")
 
+        from selfmcp_server.modules.notes_web.manager import add_routes
+
+        add_routes(self, router)
         return router
 
     async def tree(self, rq: Rq, folder: str) -> Response:
-        svc = self._svc(rq)
-        if isinstance(svc, Response):
-            return svc
-        try:
-            entries = await svc.tree(folder)
-        except OwnerOpError as exc:
-            return self.error(rq, exc.code, 404 if exc.code == "not_found" else 400)
-        folder = folder.strip("/")
-        return self.page(rq, "notes_tree.html", entries=entries, folder=folder,
-                         crumbs=_crumbs(folder, include_last=True))
+        assert self.tree_handler is not None  # the file manager (ADR 0097), set by mount()
+        return await self.tree_handler(rq, folder)
 
     def editor(self, rq: Rq, *, path: str, content: str, version: str,
                create: bool = False, error: str | None = None, status: int = 200) -> Response:

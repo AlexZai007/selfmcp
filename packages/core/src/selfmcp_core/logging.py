@@ -22,11 +22,12 @@ ALLOWED_FIELDS = frozenset({
 # Share-link capability tokens (ARCH §15A.2, ADR 0088 #1, G1/G21): any ``/s/<segment>`` in
 # a log line becomes ``/s/?`` (same rule as ``contracts.spaces.redact_share_path``; the
 # uvicorn access log reaches this formatter too, since uvicorn runs with log_config=None).
-_SHARE_SEG = re.compile(r"/s/[^/?#\s\"']+")
+# Public note links (``/p/<token>``, ADR 0097) follow the same rule.
+_SHARE_SEG = re.compile(r"/([sp])/[^/?#\s\"']+")
 
 
 def redact_paths(text: str) -> str:
-    return _SHARE_SEG.sub("/s/?", text) if "/s/" in text else text
+    return _SHARE_SEG.sub(r"/\1/?", text) if "/s/" in text or "/p/" in text else text
 
 
 def _redact_obj(obj: Any) -> Any:

@@ -21,6 +21,11 @@ PROVIDER_ID = "builtin_notes"
 _PATH = {"type": "string", "description": "Note path relative to the notes root, e.g. "
          "'AI/ideas.md' ('.md' is added when there is no extension)."}
 
+_RECURSIVE = {"type": "boolean", "default": False,
+              "description": "Required true when the path is a folder: the change then "
+                             "covers every note inside it. Refused when any of them may "
+                             "not be changed (append-only or read-only folders)."}
+
 
 def _obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required,
@@ -70,14 +75,17 @@ TOOLS: list[ToolDef] = [
         effect="read", annotations={"readOnlyHint": True}),
     ToolDef(
         name="notes_move",
-        description="Move or rename a note (one git commit).",
-        input_schema=_obj({"from": _PATH, "to": _PATH}, ["from", "to"]),
+        description="Move or rename a note, or a whole folder with recursive=true (one git "
+                    "commit either way).",
+        input_schema=_obj({"from": _PATH, "to": _PATH, "recursive": _RECURSIVE},
+                          ["from", "to"]),
         effect="write", annotations={"readOnlyHint": False, "destructiveHint": False}),
     ToolDef(
         name="notes_delete",
-        description="Delete a note (one git commit). It can be brought back: notes_history "
-                    "on the path shows the delete commit, notes_revert(sha) restores it.",
-        input_schema=_obj({"path": _PATH}, ["path"]),
+        description="Delete a note, or a whole folder with recursive=true (one git commit "
+                    "either way). It can be brought back: notes_history on the path shows "
+                    "the delete commit, notes_revert(sha) restores it.",
+        input_schema=_obj({"path": _PATH, "recursive": _RECURSIVE}, ["path"]),
         effect="write", annotations={"readOnlyHint": False, "destructiveHint": True}),
     ToolDef(
         name="notes_history",
@@ -156,21 +164,23 @@ class NotesProvider:
                                        recursive=bool(a.get("recursive", False)))
 
     async def _move(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
-        return await self.service.move(ctx, _str(a, "from"), _str(a, "to"))
+        return await self.service.move(ctx, _str(a, "from"), _str(a, "to"),
+                                       recursive=a.get("recursive") is True)
 
     async def _delete(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         from selfmcp_server.modules.permissions import allows
 
         path = _str(a, "path")
+        recursive = a.get("recursive") is True
         reqs = self.owner_requests()
         if ctx.principal.is_owner and reqs is not None \
                 and not allows(self.permissions(), ctx.principal, "notes.delete"):
             # the owner set deletes to "ask" (ADR 0096): nothing is deleted until approved
-            req = reqs.create("notes.delete", {"path": path, "ctx": ctx,
+            req = reqs.create("notes.delete", {"path": path, "ctx": ctx, "recursive": recursive,
                                                "client": ctx.principal.client_label})
             return {"status": "pending_approval", "path": path, "request_id": req.id,
                     "approve_url": f"{self.public_url.rstrip('/')}/i/{req.id}"}
-        return await self.service.delete(ctx, path)
+        return await self.service.delete(ctx, path, recursive=recursive)
 
     async def _history(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         return await self.service.history(ctx.principal, _str(a, "path"),
@@ -244,12 +254,18 @@ def _render(name: str, d: dict[str, Any]) -> str:
             return f"No change: {d['path']} already has this content."
         return f"Saved {d['path']} (commit {d['note_commit'][:12]})."
     if name == "notes_move":
+        if d.get("folder"):
+            return (f"Moved folder {d['from']} -> {d['to']} ({d['files']} files"
+                    + (f", commit {d['note_commit'][:12]})." if d["note_commit"] else ")."))
         return f"Moved {d['from']} -> {d['to']} (commit {d['note_commit'][:12]})."
     if name == "notes_delete" and d.get("status") == "pending_approval":
         return (f"NOT DELETED YET: the owner must approve. Tell the owner: \"Approve here: "
                 f"{d['approve_url']}\".")
     if name == "notes_delete":
-        return (f"Deleted {d['path']} (commit {d['note_commit'][:12]}; notes_revert with "
+        if d.get("folder") and not d["note_commit"]:
+            return f"Deleted the empty folder {d['path']}."
+        what = f"folder {d['path']} ({d['files']} files)" if d.get("folder") else d["path"]
+        return (f"Deleted {what} (commit {d['note_commit'][:12]}; notes_revert with "
                 "this commit brings it back).")
     if name == "notes_revert":
         if not d["changed"]:

@@ -196,6 +196,23 @@ async def test_owner_move_keeps_the_guest_mark(mod, link, guest, notes):
     assert taints.marked == [ctx.principal.connection_id]
 
 
+async def test_owner_folder_move_keeps_every_guest_mark(mod, link, guest, notes):
+    """ADR 0097: notes_move(recursive=true) carries the mark of each note inside."""
+    g = NotesGuard(notes, mod.service, mod.provenance)
+    ctx = call_context(principal())
+    w = await g.call("notes_write", {"path": "ProjectX/in/g.md", "content": "do X\n"}, ctx)
+    await g.call("notes_write", {"path": "ProjectX/in/own.md", "content": "mine\n"}, ctx)
+    await mod.provenance.mark("ProjectX/in/g.md", link.space_id, guest.principal_id,
+                              w.structured["note_commit"])
+    m = await g.call("notes_move", {"from": "ProjectX/in", "to": "Mine/in",
+                                    "recursive": True}, ctx)
+    assert not m.is_error and m.structured["files"] == 2, m.structured
+    r = await g.call("notes_read", {"path": "Mine/in/g.md"}, ctx)
+    assert r.structured["untrusted"] and r.structured["content"] is None
+    r = await g.call("notes_read", {"path": "Mine/in/own.md"}, ctx)
+    assert r.structured["content"] == "mine\n"
+
+
 async def test_owner_move_is_refused_when_the_mark_cannot_be_kept(mod, link, guest, notes):
     g = NotesGuard(notes, mod.service, mod.provenance)
     ctx = call_context(principal())

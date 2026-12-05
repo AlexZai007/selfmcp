@@ -1,0 +1,13 @@
+{% extends "public_base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+{% if index %}<p class="crumbs"><a href="{{ index }}">{{ t("public_page.index") }}</a></p>{% endif %}
+<h1>{{ title }}</h1>
+<article class="note">{{ html }}</article>
+{% if backlinks %}
+<section>
+<h2>{{ t("public_page.linked_from") }}</h2>
+<ul>{% for b in backlinks %}<li><a href="{{ b.href }}">{{ b.name }}</a></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

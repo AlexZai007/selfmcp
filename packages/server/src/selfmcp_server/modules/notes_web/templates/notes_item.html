@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block main %}
+<link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
+<p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a>{% if parent %} / <a href="/notes/tree/{{ parent | urlencode }}">{{ v(parent) }}</a>{% endif %}</p>
+<h1>{% if is_dir %}<span class="tag">{{ t("notes_web.folder") }}</span> {% endif %}{{ v(name) }}</h1>
+<p class="muted">{{ t("notes_web.help.item") }}</p>
+<p>{% if is_dir %}<a href="/notes/tree/{{ path | urlencode }}">{{ t("notes_web.open_folder") }}</a>{% else %}<a href="/notes/view/{{ path | urlencode }}">{{ t("notes_web.open_note") }}</a> · <a href="/notes/edit/{{ path | urlencode }}">{{ t("notes_web.edit") }}</a>{% endif %} · <a href="/notes/history/{{ path | urlencode }}">{{ t("notes_web.history") }}</a></p>
+{% if ai_hidden %}<p class="warn">{{ t("notes_web.ai_hidden_note") }}</p>{% endif %}
+
+<section class="card">
+<h2>{{ t("notes_web.rename_move") }}</h2>
+{% if append_only %}<p class="warn">{{ t("notes_web.append_only_note") }}</p>{% else %}
+<form method="post" action="/notes/rename/{{ path | urlencode }}" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<span><label>{{ t("notes_web.new_name") }}<input name="name" value="{{ name }}" required maxlength="200"></label></span>
+<button>{{ t("notes_web.rename") }}</button>
+</form>
+<form method="post" action="/notes/move/{{ path | urlencode }}" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<span><label>{{ t("notes_web.move_to") }}<select name="dest"><option value="">{{ t("notes_web.root") }}</option>{% for f in folders %}<option value="{{ f }}"{% if f == parent %} selected{% endif %}>{{ f }}</option>{% endfor %}</select></label></span>
+<button>{{ t("notes_web.move") }}</button>
+</form>
+<form method="post" action="/notes/delete/{{ path | urlencode }}" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="danger" data-confirm="{{ t('notes_web.delete_folder_confirm') if is_dir else t('notes_web.delete_confirm') }}">{{ t("notes_web.delete_folder") if is_dir else t("notes_web.delete") }}</button>
+</form>
+{% endif %}
+</section>
+
+<section class="card" id="groups">
+<h2>{{ t("notes_web.groups") }}</h2>
+<p class="muted">{{ t("notes_web.help.groups") }}</p>
+{% if not spaces_on %}<p class="muted">{{ t("notes_web.groups_off") }}</p>{% else %}
+{% if spaces %}
+<ul class="plain">
+{% for m in spaces %}
+<li>{{ v(m.s.title) }}{% if not m.direct %} <span class="muted">{{ t("notes_web.via") }} <code>{{ m.via }}</code></span>{% endif %}
+<a class="button" href="/panel/share/{{ m.s.id }}">{{ t("notes_web.share") }}</a>
+{% if m.direct %}<form method="post" action="/notes/space/remove" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ path }}"><input type="hidden" name="space_id" value="{{ m.s.id }}"><button data-confirm="{{ t('notes_web.group_remove_confirm') }}">{{ t("notes_web.group_remove") }}</button></form>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% else %}<p class="muted">{{ t("notes_web.no_groups") }}</p>{% endif %}
+{% if other_spaces %}
+<form method="post" action="/notes/space/add" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="path" value="{{ path }}">
+<span><label>{{ t("notes_web.group_add") }}<select name="space_id">{% for s in other_spaces %}<option value="{{ s.id }}">{{ s.title }}</option>{% endfor %}</select></label></span>
+<button>{{ t("notes_web.add") }}</button>
+</form>
+{% endif %}
+<form method="post" action="/notes/space/new" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="path" value="{{ path }}">
+<span><label>{{ t("notes_web.group_new") }}<input name="title" required maxlength="80" placeholder="{{ t('notes_web.group_new_hint') }}"></label></span>
+<button>{{ t("notes_web.group_create_share") }}</button>
+</form>
+{% endif %}
+</section>
+
+<section class="card" id="public">
+<h2>{{ t("notes_web.public_title") }}</h2>
+<p class="muted">{{ t("notes_web.help.public") }}</p>
+{% if not public_on %}<p class="muted">{{ t("notes_web.public_disabled") }}</p>{% else %}
+{% if public %}
+<p class="warn">{{ t("notes_web.public_active") }}</p>
+<ul class="plain">{% for l in public %}<li><code>{{ l.path }}</code> · {{ t("notes_web.public_expires") }} {% if l.expires_at %}{{ dt(l.expires_at) }}{% else %}{{ t("notes_web.never") }}{% endif %} · <a href="/notes/public">{{ t("notes_web.public_manage") }}</a></li>{% endfor %}</ul>
+{% endif %}
+{% if ai_hidden %}<p class="muted">{{ t("notes_web.public_hidden_note") }}</p>{% else %}
+<form method="post" action="/notes/public/new">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="path" value="{{ path }}">
+<label>{{ t("notes_web.public_days") }}<input name="days" type="number" min="1" max="{{ max_days }}" placeholder="{{ t('notes_web.public_days_hint') }}"></label>
+<label class="check"><input type="checkbox" name="understand" value="1" required> {{ t("notes_web.public_understand_folder") if is_dir else t("notes_web.public_understand") }}</label>
+<button class="primary" data-confirm="{{ t('notes_web.public_confirm') }}">{{ t("notes_web.public_create") }}</button>
+</form>
+{% endif %}
+{% endif %}
+</section>
+{% endblock %}

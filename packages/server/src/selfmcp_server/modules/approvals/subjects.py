@@ -633,7 +633,8 @@ class NotesDelete:
 
     async def run(self, params: Mapping[str, Any], token: ApprovalToken) -> Outcome:
         try:
-            await self._service.delete(params["ctx"], str(params["path"]))
+            await self._service.delete(params["ctx"], str(params["path"]),
+                                       recursive=params.get("recursive") is True)
         except Exception as exc:
             raise SubjectError("the note could not be deleted") from exc
         return Outcome(True, "Deleted. It can be brought back from its history.")

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>{% block title %}{{ t("public_page.title") }}{% endblock %}</title>
+<link rel="stylesheet" href="/notes/static/public.css">
+</head>
+<body>
+<main>
+{% block main %}{% endblock %}
+</main>
+<footer><small>{{ t("public_page.footer") }}</small></footer>
+</body>
+</html>
