@@ -56,7 +56,16 @@ VAULT_VERIFIED_ACTIONS: frozenset[str] = frozenset({
     "vault.reveal", "vault.totp", "vault.bind", "vault.policy", "passkey.add", "passkey.remove",
     "passkey.prf", "totp.set"})
 
-ApprovalMethod = Literal["passkey", "totp"]
+# "telegram" (ADR 0102): the owner pressed a signed button in his own bound bot chat. Not
+# a human factor: the app grants it only for ``BOT_ACTIONS`` and only where the owner
+# chose "Telegram is enough" for that class of action.
+ApprovalMethod = Literal["passkey", "totp", "telegram"]
+# What an owner bot may ever decide (ADR 0102). Everything else (passkeys, TOTP, vault
+# policy and binding, wider access, exports, federation, devices) needs a real factor.
+BOT_ACTIONS: frozenset[str] = frozenset({
+    "draft.approve", "connector.install", "connector.update", "egress.widen",
+    "connector.remove", "notes.delete", "vault.reveal", "vault.totp", "vault.edit",
+    "vault.delete", "permissions.lower"})
 Verifier = Literal["app", "vaultd"]
 
 CHALLENGE_TTL = timedelta(minutes=5)

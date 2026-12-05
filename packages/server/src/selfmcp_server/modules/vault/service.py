@@ -269,8 +269,12 @@ class VaultService:
             return req
         if token is None or not token.covers(req.action, req.target):
             raise VaultToolError("approval_mismatch", "this approval is for something else")
+        # A Telegram button (ADR 0102) is not a proof vaultd can check: vaultd is asked
+        # without one and answers only while ``reveal_open`` is on, so the bot never has
+        # more power than the app already has; otherwise the owner opens the panel.
+        proof = None if token.method == "telegram" else token
         try:
-            req.result = await self._decrypt(req, token)
+            req.result = await self._decrypt(req, proof)
         except (ApprovalError, SecretError):
             raise  # the request stays pending: a failed proof does not burn it
         req.status = "approved"
@@ -332,6 +336,9 @@ class RevealSubject:
             return Outcome(False, "The vault is locked. Unlock it in your panel, then ask "
                                   "the assistant again.", status="failed")
         except (ApprovalError, SecretError):  # codes only ever; never a value
+            if token.method == "telegram":
+                return Outcome(False, "This value needs your passkey or a code: open it "
+                                      "in the panel.", status="needs_factor")
             return Outcome(False, "The approval was not accepted. Nothing was shown.",
                            status="failed")
         if req.status == "rejected":

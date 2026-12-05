@@ -358,3 +358,20 @@ def test_audit_and_gc(h: Any) -> None:
     assert h.call(h.mod.service.gc) == 0
     h.clock.advance(timedelta(days=2))
     assert h.call(h.mod.service.gc) == 1
+
+
+def test_grant_by_bot_only_for_bot_actions_and_single_use(h: Any) -> None:
+    """ADR 0102: a Telegram button becomes a single-use token for one (action, target);
+    passkey, TOTP, vault policy and other floor actions are never granted."""
+    svc = h.mod.service
+    token = h.call(svc.grant_by_bot, "draft.approve", "d_tg")
+    assert token.method == "telegram" and token.verified_by == "app" and token.proof is None
+    with pytest.raises(ApprovalMismatch):
+        h.call(svc.consume, token, "draft.approve", "d_other")
+    h.call(svc.consume, token, "draft.approve", "d_tg")
+    with pytest.raises(ApprovalUsed):
+        h.call(svc.consume, token, "draft.approve", "d_tg")
+    for action in ("passkey.add", "totp.set", "vault.policy", "vault.bind",
+                   "connection.widen", "export", "device.register", "notify.enable"):
+        with pytest.raises(ApprovalMismatch):
+            h.call(svc.grant_by_bot, action, "x")

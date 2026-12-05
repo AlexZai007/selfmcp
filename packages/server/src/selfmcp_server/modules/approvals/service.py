@@ -280,6 +280,34 @@ class Approvals:
             await self._log("unavailable", False, rec)
             raise _Unavailable from None
 
+    async def grant_by_bot(self, action: ApprovalAction,
+                           target: ApprovalTarget | str) -> ApprovalToken:
+        """A token for one (action, target) the owner decided with a signed button in his
+        bound Telegram chat (ADR 0102). The owner bot has already checked the signature,
+        the chat, the expiry, single use and that the owner chose "Telegram is enough" for
+        this class of action. Only ``BOT_ACTIONS``; the token is single use and is consumed
+        like any other. Vault reveals never reach vaultd with it (the vault module asks
+        vaultd without a proof, which answers only while ``reveal_open`` is on)."""
+        from selfmcp_core.contracts.approvals import BOT_ACTIONS
+
+        if action not in BOT_ACTIONS:
+            raise ApprovalMismatch("this action needs a passkey or a code")
+        t = ApprovalTarget.of(target)
+        now = self.clock.now()
+        nonce = secrets.token_bytes(NONCE_BYTES)
+        rec = ApprovalRec(
+            id=ids.challenge_id(), action=action, target=t.id, field=t.field,
+            draft_id=t.draft_id, nonce=nonce, challenge=challenge_digest(action, t, nonce),
+            methods=("telegram",), created_at=now, expires_at=now + CHALLENGE_TTL, ip=None)
+        await self.store.insert(rec)
+        if not await self.store.verify(rec.id, now=now, max_failures=MAX_PROOF_FAILURES,
+                                       method="telegram", credential_id=None):
+            raise ApprovalUsed("challenge already used")
+        await self._log("verified", True, rec, t.id)
+        return ApprovalToken(challenge_id=rec.id, action=action, target=t,
+                             method="telegram", nonce=nonce, issued_at=now,
+                             expires_at=now + TOKEN_TTL, verified_by="app")
+
     async def consume(self, token: ApprovalToken, action: ApprovalAction,
                       target: ApprovalTarget | str) -> None:
         t = ApprovalTarget.of(target)

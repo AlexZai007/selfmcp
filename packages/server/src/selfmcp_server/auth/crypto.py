@@ -94,6 +94,10 @@ class ServerKey:
     def _derive(self, label: bytes) -> bytes:
         return hmac.new(self._load(), label, hashlib.sha256).digest()
 
+    def derive(self, label: bytes) -> bytes:
+        """A 32-byte sub-key for one purpose (e.g. ``selfmcp/telegram/v1``, ADR 0102)."""
+        return self._derive(label)
+
     def encrypt(self, plaintext: bytes, aad: bytes = b"") -> bytes:
         nonce = secrets.token_bytes(12)
         return nonce + AESGCM(self._derive(b"selfmcp/aead/v1")).encrypt(nonce, plaintext, aad)

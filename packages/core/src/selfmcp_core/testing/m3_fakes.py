@@ -227,6 +227,22 @@ class FakeApprovals:
         self.consumed.add(token.challenge_id)
         self.log.append(("consumed", action, token.target.id))
 
+    async def grant_by_bot(self, action: ApprovalAction,
+                           target: ApprovalTarget | str) -> ApprovalToken:
+        """Like ``Approvals.grant_by_bot`` (ADR 0102): only ``BOT_ACTIONS``."""
+        from selfmcp_core.contracts.approvals import BOT_ACTIONS
+
+        if action not in BOT_ACTIONS:
+            raise ApprovalMismatch("this action needs a passkey or a code")
+        t = ApprovalTarget.of(target)
+        now = self.clock.now()
+        cid = ids.challenge_id()
+        self.verified.add(cid)
+        self.log.append(("granted_by_bot", action, t.id))
+        return ApprovalToken(challenge_id=cid, action=action, target=t, method="telegram",
+                             nonce=secrets.token_bytes(NONCE_BYTES), issued_at=now,
+                             expires_at=now + TOKEN_TTL, verified_by="app")
+
     async def approve(self, action: ApprovalAction, target: ApprovalTarget | str,
                       auth: FakeAuthenticator) -> ApprovalToken:
         """Test shortcut: challenge + the human signing it."""

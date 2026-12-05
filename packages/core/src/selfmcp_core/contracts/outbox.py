@@ -42,7 +42,7 @@ class Draft:
 class Approval:
     """Proof that the owner approved. M1: ``method="cli"``; M2: passkey / TOTP."""
 
-    method: Literal["cli", "passkey", "totp"]
+    method: Literal["cli", "passkey", "totp", "telegram"]
     decided_by: str
     decided_at: datetime
     evidence: dict[str, Any] = field(default_factory=dict)
