@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block head %}<link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a>{% if parent %} / <a href="/notes/tree/{{ parent | urlencode }}">{{ v(parent) }}</a>{% endif %}</p>
+<div class="row head"><h1>{{ t("notes_web.share_heading") }} <span class="share-what" data-v>{{ name }}</span></h1>
+<a class="button" href="{% if is_dir %}/notes/tree/{{ path | urlencode }}{% else %}/notes/view/{{ path | urlencode }}{% endif %}">{{ t("notes_web.open_folder") if is_dir else t("notes_web.open_note") }}</a></div>
+<p class="muted">{{ t("notes_web.share_lead_folder") if is_dir else t("notes_web.share_lead") }}</p>
+{% if ai_hidden %}<p class="warn">{{ t("notes_web.ai_hidden_note") }}</p>{% endif %}
+
+<div class="share-grid">
+<section class="card share-card" id="public">
+<div class="share-top">{{ icon("globe") }}<div class="grow"><h2>{{ t("notes_web.public_title") }}</h2>
+<p class="muted">{{ t("notes_web.share_public_what") }}</p></div>
+{% if public %}<span class="state on">{{ t("notes_web.share_on") }}</span>{% else %}<span class="state">{{ t("notes_web.share_off") }}</span>{% endif %}</div>
+{% if not public_on %}<p class="muted">{{ t("notes_web.public_disabled") }}</p>{% else %}
+{% for l in public %}
+<div class="share-row">
+<div class="grow"><b>{{ t("notes_web.share_link_active") }}</b>
+<span class="muted">{{ t("notes_web.public_expires") }} {% if l.expires_at %}{{ dt(l.expires_at) }}{% else %}{{ t("notes_web.never") }}{% endif %}{% if l.path.rstrip("/") != path %} · {{ t("notes_web.share_via_folder") }} <code>{{ l.path }}</code>{% endif %}</span></div>
+<form method="post" action="/notes/public/{{ l.id }}/revoke" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/notes/share/{{ path | urlencode }}"><button class="danger" data-confirm="{{ t('notes_web.public_revoke_confirm') }}">{{ t("notes_web.public_revoke") }}</button></form>
+</div>
+{% endfor %}
+{% if public %}<p class="muted small">{{ t("notes_web.share_copy_once") }}</p>{% endif %}
+{% if ai_hidden %}<p class="muted">{{ t("notes_web.public_hidden_note") }}</p>{% else %}
+<details{% if not public %} open{% endif %}><summary class="button{% if not public %} primary{% endif %}">{{ icon("plus") }}{{ t("notes_web.share_new_link") }}</summary>
+<form method="post" action="/notes/public/new" class="share-form">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="path" value="{{ path }}">
+<label>{{ t("notes_web.public_days") }}<input name="days" type="number" min="1" max="{{ max_days }}" placeholder="{{ t('notes_web.public_days_hint') }}"></label>
+<label class="check"><input type="checkbox" name="understand" value="1" required> {{ t("notes_web.public_understand_folder") if is_dir else t("notes_web.public_understand") }}</label>
+<button class="primary">{{ t("notes_web.public_create") }}</button>
+</form>
+</details>
+{% endif %}
+{% endif %}
+</section>
+
+<section class="card share-card" id="groups">
+<div class="share-top">{{ icon("sharing") }}<div class="grow"><h2>{{ t("notes_web.share_people") }}</h2>
+<p class="muted">{{ t("notes_web.share_people_what") }}</p></div>
+{% if spaces %}<span class="state on">{{ tn("notes_web.share_in_n", spaces|length) }}</span>{% else %}<span class="state">{{ t("notes_web.share_off") }}</span>{% endif %}</div>
+{% if not spaces_on %}<p class="muted">{{ t("notes_web.groups_off") }}</p>{% else %}
+{% for m in spaces %}
+<div class="share-row">
+<div class="grow"><b data-v>{{ m.s.title }}</b>{% if not m.direct %} <span class="muted">{{ t("notes_web.via") }} <code>{{ m.via }}</code></span>{% endif %}</div>
+<a class="button" href="/panel/share/{{ m.s.id }}">{{ t("notes_web.share_manage_people") }}</a>
+{% if m.direct %}<form method="post" action="/notes/space/remove" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ path }}"><input type="hidden" name="space_id" value="{{ m.s.id }}"><button data-confirm="{{ t('notes_web.group_remove_confirm') }}">{{ t("notes_web.group_remove") }}</button></form>{% endif %}
+</div>
+{% endfor %}
+{% if other_spaces %}
+<form method="post" action="/notes/space/add" class="row share-form">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ path }}">
+<span class="grow"><label>{{ t("notes_web.group_add") }}<select name="space_id">{% for s in other_spaces %}<option value="{{ s.id }}">{{ s.title }}</option>{% endfor %}</select></label></span>
+<button>{{ t("notes_web.add") }}</button>
+</form>
+{% endif %}
+<form method="post" action="/notes/space/new" class="row share-form">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ path }}">
+<span class="grow"><label>{{ t("notes_web.share_new_group") }}<input name="title" required maxlength="80" placeholder="{{ t('notes_web.group_new_hint') }}"></label></span>
+<button{% if not spaces %} class="primary"{% endif %}>{{ t("notes_web.group_create_share") }}</button>
+</form>
+{% endif %}
+</section>
+</div>
+<p class="muted small"><a href="/notes/public">{{ t("notes_web.public_manage") }}</a> · <a href="/notes/item/{{ path | urlencode }}">{{ t("notes_web.manage") }}</a></p>
+{% endblock %}

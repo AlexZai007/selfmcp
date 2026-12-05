@@ -87,3 +87,24 @@ svg.i.folder-i{color:var(--accent)}
 .search-inline.search{margin:4px 0 12px;max-width:520px}
 .files td:first-child,.files th:first-child{width:32px}
 .files tbody tr:hover{background:var(--side)}
+/* ADR 0101: Files | Graph toggle, one Share screen */
+.view-toggle{display:inline-flex;border:1px solid var(--line);border-radius:8px;padding:2px;background:var(--side);gap:2px}
+.view-toggle a{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:6px;color:var(--muted);font-size:13px}
+.view-toggle a:hover{text-decoration:none;color:var(--ink)}
+.view-toggle a[aria-current="page"]{background:var(--card);color:var(--ink);box-shadow:var(--shadow);font-weight:550}
+.view-toggle svg.i{width:14px;height:14px}
+.view-toggle.in-tree{margin:12px 12px 0;align-self:flex-start}
+.share-what{font-family:var(--mono);font-size:.8em;color:var(--muted);font-weight:500}
+.share-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin:16px 0}
+.share-card h2{margin:0;font-size:15px}
+.share-top{display:flex;gap:12px;align-items:flex-start;margin:0 0 12px}
+.share-top>svg.i{width:20px;height:20px;color:var(--muted);margin-top:2px}
+.share-top p{margin:2px 0 0}
+.state{font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.state.on{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.share-row{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.share-row .grow{display:flex;flex-direction:column;gap:2px;min-width:0}
+.share-form{margin-top:10px}
+.share-card details>summary{list-style:none;cursor:pointer;display:inline-flex;margin-top:8px}
+.share-card details>summary::-webkit-details-marker{display:none}
+.note-head h1{overflow-wrap:anywhere}

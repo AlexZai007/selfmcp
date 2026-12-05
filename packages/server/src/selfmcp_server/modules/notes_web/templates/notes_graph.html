@@ -8,6 +8,7 @@
 {% block main %}
 <div class="graph-app" id="graph-app">
 <aside class="graph-tree">
+<nav class="view-toggle in-tree" aria-label="{{ t('notes_web.view') }}"><a href="{% if folder %}/notes/tree/{{ folder | urlencode }}{% else %}/notes/{% endif %}">{{ icon("folder") }}{{ t("notes_web.view_list") }}</a><a href="/notes/graph" aria-current="page">{{ icon("graph") }}{{ t("notes_web.graph") }}</a></nav>
 <div class="graph-search">{{ icon("search") }}<input type="search" id="graph-search" placeholder="{{ t('notes_web.graph_search') }}" aria-label="{{ t('notes_web.graph_search') }}" autocomplete="off"></div>
 <form method="get" action="/notes/graph" class="graph-filter" data-autosubmit>
 <select name="folder" aria-label="{{ t('notes_web.graph_folder') }}"><option value="">{{ t("notes_web.all_folders") }}</option>{% for f in folders %}<option value="{{ f }}"{% if f == folder %} selected{% endif %}>{{ f }}</option>{% endfor %}</select>

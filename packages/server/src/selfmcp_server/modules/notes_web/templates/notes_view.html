@@ -1,13 +1,16 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
 <link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
 <p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a>{% for c in crumbs %} / <a href="/notes/tree/{{ c.href }}">{{ v(c.name) }}</a>{% endfor %}</p>
-<h1>{{ v(note.path) }}</h1>
-<p><a href="/notes/edit/{{ note.path | urlencode }}">{{ t("notes_web.edit") }}</a> · <a href="/notes/history/{{ note.path | urlencode }}">{{ t("notes_web.history") }}</a> · <a href="/notes/item/{{ note.path | urlencode }}">{{ t("notes_web.manage") }}</a></p>
-<form method="post" action="/notes/delete/{{ note.path | urlencode }}" class="row">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<button data-confirm="{{ t('notes_web.delete_confirm') }}">{{ t("notes_web.delete") }}</button>
-</form>
+<div class="row head note-head"><h1 data-v>{{ note.path.rsplit("/", 1)[-1] }}</h1>
+<div class="actions">
+<a class="button" href="/notes/edit/{{ note.path | urlencode }}">{{ t("notes_web.edit") }}</a>
+<a class="button primary" href="/notes/share/{{ note.path | urlencode }}">{{ icon("sharing") }}{{ t("notes_web.share_btn") }}</a>
+<a class="button" href="/notes/history/{{ note.path | urlencode }}">{{ t("notes_web.history") }}</a>
+<a class="button" href="/notes/item/{{ note.path | urlencode }}">{{ t("notes_web.manage") }}</a>
+<form method="post" action="/notes/delete/{{ note.path | urlencode }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" data-confirm="{{ t('notes_web.delete_confirm') }}">{{ icon("trash") }}{{ t("notes_web.delete") }}</button></form>
+</div></div>
 {% if note.ai_hidden %}<p class="warn">{{ t("notes_web.ai_hidden_note") }}</p>{% endif %}
 {% if front %}<details><summary>{{ t("notes_web.front_matter") }}</summary><pre>{{ front }}</pre></details>{% endif %}
 <article class="card note" data-v>{{ html }}</article>

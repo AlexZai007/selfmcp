@@ -144,6 +144,15 @@ def add_routes(v: NotesViewer, router: APIRouter) -> None:
     # ---- one note or folder: rename, move, delete, groups, public link
     @p.get("/notes/item/{path:path}")
     async def item(rq: Rq) -> Response:
+        return await item_view(rq, "notes_item.html")
+
+    @p.get("/notes/share/{path:path}")
+    async def share(rq: Rq) -> Response:
+        """ADR 0101: one Share screen per note or folder: a public link, a group (people
+        you share the group with), with the current state of each in plain words."""
+        return await item_view(rq, "notes_share.html")
+
+    async def item_view(rq: Rq, template: str) -> Response:
         svc = v._svc(rq)
         if isinstance(svc, Response):
             return svc
@@ -157,7 +166,7 @@ def add_routes(v: NotesViewer, router: APIRouter) -> None:
         mine = memberships(index, rel, is_dir)
         in_ids = {m["s"].id for m in mine}
         st = store()
-        return v.page(rq, "notes_item.html", path=rel, is_dir=is_dir,
+        return v.page(rq, template, path=rel, is_dir=is_dir,
                       name=PurePosixPath(rel).name, parent=parent_of(rel),
                       folders=[f for f in folders if not (is_dir and is_inside(f, rel))],
                       append_only=perms.append_only_at_or_under(rel),
@@ -309,12 +318,12 @@ def add_routes(v: NotesViewer, router: APIRouter) -> None:
         rel, _, ref = got
         a, sid = admin(), space_id(rq)
         if a is None or sid is None or await a.get_space(sid) is None:
-            return v.error(rq, "no_space", 404, back=f"/notes/item/{q(rel)}")
+            return v.error(rq, "no_space", 404, back=f"/notes/share/{q(rel)}")
         try:
             await a.add_item(sid, "notes", ref)
         except ValueError:
-            return v.error(rq, "invalid_path", 400, back=f"/notes/item/{q(rel)}")
-        return p.go(f"/notes/item/{q(rel)}", "space_item_added")
+            return v.error(rq, "invalid_path", 400, back=f"/notes/share/{q(rel)}")
+        return p.go(f"/notes/share/{q(rel)}", "space_item_added")
 
     @p.post("/notes/space/remove")
     async def space_remove(rq: Rq) -> Response:
@@ -324,9 +333,9 @@ def add_routes(v: NotesViewer, router: APIRouter) -> None:
         rel, _, ref = got
         a, sid = admin(), space_id(rq)
         if a is None or sid is None:
-            return v.error(rq, "no_space", 404, back=f"/notes/item/{q(rel)}")
+            return v.error(rq, "no_space", 404, back=f"/notes/share/{q(rel)}")
         removed = await a.remove_item(sid, "notes", ref)
-        return p.go(f"/notes/item/{q(rel)}",
+        return p.go(f"/notes/share/{q(rel)}",
                     "space_item_removed" if removed else "note_unchanged")
 
     @p.post("/notes/space/new")
@@ -340,12 +349,12 @@ def add_routes(v: NotesViewer, router: APIRouter) -> None:
         a = admin()
         title = safe_display_name(rq.field("title"))
         if a is None or title is None:
-            return v.error(rq, "bad_name", 400, back=f"/notes/item/{q(rel)}")
+            return v.error(rq, "bad_name", 400, back=f"/notes/share/{q(rel)}")
         try:
             s = await a.create_space(title)
             await a.add_item(s.id, "notes", ref)
         except ValueError:
-            return v.error(rq, "bad_name", 400, back=f"/notes/item/{q(rel)}")
+            return v.error(rq, "bad_name", 400, back=f"/notes/share/{q(rel)}")
         return p.go(f"{SHARE_HOME}/{s.id}", "space_created")
 
     # ---- public links
@@ -363,7 +372,7 @@ def add_routes(v: NotesViewer, router: APIRouter) -> None:
             return svc
         st = store()
         path = rq.field("path")
-        back = f"/notes/item/{q(path)}"
+        back = f"/notes/share/{q(path)}"
         if st is None:
             return v.error(rq, "public_off", 400, back=back)
         if rq.field("understand") != "1":
@@ -394,4 +403,6 @@ def add_routes(v: NotesViewer, router: APIRouter) -> None:
         if st is None:
             return p.go("/notes/public")
         ok = st.revoke(rq.path("link_id"))
-        return p.go("/notes/public", "public_revoked" if ok else "note_unchanged")
+        back = rq.field("back")
+        back = back if back.startswith("/notes/share/") else "/notes/public"
+        return p.go(back, "public_revoked" if ok else "note_unchanged")

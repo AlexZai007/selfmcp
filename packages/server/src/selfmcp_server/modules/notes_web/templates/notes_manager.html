@@ -7,7 +7,8 @@
 {% block main %}
 <div class="row head"><h1>{{ t("notes_web.heading") }}</h1>
 <div class="actions">
-<a class="button" href="/notes/graph{% if folder %}?folder={{ folder | urlencode }}{% endif %}">{{ icon("graph") }}{{ t("notes_web.graph") }}</a>
+<nav class="view-toggle" aria-label="{{ t('notes_web.view') }}"><a href="{% if folder %}/notes/tree/{{ folder | urlencode }}{% else %}/notes/{% endif %}" aria-current="page">{{ icon("folder") }}{{ t("notes_web.view_list") }}</a><a href="/notes/graph{% if folder %}?folder={{ folder | urlencode }}{% endif %}">{{ icon("graph") }}{{ t("notes_web.graph") }}</a></nav>
+{% if folder %}<a class="button" href="/notes/share/{{ folder | urlencode }}">{{ icon("sharing") }}{{ t("notes_web.share_btn") }}</a>{% endif %}
 <a class="button primary" href="/notes/new?folder={{ folder | urlencode }}">{{ icon("plus") }}{{ t("notes_web.new") }}</a>
 </div></div>
 <details class="help"><summary><span class="muted">{{ t("notes_web.help.manager_short") }}</span> <span class="help-q" aria-label="{{ t('notes_web.help_more') }}">?</span></summary>

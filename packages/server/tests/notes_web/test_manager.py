@@ -361,3 +361,24 @@ async def test_public_link_expiry_hidden_notes_and_guessing(m: M) -> None:
         assert public.PUBLIC_PREFIX == "/p/"
         codes = [(await anon.get("/p/" + "A" * 43)).status_code for _ in range(12)]
         assert codes[0] == 404 and codes[-1] == 429
+
+
+async def test_one_share_screen_shows_states_and_both_ways(m: M) -> None:
+    """ADR 0101: a Share button on a note and a folder opens one screen with the public
+    link and the groups, each saying whether it is on; revoking returns to it."""
+    await m.seed("Sh/a.md", "a")
+    view = (await m.client.get("/notes/view/Sh/a.md")).text
+    assert 'href="/notes/share/Sh/a.md"' in view
+    assert 'href="/notes/share/Sh"' in (await m.client.get("/notes/tree/Sh")).text
+    page = (await m.client.get("/notes/share/Sh/a.md")).text
+    assert "Public link" in page and "People" in page and page.count(">Off<") == 2
+    await _make_public(m, "Sh/a.md")
+    page = (await m.client.get("/notes/share/Sh/a.md")).text
+    assert "Public link is on" in page and ">On<" in page
+    link = re.search(r'action="(/notes/public/[^/"]+/revoke)"', page)
+    assert link
+    r = await m.post(link.group(1), {"back": "/notes/share/Sh/a.md"})
+    assert r.headers["location"].startswith("/notes/share/Sh/a.md")
+    assert "Public link is on" not in (await m.client.get("/notes/share/Sh/a.md")).text
+    graph = (await m.client.get("/notes/graph")).text
+    assert 'href="/notes/"' in graph and 'aria-current="page"' in graph

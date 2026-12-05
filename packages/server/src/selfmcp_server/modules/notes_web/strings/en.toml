@@ -38,7 +38,24 @@ editor_note = "Plain Markdown. Saving makes one git commit you can revert from H
 too_large_edit = "Notes larger than the form limit are edited through git or an AI client."
 # file manager (ADR 0097)
 tools = "Notes tools"
-manage = "Move, groups, public link"
+manage = "Rename or move"
+share_btn = "Share"
+share_heading = "Share"
+share_lead = "Two ways to share this note. Each shows below whether it is on right now."
+share_lead_folder = "Two ways to share this folder and every note in it, including notes added later. Each shows below whether it is on right now."
+share_public_what = "Anyone with the link reads it in a browser, without signing in."
+share_people = "People"
+share_people_what = "Put it in a group, then invite a person to the group: they reach it through their own AI, and you can remove them at any time."
+share_on = "On"
+share_off = "Off"
+share_link_active = "Public link is on"
+share_via_folder = "through the folder"
+share_copy_once = "The address of a link is shown only once, when it is made. Lost it? Revoke the link and make a new one."
+share_new_link = "Make a public link"
+share_new_group = "New group with this in it"
+share_manage_people = "People and guest link"
+view = "View"
+view_list = "Files"
 graph = "Graph"
 recent = "Recent changes"
 public_links = "Public links"
@@ -133,6 +150,10 @@ graph_failed = "The graph could not be loaded. Reload the page."
 [notes_web.notes_n]
 one = "{n} note"
 other = "{n} notes"
+
+[notes_web.share_in_n]
+one = "In {n} group"
+other = "In {n} groups"
 
 [notes_web.help]
 manager_short = "Tick items to move or delete them, or drag a row onto a folder. Every change can be undone."

@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
 <p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a>{% if parent %} / <a href="/notes/tree/{{ parent | urlencode }}">{{ v(parent) }}</a>{% endif %}</p>
 <h1>{% if is_dir %}<span class="tag">{{ t("notes_web.folder") }}</span> {% endif %}{{ v(name) }}</h1>
-<p class="muted">{{ t("notes_web.help.item") }}</p>
+<p class="muted">{{ t("notes_web.help.item") }} <a class="button" href="/notes/share/{{ path | urlencode }}">{{ t("notes_web.share_btn") }}</a></p>
 <p>{% if is_dir %}<a href="/notes/tree/{{ path | urlencode }}">{{ t("notes_web.open_folder") }}</a>{% else %}<a href="/notes/view/{{ path | urlencode }}">{{ t("notes_web.open_note") }}</a> · <a href="/notes/edit/{{ path | urlencode }}">{{ t("notes_web.edit") }}</a>{% endif %} · <a href="/notes/history/{{ path | urlencode }}">{{ t("notes_web.history") }}</a></p>
 {% if ai_hidden %}<p class="warn">{{ t("notes_web.ai_hidden_note") }}</p>{% endif %}
 

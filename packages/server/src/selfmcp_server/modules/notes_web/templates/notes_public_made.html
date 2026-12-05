@@ -9,6 +9,6 @@
 <dt>{{ t("notes_web.public_what") }}</dt><dd><code>{{ link.path }}</code></dd>
 <dt>{{ t("notes_web.public_expires") }}</dt><dd>{% if link.expires_at %}{{ dt(link.expires_at) }}{% else %}{{ t("notes_web.never") }}{% endif %}</dd>
 </dl>
-<p><a href="/notes/public">{{ t("notes_web.public_manage") }}</a> · <a href="/notes/item/{{ path | urlencode }}">{{ t("common.back") }}</a></p>
+<p><a href="/notes/public">{{ t("notes_web.public_manage") }}</a> · <a href="/notes/share/{{ path | urlencode }}">{{ t("common.back") }}</a></p>
 </section>
 {% endblock %}

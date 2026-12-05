@@ -1,6 +1,7 @@
 <div class="peek-head"><b class="peek-title" data-v>{{ note.path }}</b>
 <a class="button" href="/notes/view/{{ note.path | urlencode }}">{{ t("notes_web.open") }}</a>
-<a class="button" href="/notes/edit/{{ note.path | urlencode }}">{{ t("notes_web.edit") }}</a></div>
+<a class="button" href="/notes/edit/{{ note.path | urlencode }}">{{ t("notes_web.edit") }}</a>
+<a class="button" href="/notes/share/{{ note.path | urlencode }}">{{ t("notes_web.share_btn") }}</a></div>
 {% if note.ai_hidden %}<p class="warn">{{ t("notes_web.ai_hidden_note") }}</p>{% endif %}
 <article class="note" data-v>{{ html }}</article>
 <h3>{{ t("notes_web.backlinks") }}</h3>
