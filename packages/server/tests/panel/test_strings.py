@@ -138,7 +138,10 @@ async def test_screens_render_with_table_strings_only(full) -> None:
     seeded = full.seeded
     paths = [*SCREENS, f"/panel/connect/review/{seeded['draft'].id}",
              f"/panel/setup/{seeded['login'].id}", f"/panel/setup/{seeded['svc'].id}",
-             f"/panel/mcp/{seeded['svc'].id}", f"/panel/mcp/{seeded['login'].id}"]
+             f"/panel/mcp/{seeded['svc'].id}", f"/panel/mcp/{seeded['login'].id}",
+             *(f"/panel/mcp/{seeded['svc'].id}/{tab}" for tab in
+               ("tools", "inbox", "access", "settings", "logs")),
+             f"/panel/mcp/{seeded['login'].id}/inbox"]
     english = {}
     for path in paths:
         r = await full.get(path)

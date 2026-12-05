@@ -18,7 +18,7 @@ from selfmcp_core.contracts.approvals import ApprovalToken
 from selfmcp_core.contracts.connectors import ConnectorError
 from selfmcp_core.contracts.devices import safe_fact_value
 from selfmcp_server.modules.permissions.access import device_key
-from selfmcp_server.panel import mcpinfo
+from selfmcp_server.panel import charts, mcpinfo
 from selfmcp_server.panel.access_ui import MODES, apply_form
 from selfmcp_server.panel.core import Panel, Rq
 
@@ -28,6 +28,9 @@ SETUP_STATES = ("needs_config", "authenticating", "auth_required")
 CHART_W, CHART_H = 600, 120
 TOOL_GROUPS = ("read", "write", "send")
 TOOLS_SHOWN = 10  # rows per effect group before "show more" (ADR 0098)
+# ADR 0101: every MCP is a hub with tabs; forms send the owner back to their own tab
+HUB_TABS = ("overview", "tools", "inbox", "access", "settings", "logs")
+LOG_PAGE = 50
 
 
 async def _tools_by_upstream(p: Panel) -> dict[str, list[Any]]:
@@ -42,6 +45,18 @@ async def _tools_by_upstream(p: Panel) -> dict[str, list[Any]]:
     except Exception:  # a broken catalog only hides the counts
         log.warning("catalog unavailable for the MCP screen")
     return out
+
+
+def usage_charts(p: Panel, usage: dict[str, Any]) -> dict[str, Any]:
+    """Calls with errors, and the average time per day (two charts: one axis each)."""
+    days = [d for d, _, _ in usage["days"]]
+    calls = charts.time_chart(days, [
+        charts.Series("calls", p.t("chart.calls"), [n for _, n, _ in usage["days"]]),
+        charts.Series("errors", p.t("chart.errors"), [e for _, _, e in usage["days"]], "err")])
+    lat = usage.get("latency") or [(d, 0) for d in days]
+    latency = charts.time_chart(days, [charts.Series(
+        "latency", p.t("chart.latency"), [ms for _, ms in lat])], unit=" ms", h=160)
+    return {"calls": calls, "latency": latency}
 
 
 def chart(days: list[tuple[Any, int, int]]) -> dict[str, Any]:
@@ -62,17 +77,17 @@ SPARK_W, SPARK_H, SPARK_DAYS = 96, 24, 14
 
 
 def spark(days: list[tuple[Any, int, int]]) -> dict[str, Any]:
-    """A tiny bar sparkline (ADR 0099): calls per day, the last day darker."""
-    top = max([n for _, n, _ in days] or [0]) or 1
-    width = SPARK_W / max(len(days), 1)
-    bars = []
-    for i, (_day, n, bad) in enumerate(days):
-        h = max(round(n / top * (SPARK_H - 2), 1), 1.0 if n else 0.0)
-        eh = round(bad / top * (SPARK_H - 2), 1)
-        bars.append({"x": round(i * width + .5, 1), "w": round(max(width - 1, 1), 1),
-                     "y": round(SPARK_H - h, 1), "h": h, "ey": round(SPARK_H - eh, 1),
-                     "eh": eh, "hot": i == len(days) - 1})
-    return {"w": SPARK_W, "h": SPARK_H, "bars": bars}
+    """A small line sparkline (ADR 0101 replaces the 0099 bars): calls per day as a 1.5 px
+    line with a light wash, a dot on the last day; errors are counted beside it."""
+    vals = [n for _, n, _ in days]
+    top = max(vals or [0]) or 1
+    n = len(vals)
+    pts = [(round(1 + (SPARK_W - 2) * i / max(n - 1, 1), 1),
+            round(SPARK_H - 2 - (v / top) * (SPARK_H - 5), 1)) for i, v in enumerate(vals)]
+    line = "M" + " L".join(f"{x},{y}" for x, y in pts) if pts else ""
+    area = f"{line} L{pts[-1][0]},{SPARK_H} L{pts[0][0]},{SPARK_H} Z" if pts else ""
+    return {"w": SPARK_W, "h": SPARK_H, "line": line, "area": area,
+            "last": pts[-1] if pts else None, "total": sum(vals)}
 
 
 def add(p: Panel) -> None:
@@ -112,7 +127,7 @@ def add(p: Panel) -> None:
                     except Exception:
                         use = None
                 cards.append({
-                    "spark": spark(use["days"]) if use else None,
+                    "spark": spark(use["days"][:SPARK_DAYS]) if use else None,
                     "errors": int(use.get("errors", 0)) if use else 0,
                     "nkeys": len(mcpinfo.slots_of(mj)),
                     "runs": mcpinfo.runs_of(mj),
@@ -213,7 +228,11 @@ def add(p: Panel) -> None:
                 "runs": mcpinfo.runs_of(mj), "slots": mcpinfo.slots_of(mj), "bound": bound,
                 "envs": mcpinfo.env_of(mj),
                 "items": items, "tools": tools, "usage": usage,
-                "chart": chart(usage["days"]) if usage else None,
+                "chart": usage_charts(p, usage) if usage else None,
+                "split": charts.split([("ok", "ok", usage["total"] - usage["errors"]),
+                                       ("errors", "err", usage["errors"])]) if usage else [],
+                "top_tools": charts.bars([(r["tool"], r["calls"]) for r in
+                                          usage["top_tools"][:8]]) if usage else [],
                 "installed_at": added[0] if added else None,
                 "changed_at": changed[-1] if changed else None,
                 "digest": mcpinfo.short_digest(conn.artifact_digest if conn else None),
@@ -224,14 +243,71 @@ def add(p: Panel) -> None:
                 "run": run, "data_bytes": data_bytes, "missing": missing,
                 "data_dir": RC.DATA_DIR, "files_dir": RC.FILES_DIR}
 
-    @p.get("/panel/mcp/{iid}")
-    async def mcp_detail(rq: Rq) -> Response:
+    async def inbox_for(iid: str, d: dict[str, Any]) -> dict[str, Any]:
+        """What waits for the owner about this one MCP (ADR 0101): drafts it made, its
+        update and effects review, notices about it, and what keeps it from running."""
+        from selfmcp_server.panel.data import inbox_data
+
+        box = await inbox_data(p.d)
+        inst = d["inst"]
+        ids = {iid, inst.ns}
+        drafts = [c for c in box.drafts if getattr(c.draft, "upstream_id", None) in ids]
+        updates = [u for u in box.updates if u.connector_id == inst.connector_id]
+        effects = [e for e in box.effects if e.connector_id == inst.connector_id]
+        notices = [n for n in box.notices if getattr(n, "upstream_id", None) in ids]
+        problems = []
+        if inst.last_error:
+            problems.append(("last_error", inst.last_error))
+        if d["why"]:
+            problems.append(("not_running", d["why"]))
+        if d["missing"]:
+            problems.append(("missing", ", ".join(d["missing"])))
+        if d["setup"]:
+            problems.append(("needs_setup", ""))
+        n = len(drafts) + len(updates) + len(effects) + len(notices) + len(problems)
+        return {"drafts": drafts, "updates": updates, "effects": effects,
+                "notices": notices, "problems": problems, "n": n}
+
+    async def hub(rq: Rq, tab: str) -> Response:
         iid = rq.path("iid")
         d = await detail(iid)
         if d is None:
             return p.message(rq, "setup.unknown", 404, back=LIST)
-        return p.page(rq, "mcp_detail.html", section="mcp", title_key="mcp.detail_title",
-                      iid=iid, **d)
+        extra: dict[str, Any] = {}
+        box = await inbox_for(iid, d)
+        if tab == "logs":
+            rows: list[Any] = []
+            before = None
+            raw = rq.query("before")
+            if raw:
+                from datetime import datetime
+
+                try:
+                    before = datetime.fromisoformat(raw)
+                except ValueError:
+                    before = None
+            if p.d.activity is not None:
+                try:
+                    rows = list(await p.d.activity.recent(
+                        limit=LOG_PAGE, before=before, upstreams=[iid, d["inst"].ns]))
+                except TypeError:  # an activity source without the filter
+                    rows = []
+            extra = {"rows": rows, "more": len(rows) == LOG_PAGE}
+        return p.page(rq, "mcp_hub.html", section="mcp", title_key="mcp.detail_title",
+                      iid=iid, tab=tab, tabs=HUB_TABS, box=box, **d, **extra)
+
+    @p.get("/panel/mcp/{iid}")
+    async def mcp_detail(rq: Rq) -> Response:
+        return await hub(rq, "overview")
+
+    for _tab in HUB_TABS[1:]:
+        def _bind(tab: str) -> None:
+            async def handler(rq: Rq) -> Response:
+                return await hub(rq, tab)
+
+            p.get(f"/panel/mcp/{{iid}}/{tab}")(handler)
+
+        _bind(_tab)
 
     @p.post("/panel/mcp/{iid}/run")
     async def mcp_run(rq: Rq) -> Response:
@@ -259,7 +335,7 @@ def add(p: Panel) -> None:
             return p.go(LIST)
         targets = {key: f"{device_key(key)}|{iid}" for key, _ in d["devices"]}
         apply_form(p.d.access, rq.form, targets)
-        return p.go(f"{LIST}/{iid}", "access_saved")
+        return p.go(f"{LIST}/{iid}/access", "access_saved")
 
     @p.post("/panel/mcp/{iid}/remove")
     async def mcp_remove(rq: Rq) -> Response:
@@ -280,7 +356,7 @@ def add(p: Panel) -> None:
             return LIST + "?m=mcp_removed"
 
         return await p.confirm(
-            rq, "connector.remove", iid, back=f"{LIST}/{iid}", run=run,
+            rq, "connector.remove", iid, back=f"{LIST}/{iid}/settings", run=run,
             summary=p.t("confirm.remove_mcp"),
             details=[(p.t("confirm.d.service"), d["inst"].title),
                      (p.t("mcp.slots"), ", ".join(d["bound"] or d["slots"]) or "-")])
@@ -301,7 +377,7 @@ def add(p: Panel) -> None:
         ranges and the server's own services whatever is chosen)."""
         iid, egress = rq.path("iid"), rq.field("egress")
         reg = registry()
-        page = f"{LIST}/{iid}"
+        page = f"{LIST}/{iid}/settings"
         if reg is None or await detail(iid) is None:
             return p.go(LIST)
         if egress not in ("none", "public", "allow"):
@@ -328,7 +404,7 @@ def add(p: Panel) -> None:
         name = rq.field("name").strip().upper()
         value = str(rq.form.get("value", ""))
         mod = p.d.connectors
-        page = f"{LIST}/{iid}"
+        page = f"{LIST}/{iid}/settings"
         if mod is None or await detail(iid) is None:
             return p.go(LIST)
         add_env = getattr(mod.registry, "add_env_secret", None)
@@ -347,7 +423,7 @@ def add(p: Panel) -> None:
     # ---- run settings: args, env, files, data folder, copies (ADR 0100)
     async def change_run(rq: Rq, change: Any, ok: str = "mcp_saved") -> Response:
         iid = rq.path("iid")
-        page = f"{LIST}/{iid}"
+        page = f"{LIST}/{iid}/settings"
         mod = p.d.connectors
         if mod is None or await detail(iid) is None:
             return p.go(LIST)
@@ -396,7 +472,7 @@ def add(p: Panel) -> None:
     @p.post("/panel/mcp/{iid}/data/clear")
     async def mcp_data_clear(rq: Rq) -> Response:
         iid = rq.path("iid")
-        page = f"{LIST}/{iid}"
+        page = f"{LIST}/{iid}/settings"
         mod = p.d.connectors
         if mod is None or await detail(iid) is None:
             return p.go(LIST)
@@ -416,7 +492,7 @@ def add(p: Panel) -> None:
         from selfmcp_server.connectors.registry import NoRuntime
 
         iid = rq.path("iid")
-        page = f"{LIST}/{iid}"
+        page = f"{LIST}/{iid}/settings"
         mod = p.d.connectors
         d = await detail(iid)
         ns = rq.field("namespace").lower()

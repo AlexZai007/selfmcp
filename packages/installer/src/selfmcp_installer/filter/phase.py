@@ -19,6 +19,7 @@ from selfmcp_installer.contracts.types import OsName, PhaseId
 from selfmcp_installer.contracts.ui import Choice, Form, FormField, WizardBridge
 from selfmcp_installer.filter.ocr import OcrEngine
 from selfmcp_installer.filter.plan import KIND_LABEL, PLAN_FILE, FilterPlan, run_filter
+from selfmcp_installer.scan.options import load_options
 from selfmcp_installer.scan.phase import write_own_file
 from selfmcp_installer.scan.reader import HostReader
 from selfmcp_installer.scan.scanner import scan
@@ -70,7 +71,8 @@ class FilterPhase:
     async def run(self, state: InstallState, ui: WizardBridge) -> InstallState:
         rd = self.reader(state.os)
         ui.progress("Checking notes and settings for passwords, keys and documents")
-        result = scan(state.os, self.env, reader=rd, extra_vaults=self.extra_vaults)
+        result = scan(state.os, self.env, reader=rd, extra_vaults=self.extra_vaults,
+                      options=load_options(self.selfmcp_dir))
         plan = run_filter(result, rd, ocr_loader=self.ocr_loader)
         form = review_form(plan)
         if form is not None:

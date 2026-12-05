@@ -1504,3 +1504,56 @@ note = "Every AI client connected to self sees these skills and can open them by
 [skills.files_n]
 one = "{n} file"
 other = "{n} files"
+
+# ADR 0101: every MCP is a hub with tabs
+[hub]
+tabs = "MCP sections"
+problem_banner = "This MCP needs you."
+see_inbox = "See what to do"
+calls_heading = "Calls per day"
+result_split = "Results"
+ok = "Succeeded"
+latency_heading = "Average time per call"
+inbox_empty = "Nothing waits for you about this MCP."
+open_settings = "Open its settings"
+access_more = "Per-client rules and new devices are under"
+keys = "Keys and secrets"
+logs_empty = "No calls yet. Calls from any AI client show up here."
+logs_note = "Arguments are never stored: the code is a fingerprint, so two calls with the same arguments show the same code."
+args_hint = "Fingerprint of the arguments"
+older = "Older calls"
+
+[hub.tab]
+overview = "Overview"
+tools = "Tools"
+inbox = "Inbox"
+access = "Access"
+settings = "Settings"
+logs = "Logs"
+
+[hub.col]
+time = "Time"
+tool = "Tool"
+result = "Result"
+duration = "Time taken"
+client = "Client"
+args = "Arguments"
+
+[hub.problem]
+last_error = "It failed the last time it ran"
+not_running = "It is not running"
+missing = "Settings are missing"
+needs_setup = "Setup is not finished"
+
+[hub.problem_next]
+last_error = "Restart it. If it fails again, check its settings and the logs."
+not_running = "Your AI cannot use its tools until it runs. Start it, or fix what the message names."
+missing = "Add the missing values on the Settings tab; it starts with them on the next call."
+needs_setup = "Finish sign-in or configuration; until then its tools stay hidden."
+
+[decide]
+draft_title = "Send with"
+draft_consequence = "Nothing is sent until you approve"
+update_title = "A new version is ready"
+update_consequence = "Approving installs it and restarts the MCP; rejecting keeps the current version."
+effects_title = "Confirm what its tools may do"

@@ -12,6 +12,7 @@ from wsmigrate_fakes import FolderTrash
 
 from selfmcp_installer.paths.content import contained, outside_reason, under
 from selfmcp_installer.scan import HostReader, scan
+from selfmcp_installer.scan.options import ScanOptions
 from selfmcp_installer.testing import materialize
 from selfmcp_installer.trash.groups import (
     GroupItem,
@@ -131,7 +132,8 @@ def test_memory_folder_linked_out_is_refused(fx, tmp_path):
     mem.parent.mkdir(parents=True)
     mem.symlink_to(target, target_is_directory=True)
     assert group_of(mem / "m.md", fx.os, fx.env, {}) is None
-    res = scan(fx.os, fx.env, reader=HostReader(os=fx.os, placeholder=fx.is_placeholder))
+    res = scan(fx.os, fx.env, reader=HostReader(os=fx.os, placeholder=fx.is_placeholder),
+               options=ScanOptions(include_memory=True))
     (m,) = [x for x in res.of("claude_memory") if x.source_path == mem / "m.md"]
     assert m.payload.get("upload_only") is True
 

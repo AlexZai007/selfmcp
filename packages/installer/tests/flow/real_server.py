@@ -192,6 +192,7 @@ class RealServerWorld:
                                 "secret_access_key": SecretStr("s" + "x" * 39)},
             "upload.signin": self._signin,
             "recovery_kit.save": {"saved": True},
+            "scan.choices": {"memory": "move"},  # default keep: tests/scan
             "upload.device": {"name": "test-computer"},
             "upload.placement": {},  # keep every suggestion (ADR 0085)
             "connectors.review": {"done": True},

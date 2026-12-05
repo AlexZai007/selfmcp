@@ -15,4 +15,4 @@ if TYPE_CHECKING:
 
 def phases(ctx: FlowContext) -> list[Phase]:
     rt = Runtime.of(ctx)
-    return [ScanPhase(rt.env, rt.selfmcp_dir, reader=rt.reader_factory)]
+    return [ScanPhase(rt.env, rt.selfmcp_dir, reader=rt.reader_factory, runner=rt.runner)]

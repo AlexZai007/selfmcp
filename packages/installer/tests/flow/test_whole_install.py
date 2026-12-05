@@ -91,7 +91,8 @@ class World:
     def wizard(self) -> FakeWizard:
         answers: dict[str, Any] = owner_script(api=self.owner_api)
         answers |= {"recovery_kit.save": {"saved": True},
-                    "upload.device": {"name": "test-computer"},
+                    "scan.choices": {"memory": "move"},  # default keep: tests/scan
+            "upload.device": {"name": "test-computer"},
                     "upload.placement": {},  # keep every suggestion (ADR 0085)
                     "connectors.review": {"done": True},
                     "clients.helper": {"helper": "no"}}

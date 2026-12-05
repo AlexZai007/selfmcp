@@ -30,10 +30,19 @@ async def test_mcp_list_cards_and_detail(full: Env) -> None:
     text = (await full.get("/panel/mcp")).text
     assert f'href="/panel/mcp/{svc.id}"' in text and 'href="/panel/mcp/add"' in text
     text = (await full.get(f"/panel/mcp/{svc.id}")).text
-    for token in ("What it does", "How it runs", "Secrets",
-                  "Tools", "Usage (last 30 days)", f'action="/panel/mcp/{svc.id}/remove"',
-                  f'href="/panel/setup/{svc.id}"', "<svg class=\"chart\""):
+    # ADR 0101: a hub with tabs; the overview leads with real charts
+    for token in ("What it does", "Calls per day", "Average time per call", "Results",
+                  'class="tchart"', f'href="/panel/mcp/{svc.id}/settings"',
+                  f'href="/panel/mcp/{svc.id}/logs"', f'href="/panel/mcp/{svc.id}/tools"'):
         assert token in text, token
+    text = (await full.get(f"/panel/mcp/{svc.id}/settings")).text
+    for token in ("Keys and secrets", "Network access", f'action="/panel/mcp/{svc.id}/remove"',
+                  f'href="/panel/setup/{svc.id}"'):
+        assert token in text, token
+    for tab in ("tools", "inbox", "access", "logs"):
+        assert (await full.get(f"/panel/mcp/{svc.id}/{tab}")).status_code == 200, tab
+    logs = (await full.get(f"/panel/mcp/{svc.id}/logs")).text
+    assert "qzsvc_edit" in logs and "Arguments are never stored" in logs
     assert (await full.get("/panel/mcp/u_nope")).status_code == 404
 
 
@@ -211,7 +220,7 @@ async def test_mcp_args_env_files_data_and_copy_forms(full: Env) -> None:
     """ADR 0100: what a local config sets, on the MCP page; secrets never shown again."""
     svc = full.seeded["svc"]  # type: ignore[attr-defined]
     page = f"/panel/mcp/{svc.id}"
-    text = (await full.get(page)).text
+    text = (await full.get(page + "/settings")).text
     for form in ("/args", "/env", "/file", "/copy"):
         assert f'action="{page}{form}"' in text
     assert flash_of(await full.post(page + "/args", {"args": "--config\n/config/a.json\n"})) \
@@ -236,4 +245,4 @@ async def test_mcp_args_env_files_data_and_copy_forms(full: Env) -> None:
     done = await full.approve(await full.post(page + "/copy", {"namespace": "qzcopy"}))
     assert "mcp_copied" in done.headers["location"]
     copy = next(i for i in await full.mod.registry.instances() if i.ns == "qzcopy")
-    assert "/config/a.json" in (await full.get(f"/panel/mcp/{copy.id}")).text
+    assert "/config/a.json" in (await full.get(f"/panel/mcp/{copy.id}/settings")).text

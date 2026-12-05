@@ -233,7 +233,7 @@ async def test_review_discard_and_model_channel_warning(owner: Env) -> None:
 
 async def test_another_account_of_a_multi_instance_connector(full: Env) -> None:
     svc = full.seeded["svc"]  # type: ignore[attr-defined]
-    text = (await full.get(f"/panel/mcp/{svc.id}")).text
+    text = (await full.get(f"/panel/mcp/{svc.id}/settings")).text
     # ADR 0100: "Add copy" on the MCP page; the older route keeps working
     assert f'action="/panel/mcp/{svc.id}/copy"' in text and "QzService" in text
     assert flash_of(await full.post("/panel/connect/instance",
@@ -310,7 +310,7 @@ async def test_notify_sink_needs_the_warning_and_the_factor(full: Env) -> None:
     svc = full.seeded["svc"]  # type: ignore[attr-defined]
     path = f"/panel/setup/{svc.id}/notify"
     assert "This MCP will learn when you have drafts" in (await full.get(
-        f"/panel/mcp/{svc.id}")).text
+        f"/panel/mcp/{svc.id}/settings")).text
     assert flash_of(await full.post(path, {"action": "enable"})) == "notify_confirm"
     login = full.seeded["login"]  # type: ignore[attr-defined]
     r = await full.post(f"/panel/setup/{login.id}/notify", {"action": "enable",

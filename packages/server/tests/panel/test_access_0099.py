@@ -41,7 +41,7 @@ async def test_client_rule_only_for_a_client_of_this_device(full: Env) -> None:
 
 async def test_mcp_page_sets_modes_per_device(full: Env) -> None:
     dev, svc = full.seeded["device"], full.seeded["svc"]  # type: ignore[attr-defined]
-    page = (await full.get(f"/panel/mcp/{svc.id}")).text
+    page = (await full.get(f"/panel/mcp/{svc.id}/access")).text
     assert "Devices that may use it" in page and f'name="mode_{dev.id}"' in page
     r = await full.post(f"/panel/mcp/{svc.id}/access", {f"mode_{dev.id}": "nosend"})
     assert flash_of(r) == "access_saved"

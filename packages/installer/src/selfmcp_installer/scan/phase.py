@@ -3,18 +3,28 @@ store the public findings file in ``~/.selfmcp/`` and the counts in the state.""
 
 from __future__ import annotations
 
+import asyncio
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from selfmcp_installer.clients.system import CommandRunner, SubprocessRunner
 from selfmcp_installer.contracts.state import InstallState
 from selfmcp_installer.contracts.types import OsName, PhaseId
 from selfmcp_installer.contracts.ui import Choice, Form, FormField, WizardBridge
+from selfmcp_installer.scan.cloud import hydrate
+from selfmcp_installer.scan.options import (
+    MEMORY_OFF,
+    ScanOptions,
+    load_options,
+    save_options,
+)
 from selfmcp_installer.scan.reader import HostReader
 from selfmcp_installer.scan.scanner import FINDINGS_FILE, ScanResult, scan
 
 DENIED_FORM = "scan.denied"
+CHOICES_FORM = "scan.choices"
 
 
 def write_own_file(path: Path, text: str) -> None:
@@ -40,6 +50,57 @@ def denied_form(result: ScanResult) -> Form:
                              Choice(value="skip", label="Continue without these folders"))),))
 
 
+def _n(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def found_lines(result: ScanResult) -> str:
+    """What the scan found, in plain words (counts only)."""
+    vaults = result.of("obsidian_vault")
+    notes = sum(int(f.payload.get("notes", 0)) for f in vaults)
+    mcps = [f for f in result.of("mcp_entry") if f.payload.get("name") != "self"]
+    parts = [_n(len(vaults), "Obsidian vault") + f" ({_n(notes, 'note')})",
+             _n(len(result.of("claude_skill")), "skill"),
+             _n(len(result.of("claude_md", "codex_agents_md")), "instructions file"),
+             _n(len(mcps), "MCP server") + " in your AI apps"]
+    return "Found: " + ", ".join(parts) + "."
+
+
+def memory_files(result: ScanResult) -> int:
+    return sum(1 for f in result.of("excluded") if f.payload.get("reason") == MEMORY_OFF) \
+        + len(result.of("claude_memory"))
+
+
+def choices_form(result: ScanResult) -> Form:
+    fields: list[FormField] = []
+    memory = memory_files(result)
+    if memory:
+        fields.append(FormField(
+            name="memory", kind="choice", required=False,
+            label=f"Claude Code memory files ({memory})",
+            help="Notes Claude Code wrote for itself per project "
+                 "(~/.claude/projects/*/memory). If you keep its built-in memory off on "
+                 "purpose, they are old: leave them.",
+            default="keep", choices=(
+                Choice(value="keep", label="Leave them on this computer (recommended)"),
+                Choice(value="move", label="Move them to the server too"))))
+    cloud = len(result.of("cloud_placeholder"))
+    if cloud:
+        fields.append(FormField(
+            name="cloud", kind="choice", required=False,
+            label=f"Files only in iCloud or OneDrive ({cloud})",
+            help="These files are in the cloud but not downloaded to this computer, so "
+                 "they cannot be read. Downloading needs internet and takes up to 5 "
+                 "minutes; whatever is still not here after that is skipped.",
+            default="download", choices=(
+                Choice(value="download", label="Download them first, then move them"),
+                Choice(value="skip", label="Skip them (they stay where they are)"))))
+    return Form(id=CHOICES_FORM, phase="scan", title="What moves to your server",
+                intro=found_lines(result) + " Notes, skills, instructions and MCP "
+                      "settings move; chat transcripts never do. Two choices:",
+                fields=tuple(fields), submit="Continue")
+
+
 @dataclass
 class ScanPhase:
     env: Mapping[str, str]
@@ -48,24 +109,37 @@ class ScanPhase:
         os=os_name))
     extra_vaults: tuple[Path, ...] = ()
     max_rescans: int = 5
+    runner: CommandRunner = field(default_factory=SubprocessRunner)
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     id: PhaseId = "scan"
     last: ScanResult | None = field(default=None, repr=False)
 
     def check(self, state: InstallState) -> bool:
         return state.scan is not None and (self.selfmcp_dir / state.scan.findings_file).is_file()
 
+    def _scan(self, os_name: OsName, opts: ScanOptions) -> ScanResult:
+        return scan(os_name, self.env, reader=self.reader(os_name),
+                    extra_vaults=self.extra_vaults, options=opts)
+
     async def run(self, state: InstallState, ui: WizardBridge) -> InstallState:
         result: ScanResult | None = None
+        saved = load_options(self.selfmcp_dir)
+        opts = saved or ScanOptions()
         for attempt in range(self.max_rescans + 1):
             ui.progress("Scanning this computer for notes, skills and MCP settings")
-            result = scan(state.os, self.env, reader=self.reader(state.os),
-                          extra_vaults=self.extra_vaults)
+            result = self._scan(state.os, opts)
             if not result.of("permission_denied") or attempt == self.max_rescans:
                 break
             answers = await ui.ask(denied_form(result))
             if (answers.picked("next") or ("rescan",))[0] == "skip":
                 break
         assert result is not None
+        if saved is None:
+            opts = await self._choose(result, ui)
+            save_options(self.selfmcp_dir, opts)
+            if opts.cloud == "download" and result.of("cloud_placeholder"):
+                await self._download(state.os, result, ui)
+            result = self._scan(state.os, opts)
         self.last = result
         counts = result.counts()
         ui.progress("Found " + ", ".join(f"{n} {k.replace('_', ' ')}"
@@ -73,3 +147,28 @@ class ScanPhase:
         write_own_file(self.selfmcp_dir / FINDINGS_FILE,
                       "\n".join(result.public_lines()) + "\n")
         return state.touch(scan=result.summary(FINDINGS_FILE))
+
+    async def _choose(self, result: ScanResult, ui: WizardBridge) -> ScanOptions:
+        form = choices_form(result)
+        if not form.fields:
+            return ScanOptions()
+        ans = await ui.ask(form)
+        memory = (ans.picked("memory") or ("keep",))[0] if any(
+            f.name == "memory" for f in form.fields) else "keep"
+        cloud = (ans.picked("cloud") or ("download",))[0] if any(
+            f.name == "cloud" for f in form.fields) else "skip"
+        return ScanOptions(include_memory=memory == "move",
+                           cloud="download" if cloud == "download" else "skip")
+
+    async def _download(self, os_name: OsName, result: ScanResult,
+                        ui: WizardBridge) -> None:
+        rd = self.reader(os_name)
+        paths = [f.source_path for f in result.of("cloud_placeholder")]
+        ui.progress(f"Downloading {len(paths)} cloud file(s) (up to 5 minutes)")
+        rep = await hydrate(paths, os_name, self.runner, still_placeholder=rd.is_placeholder,
+                            sleep=self.sleep, progress=ui.progress)
+        if rep.problem:
+            ui.progress(rep.problem)
+        ui.progress(f"Downloaded {rep.downloaded} cloud file(s)"
+                    + (f"; {len(rep.left)} are still only in the cloud and are skipped"
+                       if rep.left else ""))

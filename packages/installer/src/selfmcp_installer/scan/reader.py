@@ -83,10 +83,11 @@ class HostReader:
         with open(self._p(path), "rb") as f:
             return f.read()
 
-    def read_text(self, path: Path) -> str:
+    def read_text(self, path: Path, *, limit: int | None = None) -> str:
         self._check(path)
-        if self.size(path) > self.max_text_bytes:
-            raise TooLarge(f"{path} is larger than {self.max_text_bytes} bytes")
+        cap = limit or self.max_text_bytes
+        if self.size(path) > cap:
+            raise TooLarge(f"{path} is larger than {cap} bytes")
         self.opened.append(path)
         with open(self._p(path), encoding="utf-8", errors="replace", newline="") as f:
             return f.read()

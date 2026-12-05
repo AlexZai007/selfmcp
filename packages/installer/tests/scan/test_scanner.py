@@ -12,7 +12,8 @@ import pytest
 
 from selfmcp_installer.contracts import infer_entry
 from selfmcp_installer.scan import FINDINGS_FILE, HostReader, ScanPhase, find_vaults, scan
-from selfmcp_installer.scan.phase import DENIED_FORM
+from selfmcp_installer.scan.options import MEMORY_OFF, ScanOptions
+from selfmcp_installer.scan.phase import CHOICES_FORM, DENIED_FORM
 from selfmcp_installer.testing import FakeWizard, materialize, new_state
 
 pytestmark = [pytest.mark.m5, pytest.mark.fixtures]
@@ -27,7 +28,13 @@ def test_content_matches_expected(home):
     c = fx.expected["content"]
     assert _rels(fx, res.of("claude_md")) == [c["claude_md"]]
     assert _rels(fx, res.of("codex_agents_md")) == [c["codex_agents_md"]]
-    assert _rels(fx, res.of("claude_memory")) == sorted(c["memory"])
+    # Claude Code memory is off by default (ADR 0103): reported, never read
+    assert _rels(fx, res.of("claude_memory")) == []
+    off = [f for f in res.of("excluded") if f.payload["reason"] == MEMORY_OFF]
+    assert _rels(fx, off) == sorted(c["memory"])
+    on = scan(fx.os, fx.env, reader=HostReader(os=fx.os, placeholder=fx.is_placeholder),
+              options=ScanOptions(include_memory=True))
+    assert _rels(fx, on.of("claude_memory")) == sorted(c["memory"])
     skills = {(f.payload["app"], f.payload["name"]) for f in res.of("claude_skill")}
     assert skills == {("claude_code", s) for s in c["skills"]} | {
         ("codex", s) for s in c["codex_skills"]}
@@ -52,7 +59,8 @@ def test_vaults_registry_icloud_and_onedrive(home):
 def test_hard_excludes_reported_and_never_opened(home):
     fx, reader, res = home
     want = {(e["file"], e["source"]) for e in fx.expected["excluded"]}
-    got = {(fx.rel(f.source_path), f.payload["reason"]) for f in res.of("excluded")}
+    got = {(fx.rel(f.source_path), f.payload["reason"]) for f in res.of("excluded")
+           if f.payload["reason"] != MEMORY_OFF}
     assert got == want
     excluded = {fx.path(e["file"]) for e in fx.expected["excluded"]}
     assert not excluded & set(reader.opened)
@@ -198,11 +206,12 @@ def test_scan_phase_rescan_then_continue(tmp_path):
     selfmcp = tmp_path / "selfmcp"
     phase = ScanPhase(fx.env, selfmcp, reader=lambda o: HostReader(
         os=o, denied=[locked], placeholder=fx.is_placeholder))
-    ui = FakeWizard(answers={DENIED_FORM: [{"next": "rescan"}, {"next": "skip"}]})
+    ui = FakeWizard(answers={DENIED_FORM: [{"next": "rescan"}, {"next": "skip"}],
+                             CHOICES_FORM: {}})
     state = new_state("windows")
     assert not phase.check(state)
     new = asyncio.run(phase.run(state, ui))
-    assert [f.id for f in ui.asked] == [DENIED_FORM, DENIED_FORM]
+    assert [f.id for f in ui.asked] == [DENIED_FORM, DENIED_FORM, CHOICES_FORM]
     assert "Properties > Security" in (ui.asked[0].intro or "")
     assert new.scan is not None and new.scan.permission_denied == 1
     assert new.scan.counts["mcp_entry"] == len(fx.expected["migration"])

@@ -380,3 +380,44 @@ ul.mini li>:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsi
 ul.mini li .faint{font-size:12px;white-space:nowrap}
 p.big{font-size:26px;font-weight:600;letter-spacing:-.02em;margin:0;line-height:1.1}
 .main{max-width:1240px}
+/* ---- MCP hub (ADR 0101) */
+.tab-n{color:var(--faint);font-size:12px;margin-left:2px}
+.tab .badge{margin-left:4px;vertical-align:1px}
+.card.about dl.cols{grid-template-columns:max-content 1fr;max-width:760px}
+.search-inline.wide{display:flex;max-width:420px;margin:0 0 6px}
+.subnav-inline{display:flex;flex-wrap:wrap;gap:4px 14px;margin:-6px 0 14px;font-size:13px}
+.subnav-inline a{color:var(--muted)}
+.setting{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:12px 32px;padding:22px 0;
+border-top:1px solid var(--line);scroll-margin-top:16px}
+.setting:first-of-type{border-top:0}
+.s-label h2{margin:0 0 6px}.s-label p{font-size:13px}
+.s-body{min-width:0}.s-body>:first-child{margin-top:0}
+.setting.danger-zone h2{color:var(--err)}
+@media (max-width:860px){.setting{grid-template-columns:1fr}}
+table.kv td{padding:6px 8px}table.kv td:last-child{text-align:right}
+.empty-state{display:flex;flex-direction:column;align-items:center;gap:8px;padding:40px 16px;
+color:var(--muted);text-align:center}
+.empty-state svg.i{width:22px;height:22px;color:var(--faint)}
+.empty-state p{margin:0}
+.decision{display:flex;gap:14px;align-items:flex-start;background:var(--card);border:1px solid var(--line);
+border-radius:var(--r-lg);padding:14px 16px;margin:0 0 10px}
+.decision h3{margin:0 0 4px;color:var(--ink);font-size:14px}
+.decision p{margin:0 0 4px}
+.decision pre{max-height:12rem;margin:8px 0 0}
+.d-icon{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:9px;
+background:var(--soft);color:var(--muted)}
+.d-icon.bad{background:var(--err-soft);color:var(--err)}
+.d-icon.warn{background:var(--warn-soft);color:var(--warn)}
+.d-actions{display:flex;gap:8px;flex:none;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.d-actions form{display:inline}
+@media (max-width:700px){.decision{flex-wrap:wrap}.d-actions{width:100%;justify-content:flex-start}}
+.card.flush{padding:4px 0}
+table.log th:first-child,table.log td:first-child{padding-left:20px}
+table.log td{font-size:13px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.nowrap{white-space:nowrap}
+.pager{padding:12px 20px 8px;margin:0}
+svg.spark{overflow:visible}
+svg.spark .sp-line{fill:none;stroke:var(--accent);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+svg.spark .sp-area{fill:var(--accent);opacity:.1}
+svg.spark .sp-dot{fill:var(--accent)}

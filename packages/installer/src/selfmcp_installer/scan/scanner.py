@@ -43,6 +43,7 @@ from selfmcp_installer.paths.tables import (
     resolve,
     sync_root_of,
 )
+from selfmcp_installer.scan.options import MEMORY_OFF, ScanOptions
 from selfmcp_installer.scan.reader import HostReader, TooLarge
 
 NOTE_EXT = frozenset({".md", ".canvas"})
@@ -51,6 +52,7 @@ TEXT_EXT = frozenset({".md", ".txt", ".json", ".toml", ".yaml", ".yml", ".canvas
 # Folders inside a vault that are app state, not notes.
 VAULT_SKIP_DIRS = frozenset({".obsidian", ".trash", ".git", "node_modules"})
 FINDINGS_FILE = "findings.jsonl"
+MAX_CONFIG_BYTES = 256 * 1024 * 1024  # client config files: parsed for MCP entries only
 _BASE_PREFIX: Mapping[EnvVar, str] = {
     "HOME": "home", "USERPROFILE": "home", "APPDATA": "appdata",
     "LOCALAPPDATA": "localappdata", "CODEX_HOME": "codex", "OneDrive": "onedrive"}
@@ -89,17 +91,16 @@ class ScanResult:
 
     def text_inputs(self) -> list[Finding]:
         """Findings whose files the text filter reads (``payload.rel`` + ``payload.files``
-        for folders). Read-only, excluded and placeholder findings are never inputs."""
+        for folders). Read-only, excluded and placeholder findings are never inputs.
+        Client MCP configs are not inputs (ADR 0103): their entries are migrated, values
+        and all, through the MCP connect path, and the files are never uploaded. Reading
+        them whole found Claude Code's own project state in ``~/.claude.json`` (hundreds
+        of false "secrets", thousands of review lines), and that file changes whenever
+        Claude Code runs, which would fail the upload gate."""
         kinds: tuple[FindingKind, ...] = (
             "note_file", "claude_md", "claude_skill", "claude_agent", "claude_command",
             "claude_memory", "codex_agents_md", "client_env")
-        out = self.of(*kinds)
-        seen: set[str] = set()
-        for f in self.of("mcp_entry"):  # one input per config file, not per entry
-            if f.payload["config_rel"] not in seen:
-                seen.add(f.payload["config_rel"])
-                out.append(f)
-        return out
+        return self.of(*kinds)
 
     def images(self) -> list[Finding]:
         return self.of("image_file")
@@ -126,6 +127,7 @@ class _Ctx:
     denied: set[str] = field(default_factory=set)
     vault_roots: set[str] = field(default_factory=set)  # real-path keys of every vault
     real_env: dict[str, str] = field(default_factory=dict)  # env with links resolved
+    options: ScanOptions = field(default_factory=ScanOptions)
 
     def __post_init__(self) -> None:
         self.real_env = {k: (os.path.realpath(v) if k in _BASE_PREFIX and v else v)
@@ -175,7 +177,7 @@ class _Ctx:
         self.denied.add(_key(path))
         self.add("permission_denied", path, {"fix": host.permission_fix(self.os, path)})
 
-    def read_text(self, path: Path) -> str | None:
+    def read_text(self, path: Path, *, limit: int | None = None) -> str | None:
         """Text of ``path`` or ``None`` (reported: denied, placeholder, too large)."""
         if self.excluded(path):
             return None
@@ -183,7 +185,7 @@ class _Ctx:
             self.add("cloud_placeholder", path)
             return None
         try:
-            return self.reader.read_text(path)
+            return self.reader.read_text(path, limit=limit)
         except PermissionError:
             self.denied_here(path)
         except TooLarge:
@@ -371,6 +373,9 @@ def _content(ctx: _Ctx, r: Resolved) -> None:
     for p in r.matches():
         if ctx.excluded(p):
             continue
+        if kind == "claude_memory" and not ctx.options.include_memory:
+            ctx.add("excluded", p, {"reason": MEMORY_OFF})  # the owner's choice: not read
+            continue
         app: dict[str, Any] = {"app": r.spec.client or "claude_code"}
         if ctx.reader.exists(p):
             flag = _upload_only(ctx, p)
@@ -461,7 +466,9 @@ def _mcp(ctx: _Ctx, r: Resolved) -> None:
     client = r.spec.client
     assert client is not None
     for path in r.matches():
-        text = ctx.read_text(path)
+        # ``~/.claude.json`` also holds Claude Code's project state and grows past the
+        # note limit; only its MCP entries are used, the rest is never looked at
+        text = ctx.read_text(path, limit=MAX_CONFIG_BYTES)
         if text is None:
             continue
         try:
@@ -507,11 +514,14 @@ def _hard_excludes(ctx: _Ctx) -> None:
 
 
 def scan(os_name: OsName, env: Mapping[str, str], *, reader: HostReader | None = None,
-         extra_vaults: Iterable[Path] = ()) -> ScanResult:
+         extra_vaults: Iterable[Path] = (),
+         options: ScanOptions | None = None) -> ScanResult:
     """Scan one computer. ``env`` is the env map of ``paths.bases``; ``extra_vaults`` are
-    the folders the owner added with "find more vaults"."""
+    the folders the owner added with "find more vaults"; ``options`` the owner's choices
+    (default: Claude Code memory files not moved)."""
     rd = reader or HostReader(os=os_name)
-    ctx = _Ctx(os_name, env, rd, bases(os_name, env), ScanResult(os_name))
+    ctx = _Ctx(os_name, env, rd, bases(os_name, env), ScanResult(os_name),
+               options=options or ScanOptions())
     _hard_excludes(ctx)
     by_source = {r.spec.source: r for r in resolve(os_name, env)}
     for base in sorted({r.base for r in by_source.values()}, key=str):

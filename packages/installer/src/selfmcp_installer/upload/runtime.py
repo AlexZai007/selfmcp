@@ -30,6 +30,7 @@ from selfmcp_installer.migrate.ledger import Ledger
 from selfmcp_installer.migrate.placement import load_choices
 from selfmcp_installer.migrate.plan import MigrationPlan, plan_migration
 from selfmcp_installer.migrate.upload import ledger_path
+from selfmcp_installer.scan.options import load_options
 from selfmcp_installer.scan.reader import HostReader
 from selfmcp_installer.scan.scanner import ScanResult, scan
 from selfmcp_installer.upload.api import InstallerApi
@@ -124,7 +125,8 @@ class Runtime:
 
     def scan(self, os_name: OsName, *, fresh: bool = False) -> ScanResult:
         if self._scan is None or fresh:
-            self._scan = scan(os_name, self.env, reader=self.reader(os_name))
+            self._scan = scan(os_name, self.env, reader=self.reader(os_name),
+                              options=load_options(self.selfmcp_dir))
         return self._scan
 
     def plan(self, os_name: OsName) -> MigrationPlan:

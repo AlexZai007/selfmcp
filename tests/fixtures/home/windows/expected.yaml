@@ -8,6 +8,8 @@ home: Users/sam
 onedrive: Users/sam/OneDrive
 
 # expect: detect = must be found and moved to the vault (recall set);
+#         migrate = in a client MCP config: moved to the vault by the MCP migration, not
+#                   by the text filter (config files are no filter input, ADR 0103);
 #         report_only = entropy only, reported, never replaced (O20);
 #         excluded = in a hard-excluded file: never read, never uploaded.
 planted:
@@ -57,15 +59,15 @@ planted:
      files: [Users/sam/iCloudDrive/iCloud~md~obsidian/Journal/2026-01-06.md]}
   - {id: settings_github_token, kind: github_token, expect: detect,
      files: [Users/sam/.claude/settings.json]}
-  - {id: remote_url_key, kind: generic_key, expect: detect,
+  - {id: remote_url_key, kind: generic_key, expect: migrate,
      files: [Users/sam/.claude.json, Users/sam/.cursor/mcp.json]}
-  - {id: remote_bearer, kind: bearer, expect: detect,
+  - {id: remote_bearer, kind: bearer, expect: migrate,
      files: [Users/sam/.claude.json]}
-  - {id: telegram_api_hash, kind: hex32, expect: detect,
+  - {id: telegram_api_hash, kind: hex32, expect: migrate,
      files: [Users/sam/.claude.json]}
-  - {id: search_args_key, kind: generic_key, expect: detect,
+  - {id: search_args_key, kind: generic_key, expect: migrate,
      files: [Users/sam/.claude.json]}
-  - {id: codex_header_key, kind: generic_key, expect: detect,
+  - {id: codex_header_key, kind: generic_key, expect: migrate,
      files: [Users/sam/.codex/config.toml]}
   - {id: transcript_ssh_password, kind: password, expect: excluded,
      files: [Users/sam/.claude/projects/C--Users-sam-code-garden/2f9c1e0a-transcript.jsonl]}

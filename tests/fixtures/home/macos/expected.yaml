@@ -8,6 +8,8 @@ home: home
 onedrive: null
 
 # expect: detect = must be found and moved to the vault (recall set);
+#         migrate = in a client MCP config: moved to the vault by the MCP migration, not
+#                   by the text filter (config files are no filter input, ADR 0103);
 #         report_only = entropy only, reported, never replaced (O20);
 #         excluded = in a hard-excluded file: never read, never uploaded.
 planted:
@@ -57,15 +59,15 @@ planted:
      files: ['home/Library/Mobile Documents/iCloud~md~obsidian/Documents/Journal/2026-01-06.md']}
   - {id: settings_github_token, kind: github_token, expect: detect,
      files: [home/.claude/settings.json]}
-  - {id: remote_url_key, kind: generic_key, expect: detect,
+  - {id: remote_url_key, kind: generic_key, expect: migrate,
      files: [home/.claude.json, home/.cursor/mcp.json]}
-  - {id: remote_bearer, kind: bearer, expect: detect,
+  - {id: remote_bearer, kind: bearer, expect: migrate,
      files: [home/.claude.json]}
-  - {id: telegram_api_hash, kind: hex32, expect: detect,
+  - {id: telegram_api_hash, kind: hex32, expect: migrate,
      files: [home/.claude.json]}
-  - {id: search_args_key, kind: generic_key, expect: detect,
+  - {id: search_args_key, kind: generic_key, expect: migrate,
      files: [home/.claude.json]}
-  - {id: codex_header_key, kind: generic_key, expect: detect,
+  - {id: codex_header_key, kind: generic_key, expect: migrate,
      files: [home/.codex/config.toml]}
   - {id: transcript_ssh_password, kind: password, expect: excluded,
      files: [home/.claude/projects/-Users-sam-code-garden/2f9c1e0a-transcript.jsonl]}

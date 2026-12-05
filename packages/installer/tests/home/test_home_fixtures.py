@@ -66,7 +66,7 @@ def test_planted_kinds_are_known_and_valid():
     for os_name in OSES:
         for row in load_expected(os_name)["planted"]:
             assert row["kind"] in GENERATORS and row["kind"] in SECRET_KIND
-            assert row["expect"] in ("detect", "report_only", "excluded")
+            assert row["expect"] in ("detect", "report_only", "excluded", "migrate")
     assert luhn_ok(GENERATORS["card"](__import__("random").Random(1)))
     assert iban_ok(GENERATORS["iban"](__import__("random").Random(1)))
 
@@ -99,7 +99,8 @@ def test_ground_truth_shape(fx):
     truth = fx.truth()
     assert len(truth) >= 20
     assert precision_recall(truth, truth) == (1.0, 1.0)
-    assert {r["expect"] for r in fx.planted()} == {"detect", "report_only", "excluded"}
+    assert {r["expect"] for r in fx.planted()} == {"detect", "report_only", "excluded",
+                                                "migrate"}
 
 
 def test_bait_is_present(fx):

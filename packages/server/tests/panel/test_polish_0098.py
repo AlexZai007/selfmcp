@@ -74,9 +74,9 @@ def test_digest_is_shown_only_when_it_is_a_hash() -> None:
 
 async def test_mcp_detail_puts_usage_and_secrets_before_collapsed_tools(full: Env) -> None:
     svc = full.seeded["svc"]  # type: ignore[attr-defined]
+    # ADR 0101: usage on the overview, keys on Settings, tools on their own tab
     text = (await full.get(f"/panel/mcp/{svc.id}")).text
-    usage, secrets = text.index("Usage (last 30 days)"), text.index(" Secrets<")
-    tools = text.index('<details class="tools">')
-    assert usage < tools and secrets < tools
-    assert "<details class=\"tools\" open" not in text  # collapsed by default
-    assert 'data-filter="tool-row"' in text or "No tools are listed" in text
+    assert "Calls per day" in text and 'class="tool-row"' not in text
+    assert "Keys and secrets" in (await full.get(f"/panel/mcp/{svc.id}/settings")).text
+    tools = (await full.get(f"/panel/mcp/{svc.id}/tools")).text
+    assert 'data-filter="tool-row"' in tools or "No tools are listed" in tools

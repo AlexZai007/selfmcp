@@ -53,8 +53,12 @@ def test_items_generic_titles_one_per_value(bundle):
         assert VAULT_REF.match(i.ref) and re.fullmatch(r"migration/[a-z-]+-\d+", i.ref)
         if i.value:
             assert i.value not in i.ref and i.value not in repr(i)
-    shared = next(i for i in secrets if i.value == fx.values["remote_url_key"])
-    assert len(shared.sources) == 2
+    # client MCP configs are no filter input (ADR 0103): their values go to the vault
+    # through the MCP migration, never as note redactions
+    for p in fx.planted("migrate"):
+        assert fx.values[p["id"]] not in values, p["id"]
+    assert not [s for i in secrets for s in i.sources if s.endswith((".json", ".toml"))
+                and "settings.json" not in s]
     docs = [i for i in b.items if i.kind == "document"]
     assert [Path(i.file).name for i in docs] == ["passport-scan.png"]
     assert b.documents == [d.sources[0] for d in docs]
