@@ -102,6 +102,7 @@ class World:
             answers[f"clients.{c}.verify"] = self._verify
             answers[f"clients.{c}.retry"] = {"next": "skip"}
             answers[f"clients.{c}.close"] = self._close
+            answers[f"clients.{c}.replace_self"] = {}
         answers.update(extra)
         return FakeWizard(answers=answers)
 
@@ -422,9 +423,29 @@ async def test_a_foreign_self_entry_is_never_overwritten(tmp_path):
     data["mcpServers"]["self"] = {"url": "https://elsewhere.example.org/mcp"}
     p.write_text(json.dumps(data))
     with pytest.raises(PhaseFailed, match="own entry named self"):
-        await rewrite_all(w.state, w.wizard(), w.ctx())
+        await rewrite_all(w.state, w.wizard(**{"clients.cursor.replace_self":
+                                               {"next": "stop"}}), w.ctx())
     assert json.loads(p.read_text())["mcpServers"]["self"]["url"].startswith(
         "https://elsewhere")
+
+
+async def test_an_older_self_is_replaced_on_request_and_comes_back(tmp_path):
+    """A reinstall: OpenCode still points self at the old server (ADR 0103)."""
+    w = await World("macos", tmp_path).prepare()
+    p = w.fx.home / ".config" / "opencode" / "opencode.json"
+    data = json.loads(p.read_text())
+    old = {"type": "remote", "url": "https://old.example.org/mcp", "enabled": True}
+    data["mcp"]["self"] = old
+    p.write_text(json.dumps(data))
+    ui = w.wizard()  # the default answer: point self at the new server
+    state = await rewrite_all(w.state, ui, w.ctx())
+    assert any(f.id == "clients.opencode.replace_self" for f in ui.asked)
+    assert json.loads(p.read_text())["mcp"]["self"]["url"] == URL
+    state = state.with_phase("clients", status="done")
+    await rollback_clients(state, hub=w.hub, owner=w.owner, runner=w.runner,
+                           probe=w.probe)
+    after = json.loads(p.read_text())["mcp"]
+    assert after["self"] == old and "notes-remote" in after
 
 
 async def test_verify_ignores_old_calls_and_old_other_connections(tmp_path):

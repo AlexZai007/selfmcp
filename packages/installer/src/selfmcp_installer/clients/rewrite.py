@@ -124,6 +124,18 @@ def verify_form(client: ClientId) -> Form:
                     'tool." Tick the box when it answered.', "It answered")
 
 
+def replace_self_form(client: ClientId, file_name: str) -> Form:
+    return Form(id=f"clients.{client}.replace_self", phase="clients",
+                title=f"{TITLES[client]} already has an entry named self",
+                intro=f"{file_name} has a self entry with another address (an older "
+                      "SelfMCP server, or your own). A full copy of the file was saved in "
+                      "the backups first, and rollback-clients puts the old entry back.",
+                fields=(FormField(name="next", kind="choice", label="What now?",
+                                  default="replace", required=False, choices=(
+                    Choice(value="replace", label="Point self at the new server"),
+                    Choice(value="stop", label="Stop; I will rename it myself"))),))
+
+
 def retry_form(client: ClientId) -> Form:
     return Form(id=f"clients.{client}.retry", phase="clients",
                 title=f"{TITLES[client]} did not reach SelfMCP yet",
@@ -162,6 +174,30 @@ async def _local_token(client: ClientId, ctx: ClientsContext) -> str:
     return ctx.tokens[client]
 
 
+async def _replace_foreign(client: ClientId, ctx: ClientsContext, ui: WizardBridge,
+                           files: Sequence[C.ConfigFile], foreign: C.ConfigFile,
+                           url: str) -> None:
+    """An older ``self`` (e.g. the server before a reinstall): replaced only when the
+    owner says so; the backup written before this step holds it (ADR 0103)."""
+    ans = await ui.ask(replace_self_form(client, foreign.path.name))
+    if ans.values.get("next", "replace") not in ("replace", None, ""):
+        raise PhaseFailed(f"{TITLES[client]} already has its own entry named self in "
+                          f"{foreign.path.name} (another address). Rename that entry, then "
+                          "resume.")
+    exe = ctx.runner.which("claude") if client == "claude_code" else None
+    if exe:
+        r = ctx.runner.run([exe, "mcp", "remove", "--scope", "user", C.SELF])
+        if not r.ok:
+            raise PhaseFailed("claude mcp remove self failed: "
+                              + (r.stderr.strip().splitlines() or ["no details"])[-1])
+        return
+    if client in ("claude_code", "claude_desktop"):
+        await _ensure_closed(client, ctx, ui)
+    for cf in files:
+        if C.has_self(cf) and not C.has_self(cf, url):
+            C.edit(cf, functools.partial(C.remove_self, cf=cf))
+
+
 def _foreign_self(files: Sequence[C.ConfigFile], url: str) -> C.ConfigFile | None:
     """A user-level ``self`` entry the owner made (another URL): never overwritten."""
     for cf in files:
@@ -182,9 +218,7 @@ async def add_self(client: ClientId, ctx: ClientsContext, ui: WizardBridge,
         return True  # the custom connector is added in claude.ai (login screen)
     foreign = _foreign_self(files, url)
     if foreign is not None:
-        raise PhaseFailed(f"{TITLES[client]} already has its own entry named self in "
-                          f"{foreign.path.name} (another address). Rename that entry, then "
-                          "resume; the installer does not overwrite it.")
+        await _replace_foreign(client, ctx, ui, files, foreign, url)
     if client == "claude_code":
         exe = ctx.runner.which("claude")
         if exe:

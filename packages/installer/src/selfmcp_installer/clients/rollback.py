@@ -74,6 +74,24 @@ def _put(data: Any, *, cf: C.ConfigFile, name: str, body: Mapping[str, Any]) -> 
         data.setdefault(C.servers_key(cf), {}).setdefault(name, dict(body))
 
 
+def _restore_old_self(client: ClientId, folder: Path, exe: str | None,
+                      runner: CommandRunner) -> None:
+    """A ``self`` the installer replaced (an older server, ADR 0103) comes back from
+    the full copy once the new one is gone."""
+    for bpath in _backups(folder, client):
+        old = load_full(bpath).get(C.SELF)
+        if not isinstance(old, Mapping):
+            continue
+        b = load_backup(bpath)
+        if exe:
+            runner.run([exe, "mcp", "add-json", "--scope", "user", C.SELF,
+                        json.dumps(dict(old))])
+            return
+        cf = C.ConfigFile(client, Path(b.config_path), _FMT[client], "backup", "user")
+        if cf.path.exists():
+            C.edit(cf, functools.partial(_put, cf=cf, name=C.SELF, body=dict(old)))
+
+
 def _backups(folder: Path, client: str) -> list[Path]:
     return sorted(p for p in folder.glob(f"{client}-*.json")
                   if not p.name.endswith(".full.json"))
@@ -165,6 +183,7 @@ async def rollback_clients(state: InstallState, *, hub: HubApi, owner: OwnerSess
                     cf0 = C.ConfigFile(client, Path(path), _FMT[client], "state", "user")
                     if cf0.path.exists() and C.has_self(cf0):
                         C.edit(cf0, functools.partial(C.remove_self, cf=cf0))
+            _restore_old_self(client, folder, exe, runner)
             rep.self_removed.append(client)
         new_recs.append(ClientRewrite(client=client, config_path=rec.config_path,
                                       config_paths=rec.config_paths,
