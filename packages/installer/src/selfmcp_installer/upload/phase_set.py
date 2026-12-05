@@ -109,8 +109,9 @@ class UploadPhase:
         digest = write_manifest(rt.selfmcp_dir, files)
         await ask_placement(rt, state, ui)
         mctx = MigrationContext(hub=api, owner=owner, ledger=ledger, runner=runner)
-        state = await migrate_and_register(state, ui, plan=rt.plan(state.os),
+        state = await migrate_and_register(state, ui, plan=rt.full_plan(state.os),
                                            findings=result.findings, ctx=mctx)
+        rt.forget_plan()  # what the server did not take stays in the clients
         up = state.upload or UploadSummary()
         return state.touch(upload=up.model_copy(update={
             "files": len(files), "manifest_sha256": digest,

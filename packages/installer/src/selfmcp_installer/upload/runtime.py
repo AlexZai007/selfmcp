@@ -129,13 +129,17 @@ class Runtime:
                               options=load_options(self.selfmcp_dir))
         return self._scan
 
+    def full_plan(self, os_name: OsName) -> MigrationPlan:
+        """Every MCP the owner chose to move, including those the server did not take
+        yet (phase 8 sends them, again on a resume)."""
+        return plan_migration(self.scan(os_name).findings, self.catalog,
+                              load_choices(self.selfmcp_dir) or {})
+
     def plan(self, os_name: OsName) -> MigrationPlan:
-        """The migration plan with the owner's saved placement choices (ADR 0085)."""
+        """The migration plan with the owner's saved placement choices (ADR 0085); MCPs
+        the server could not take stay in the clients (ADR 0103)."""
         if self._plan is None:
-            plan = plan_migration(self.scan(os_name).findings, self.catalog,
-                                  load_choices(self.selfmcp_dir) or {})
-            # MCPs the server could not take stay in the clients (ADR 0103)
-            self._plan = plan.keeping(self._not_moved())
+            self._plan = self.full_plan(os_name).keeping(self._not_moved())
         return self._plan
 
     def _not_moved(self) -> set[str]:

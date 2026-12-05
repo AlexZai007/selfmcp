@@ -12,6 +12,7 @@ in-memory ``FakeInstallerHub`` (the real routes are WS-SetupAPI, open in PLAN M5
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -321,3 +322,26 @@ def _check_link_escape(w: World, link: Path, outside: Path,
         assert not Path(sent).is_relative_to(link), sent
         assert Path(sent).parent.resolve().is_relative_to(home_real), sent
     assert {p: p.read_bytes() for p in outside.rglob("*") if p.is_file()} == before
+
+
+async def test_an_mcp_the_server_cannot_run_stays_in_its_app(tmp_path: Path) -> None:
+    """A server without the connector runtime takes remote MCPs only (ADR 0103): the
+    rest stay in the AI apps and the install still finishes."""
+    w = World("macos", tmp_path, backup_verified=False)
+    real = w.hub.connect_entry
+
+    async def remote_only(owner: Any, *, entry: str, files: Any = (),
+                          origin: str = "") -> Any:
+        body = next(iter(json.loads(entry)["mcpServers"].values()))
+        if "url" not in body:
+            return {"status": "unsupported", "message": "packages are turned off"}
+        return await real(owner, entry=entry, files=files, origin=origin)
+
+    w.hub.connect_entry = remote_only  # type: ignore[method-assign]
+    out = await w.run()
+    assert out.done, {p: (r.status, r.message) for p, r in out.phases.items()}
+    cc = json.loads((w.fx.home / ".claude.json").read_text())["mcpServers"]
+    assert "web-search" in cc and "sequential-thinking" in cc
+    assert "docs-remote" not in cc
+    summary = (w.ctx.home.root / "summary.md").read_text()
+    assert "Not moved (the server could not take it): web-search" in summary
