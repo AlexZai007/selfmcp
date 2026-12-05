@@ -224,16 +224,20 @@ async def test_client_that_stays_open_fails_the_phase(tmp_path):
 async def test_backups_are_redacted_and_owner_only(world):
     state = await rewrite_all(world.state, world.wizard(), world.ctx())
     folder = world.fx.home / ".selfmcp" / "backups"
-    files = sorted(folder.rglob("*.json"))
-    n_files = len(C.config_files(world.state.os, world.env))
-    assert len(files) == n_files
+    files = sorted(f for f in folder.rglob("*.json") if not f.name.endswith(".full.json"))
+    cfs = C.config_files(world.state.os, world.env)
+    assert len(files) == len(cfs)
     text = "".join(f.read_text() for f in files)
     for v in world.fx.values.values():
         assert v not in text
     assert "«moved to vault:" in text
+    # ADR 0103: next to each redacted backup, the full copy and the file as it was
+    origs = {f.read_bytes() for f in folder.rglob("*.orig")}
+    assert len(origs) == len(files) and len(list(folder.rglob("*.full.json"))) == len(files)
     if world.state.os == "macos" and os.name != "nt":
         (ts,) = folder.iterdir()
         assert stat.S_IMODE(ts.stat().st_mode) == 0o700
+        assert {stat.S_IMODE(f.stat().st_mode) for f in ts.iterdir()} == {0o600}
     assert all(c.backup_dir and c.config_path for c in state.clients)
 
 
@@ -253,6 +257,8 @@ async def test_rollback_restores_the_exact_entries(world):
 async def test_rollback_without_the_vault_value_refuses_that_entry(world):
     state = await rewrite_all(world.state, world.wizard(), world.ctx())
     world.hub.vault.clear()
+    for f in (world.fx.home / ".selfmcp" / "backups").rglob("*.full.json"):
+        f.unlink()  # an install before ADR 0103 had no full copy
     _, rep = await rollback_clients(state, hub=world.hub, owner=world.owner,
                                     runner=world.runner, probe=world.probe)
     assert any("docs-remote" in p and "again" in p for p in rep.problems)
@@ -358,8 +364,20 @@ async def test_same_name_superseded_entries_keep_their_own_values(tmp_path):
     assert cur["mcpServers"]["telegram"]["env"]["API_HASH"] == other
 
 
+async def test_rollback_with_the_vault_down_uses_the_full_copy(world):
+    state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    world.hub.fail.add("read_secret")  # MCP values bound on the server cannot be read
+    state, rep = await rollback_clients(state, hub=world.hub, owner=world.owner,
+                                        runner=world.runner, probe=world.probe)
+    assert all("again" not in p and "by hand" not in p for p in rep.problems)
+    after = {e.key: dict(e.body) for e in C.all_entries(world.state.os, world.env)}
+    assert after == world.original
+
+
 async def test_rollback_with_the_vault_down_can_be_run_again(world):
     state = await rewrite_all(world.state, world.wizard(), world.ctx())
+    for f in (world.fx.home / ".selfmcp" / "backups").rglob("*.full.json"):
+        f.unlink()
     world.hub.fail.add("read_secret")
     state, rep = await rollback_clients(state, hub=world.hub, owner=world.owner,
                                         runner=world.runner, probe=world.probe)

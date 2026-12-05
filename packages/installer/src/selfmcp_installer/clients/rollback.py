@@ -29,7 +29,13 @@ from pathlib import Path
 from typing import Any
 
 from selfmcp_installer.clients import configs as C
-from selfmcp_installer.clients.backup import fill, has_redacted, load_backup, markers
+from selfmcp_installer.clients.backup import (
+    fill,
+    has_redacted,
+    load_backup,
+    load_full,
+    markers,
+)
 from selfmcp_installer.clients.system import CommandRunner, ProcessProbe
 from selfmcp_installer.contracts.state import ClientRewrite, InstallState
 from selfmcp_installer.contracts.types import ClientId
@@ -69,7 +75,8 @@ def _put(data: Any, *, cf: C.ConfigFile, name: str, body: Mapping[str, Any]) -> 
 
 
 def _backups(folder: Path, client: str) -> list[Path]:
-    return sorted(folder.glob(f"{client}-*.json"))
+    return sorted(p for p in folder.glob(f"{client}-*.json")
+                  if not p.name.endswith(".full.json"))
 
 
 async def rollback_clients(state: InstallState, *, hub: HubApi, owner: OwnerSession,
@@ -96,6 +103,7 @@ async def rollback_clients(state: InstallState, *, hub: HubApi, owner: OwnerSess
         in_backup: set[str] = set()
         for bpath in backups:
             b = load_backup(bpath)
+            full_copy = load_full(bpath)
             cf = C.ConfigFile(client, Path(b.config_path), _FMT[client], "backup",
                               "user")
             for name in rec.removed:
@@ -103,16 +111,19 @@ async def rollback_clients(state: InstallState, *, hub: HubApi, owner: OwnerSess
                     continue
                 in_backup.add(name)
                 body = b.body(name)
-                try:
-                    values = {k: (await hub.read_secret(owner, b.refs[k])).get_secret_value()
-                              for k in sorted(markers(body))}
-                except (HubError, KeyError):
-                    rep.problems.append(f"{client}/{name}: a secret could not be read from "
-                                        "the vault; run rollback-clients again once the "
-                                        "vault is unlocked")
-                    refused.add(name)
-                    continue
-                full = fill(body, values)
+                if isinstance(full_copy.get(name), Mapping):
+                    full = dict(full_copy[name])  # the entry as it was (ADR 0103)
+                else:
+                    try:
+                        values = {k: (await hub.read_secret(owner, b.refs[k]))
+                                  .get_secret_value() for k in sorted(markers(body))}
+                    except (HubError, KeyError):
+                        rep.problems.append(f"{client}/{name}: a secret could not be read "
+                                            "from the vault; run rollback-clients again "
+                                            "once the vault is unlocked")
+                        refused.add(name)
+                        continue
+                    full = fill(body, values)
                 if has_redacted(full):
                     rep.problems.append(f"{client}/{name}: the backup has no copy of one "
                                         "value; restore this entry by hand")

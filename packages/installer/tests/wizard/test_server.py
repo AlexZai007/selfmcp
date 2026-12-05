@@ -210,3 +210,15 @@ async def test_real_server_binds_loopback_only() -> None:
     finally:
         await w.finish()
 
+
+
+async def test_done_page_shows_the_summary() -> None:
+    w = WebWizard(port=PORT)
+    c = await signed_in(w)
+    w.show_summary(["# SelfMCP install summary", "", "## Moved to your server", "",
+                    "- 2 MCP server(s): fetch, <git>", "", "## Undo", "",
+                    "- `selfmcp-install rollback-clients`: puts entries back"])
+    page = (await c.get("/")).text
+    assert "<h2>Moved to your server</h2>" in page and "&lt;git&gt;" in page
+    assert "<code>selfmcp-install rollback-clients</code>" in page
+    assert 'http-equiv="refresh"' not in page

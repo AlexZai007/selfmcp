@@ -227,7 +227,13 @@ async def test_whole_install_on_the_synthetic_home(tmp_path: Path, os_name: str,
 
     # recovery kit was offered; no secret in the saved state or the log
     assert any(d.startswith(b"%PDF") for d in w.sink.data.values())
+    # the last screen is saved too (ADR 0103): what moved, what stayed, how to undo
+    summary = (w.ctx.home.root / "summary.md").read_text()
+    for name in exp["drafts"]:
+        assert name in summary
+    assert "rollback-clients" in summary and "backups" in summary
     raw = dump_state(out).decode() + w.ctx.home.log_path.read_text()[len(w.log_before):]
+    raw += summary
     for p in exp["planted"]:
         assert w.fx.values[p["id"]] not in raw, p["id"]
     assert set(PHASE_ORDER) == set(out.phases)

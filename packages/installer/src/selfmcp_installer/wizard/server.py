@@ -39,6 +39,7 @@ from selfmcp_installer.wizard.render import (
     page,
     render_form,
     render_log,
+    render_summary,
 )
 
 COOKIE = "selfmcp_wizard"
@@ -79,6 +80,7 @@ class WebWizard:
         self._lines: deque[str] = deque(maxlen=200)
         self._downloads: dict[str, _Download] = {}
         self._done = False
+        self._summary: list[str] = []
         self._server: Any = None
         self._task: asyncio.Task[None] | None = None
         self.app = Starlette(routes=[
@@ -125,6 +127,10 @@ class WebWizard:
             if self._server.started:
                 return
             await asyncio.sleep(0.02)
+
+    def show_summary(self, lines: list[str]) -> None:
+        """What the done page shows (``summary.summary_lines``: names and counts)."""
+        self._summary = list(lines)
 
     async def finish(self, *, grace: float = 0.0) -> None:
         self._done = True
@@ -259,9 +265,10 @@ class WebWizard:
             return got
         csrf = self._sessions[got]
         log = render_log(list(self._lines)[-12:])
-        if self._done:
-            return self._html("Done", "<h1>All done</h1><p>SelfMCP is installed. You can "
-                              f"close this window.</p>{log}")
+        if self._done or self._summary:
+            return self._html("Done", "<h1>All done</h1><p>SelfMCP is installed. This is "
+                              "also saved in ~/.selfmcp/summary.md. You can close this "
+                              f"window.</p>{render_summary(self._summary)}{log}")
         p = self._pending
         if p is not None and not p.future.done():
             return self._html(p.form.title, render_form(p.form, csrf=csrf, error=p.error)

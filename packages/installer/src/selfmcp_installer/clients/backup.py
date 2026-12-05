@@ -6,6 +6,12 @@ written there: a value that moved to the vault becomes ``«moved to vault:<k>»`
 ``refs[<k>]`` = the vault reference, any other secret-shaped string becomes
 ``«redacted»`` (it is still in the live config, which is never deleted). Rollback puts
 the vault values back from those references.
+
+Next to it (ADR 0103) the installer keeps a **full copy**: ``<client>-<n>.full.json``
+with the entries exactly as they were and ``<client>-<n>.orig`` with the config file's
+bytes, both owner-only. They hold the same values the config itself held on this
+computer; rollback uses them when a vault value cannot be read (the server keeps MCP
+values bound to their MCP), and the owner can copy the original file back by hand.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ from selfmcp_installer.clients.system import CommandRunner, private_dir, write_p
 from selfmcp_installer.contracts.types import OsName
 
 BACKUP_SCHEMA = "selfmcp.client-backup/v1"
+FULL_SCHEMA = "selfmcp.client-backup-full/v1"
 REDACTED = "«redacted»"
 _VAULT = re.compile(r"«moved to vault:(\d+)»")
 
@@ -83,7 +90,38 @@ def write_backup(folder: Path, n: int, cf: ConfigFile, vault_values: Mapping[str
         if secret and secret in text:
             raise ValueError("backup would hold a secret value")
     write_private_file(path, text, os_name, runner)
+    write_full_copy(path, cf, os_name, runner)
     return Backup(path, cf.client, str(cf.path), entries, refs)
+
+
+def full_path(backup: Path) -> Path:
+    return backup.with_name(backup.stem + ".full.json")
+
+
+def write_full_copy(backup: Path, cf: ConfigFile, os_name: OsName,
+                    runner: CommandRunner) -> None:
+    """The config's user-level entries verbatim and the whole file as it was (0600)."""
+    try:
+        raw = cf.path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return
+    entries = {e.name: dict(e.body) for e in read_entries(cf) if e.project is None}
+    write_private_file(backup.with_name(backup.stem + ".orig"), raw, os_name, runner)
+    write_private_file(full_path(backup), json.dumps(
+        {"schema": FULL_SCHEMA, "config_path": str(cf.path), "entries": entries},
+        indent=2, ensure_ascii=False) + "\n", os_name, runner)
+
+
+def load_full(backup: Path) -> Mapping[str, Mapping[str, Any]]:
+    """Entries of the full copy (empty when there is none)."""
+    try:
+        data = json.loads(full_path(backup).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("schema") != FULL_SCHEMA:
+        return {}
+    entries = data.get("entries")
+    return entries if isinstance(entries, dict) else {}
 
 
 def load_backup(path: Path) -> Backup:

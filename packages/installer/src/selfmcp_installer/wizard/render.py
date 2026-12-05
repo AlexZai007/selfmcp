@@ -12,27 +12,41 @@ from selfmcp_core.brand import BRAND_CSS, FAVICON_LINK, brand_html
 from selfmcp_installer.contracts.ui import Answers, AnswerValue, Form, FormField
 
 CSS = """
-:root{--fg:#1d1d1f;--muted:#5f6368;--bg:#fff;--card:#f6f7f9;--line:#d9dce1;--accent:#2b59c3;
---bad:#b3261e}
-@media (prefers-color-scheme:dark){:root{--fg:#ececf1;--muted:#a3a7ae;--bg:#16171a;
---card:#1f2125;--line:#33363c;--accent:#7aa2ff;--bad:#ff8a80}}
-body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);
-background:var(--bg);margin:0;padding:24px 16px}
-main{max-width:640px;margin:0 auto}h1{font-size:1.4rem;margin:0 0 8px}
-.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);
-border-radius:10px;padding:16px;margin:16px 0}
-label{display:block;font-weight:600;margin-top:12px}.help{color:var(--muted);
-font-size:.92rem;margin:2px 0 6px;white-space:pre-line}
-input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:8px;
-border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
-.opt{font-weight:400;display:flex;gap:8px;align-items:flex-start;margin:6px 0}
-code.value{display:block;padding:10px;border:1px dashed var(--line);border-radius:6px;
+:root{--bg:#fff;--card:#fff;--soft:#f4f4f2;--ink:#1c1c1e;--muted:#6e6e73;--line:#e8e8e6;
+--accent:#2563eb;--btn:#1c1c1e;--btn-ink:#fff;--bad:#c4302b;--bad-soft:#fdecea;
+--r:10px;--r-lg:16px;--shadow:0 1px 2px rgba(0,0,0,.04),0 0 0 1px var(--line);
+--mono:"SF Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#191919;--card:#1f1f1f;--soft:#262626;
+--ink:#ededed;--muted:#9a9a9e;--line:#2c2c2c;--accent:#7aa2ff;--btn:#ededed;
+--btn-ink:#151515;--bad:#ef6b66;--bad-soft:#3a1716}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);padding:40px 16px 48px;
+font:15px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,"Segoe UI",
+sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:620px;margin:0 auto}
+h1{font-size:22px;letter-spacing:-.02em;font-weight:650;margin:0 0 10px}
+h2{font-size:15px;font-weight:600;margin:16px 0 6px}h2:first-child{margin-top:0}
+.muted{color:var(--muted)}
+.card{background:var(--card);border-radius:var(--r-lg);box-shadow:var(--shadow);
+padding:18px 20px;margin:18px 0}
+label{display:block;font-weight:600;margin-top:14px}
+.help{color:var(--muted);font-size:14px;margin:2px 0 6px;white-space:pre-line}
+input[type=text],input[type=password]{width:100%;padding:9px 11px;font:inherit;
+border:1px solid var(--line);border-radius:var(--r);background:var(--bg);color:var(--ink)}
+input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.opt{font-weight:400;display:flex;gap:9px;align-items:flex-start;margin:6px 0;
+padding:8px 10px;border-radius:var(--r);background:var(--soft)}
+code{font:13px var(--mono)}
+code.value{display:block;padding:10px;border:1px dashed var(--line);border-radius:var(--r);
 word-break:break-all;white-space:pre-wrap;user-select:all}
-button{margin-top:16px;padding:10px 18px;border:0;border-radius:6px;background:var(--accent);
-color:#fff;font-weight:600;cursor:pointer}.error{color:var(--bad);font-weight:600}
-ol.log{font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;color:var(--muted);padding-left:20px}
+button{margin-top:18px;padding:10px 18px;border:0;border-radius:var(--r);
+background:var(--btn);color:var(--btn-ink);font:inherit;font-weight:600;cursor:pointer}
+.error{color:var(--bad);background:var(--bad-soft);border-radius:var(--r);
+padding:8px 12px;font-weight:600}
+ol.log{font:12.5px/1.45 var(--mono);color:var(--muted);padding-left:22px}
+ul.summary{margin:4px 0 8px;padding-left:20px}
 .words{display:flex;gap:8px;flex-wrap:wrap}.words input{width:9em}
-a{color:var(--accent)}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 """
 
 
@@ -110,6 +124,35 @@ def render_form(form: Form, *, csrf: str, error: str | None = None,
 def render_log(lines: Iterable[str]) -> str:
     items = "".join(f"<li>{escape(x)}</li>" for x in lines)
     return f'<ol class="log">{items}</ol>' if items else ""
+
+
+def render_summary(lines: Iterable[str]) -> str:
+    """The install summary (Markdown-ish lines) as sections and lists."""
+    out: list[str] = []
+    in_list = False
+    for raw in lines:
+        line = raw.rstrip()
+        if line.startswith("- ") or line.startswith("  ("):
+            if not in_list:
+                out.append("<ul class=\"summary\">")
+                in_list = True
+            out.append(f"<li>{_code(line[2:].strip())}</li>")
+            continue
+        if in_list:
+            out.append("</ul>")
+            in_list = False
+        if line.startswith("## "):
+            out.append(f"<h2>{escape(line[3:])}</h2>")
+        elif line and not line.startswith("# "):
+            out.append(f"<p>{_code(line)}</p>")
+    if in_list:
+        out.append("</ul>")
+    return f"<div class=\"card\">{''.join(out)}</div>" if out else ""
+
+
+def _code(text: str) -> str:
+    parts = escape(text).split("`")
+    return "".join(f"<code>{p}</code>" if i % 2 else p for i, p in enumerate(parts))
 
 
 def answers_from_post(form: Form, data: Mapping[str, str],

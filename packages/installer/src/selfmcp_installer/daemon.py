@@ -649,6 +649,7 @@ class Daemon:
             await self.push(state)
             if state.done:
                 self.home.log("DONE")
+                self._summary(state)
                 await self._sign_out()
                 return state
             self.home.log(status_line(state))
@@ -656,6 +657,20 @@ class Daemon:
                 self.home.log("stopped waiting for the owner; run resume to continue")
                 return state
             self.home.log("retry")
+
+    def _summary(self, state: InstallState) -> None:
+        """The last screen and ``~/.selfmcp/summary.md`` (ADR 0103)."""
+        from selfmcp_installer.summary import SUMMARY_NAME, write_summary
+
+        try:
+            lines = write_summary(state, self.home.root)
+        except Exception as e:  # never turn a finished install into a failure
+            self.home.log(f"summary skipped ({type(e).__name__})")
+            return
+        show = getattr(self.ui, "show_summary", None)
+        if callable(show):
+            show(lines)
+        self.home.log(f"summary written to {self.home.root / SUMMARY_NAME}")
 
     async def _sign_out(self) -> None:
         """The install is done: end the installer's owner session on the server
@@ -793,7 +808,8 @@ async def serve(ctx: FlowContext, *, open_browser: bool = True) -> InstallState 
             await reopen()  # resumed past phase 2: the owner needs a fresh window
         return await daemon.run(state)
     finally:
-        await web.finish(grace=10.0 if daemon.state and daemon.state.done else 0.0)
+        # the summary page stays up a while (it is also in ~/.selfmcp/summary.md)
+        await web.finish(grace=300.0 if daemon.state and daemon.state.done else 0.0)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

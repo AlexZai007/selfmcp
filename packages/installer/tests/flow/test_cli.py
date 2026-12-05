@@ -260,7 +260,10 @@ def test_rollback_clients_with_the_real_clients_package(env: dict[str, Any],
     cf = C.ConfigFile("cursor", cfg, "json", "cursor", "user")
     folder = home.root / "backups" / "20261204T000000Z"
     b = write_backup(folder, 1, cf, {token: "vault:item-1"}, "macos", cmd)
-    assert token not in b.path.read_text()  # the backup itself holds no secret
+    assert token not in b.path.read_text()  # the redacted backup holds no secret
+    full = b.path.with_name(b.path.stem + ".full.json")
+    assert token in full.read_text()  # the full copy does (ADR 0103) ...
+    full.unlink()  # ... first without it (an install before ADR 0103)
     cfg.write_text(json.dumps({"mcpServers": {"self": {"url": "http://127.0.0.1:8765/mcp"},
                                               "local-only": {"command": "./tool"}}}))
     st = home.load()
@@ -284,6 +287,14 @@ def test_rollback_clients_with_the_real_clients_package(env: dict[str, Any],
     assert saved is not None and saved.clients[0].removed == ("github",)
     r = runner.invoke(cli.app, ["rollback-clients"])  # a second run changes nothing else
     assert r.exit_code == 0 and json.loads(cfg.read_text())["mcpServers"] == after
+
+    # with the full copy the entry comes back without the server
+    cf.path.write_text(json.dumps(before))
+    write_backup(folder, 1, cf, {token: "vault:item-1"}, "macos", cmd)
+    cfg.write_text(json.dumps({"mcpServers": {**after}}))
+    r = runner.invoke(cli.app, ["rollback-clients"])
+    assert r.exit_code == 0, r.output
+    assert json.loads(cfg.read_text())["mcpServers"] == before["mcpServers"], r.output
 
     r = runner.invoke(cli.app, ["rollback-clients", "--backup", "../elsewhere"])
     assert r.exit_code == 1 and "nothing was changed" in r.output
