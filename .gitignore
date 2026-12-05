@@ -15,3 +15,6 @@ build/
 /data/
 eval-report.*
 .DS_Store
+
+# local Claude Code state and agent worktrees
+.claude/
