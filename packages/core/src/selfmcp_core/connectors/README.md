@@ -24,6 +24,9 @@ WS-Export; ARCH §4.2-§4.4a, §4.14; ADR 0017, 0020, 0025, 0037). Pure Python, 
 - `placement.advise`: keep on this computer or move to the server, over `catalog/local-only`
   data (`load_local_only`); `infer(..., placement="server")` = owner's move (ADR 0085).
 - `SupersedesIndex`: matches pasted packages against manifest `supersedes` data.
+- `runconf`: per-copy run settings (args, env, vault env, `/config` files, data folder),
+  `secret_values_in(text)`, `rewrite_files` (local config path -> `/config/<name>`,
+  `Inference.files`) (ADR 0100).
 
 Schema `docs/schemas/connector.v1.json` is generated (a test checks it):
 `uv run python -m selfmcp_core.connectors > docs/schemas/connector.v1.json`.

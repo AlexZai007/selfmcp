@@ -116,7 +116,7 @@ def test_headless_options_do_not_move_desktop_automation() -> None:
 @pytest.mark.parametrize("args", [
     ["--user-data-dir", "/Users/someone/pw"],
     ["--user-data-dir=/Users/someone/pw"],
-    ["--config=~/pw.json"],
+    ["--storage-state=~/pw"],  # a folder; a config file is moved instead (ADR 0100)
     ["--output-dir=./out"],
     ["--profile=C:\\Users\\someone"],
 ])

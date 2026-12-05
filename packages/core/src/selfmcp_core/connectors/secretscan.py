@@ -16,6 +16,7 @@ SECRET_NAME = re.compile(r"(?i)(token|secret|key|password|passwd|pass|auth|cooki
 # Names that match SECRET_NAME but are ordinary settings.
 _NOT_SECRET_NAME = re.compile(r"(?i)^(keyword|keywords|key_?id|keyspace|monkey|authors?|"
                               r"auth_?(url|type|mode|method|provider|server|host|domain)|"
+                              r"credentials?_?(storage|type|mode|source|provider)|"
                               r"session_?(name|dir|path|timeout|ttl)|token_?(url|type|endpoint))$")
 
 _PREFIXES = re.compile(

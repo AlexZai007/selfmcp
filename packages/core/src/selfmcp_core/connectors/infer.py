@@ -38,6 +38,7 @@ from selfmcp_core.connectors.placement import (
     catalog_device,
     fixed_device,
 )
+from selfmcp_core.connectors.runconf import FILES_DIR, FileNeed, rewrite_files
 from selfmcp_core.connectors.secretscan import (
     header_line,
     secret_name,
@@ -102,7 +103,10 @@ def _arg_values(args: Sequence[str]) -> list[str]:
 
 
 def _local_arg(args: Sequence[str]) -> bool:
-    return any(_LOCAL_PATH.match(v) for v in _arg_values(args))
+    """A path on the device left in the args (config files were already moved to
+    ``/config``, ADR 0100)."""
+    return any(_LOCAL_PATH.match(v) and not v.startswith(FILES_DIR + "/")
+               for v in _arg_values(args))
 
 
 def _loopback_arg(args: Sequence[str]) -> bool:
@@ -171,6 +175,8 @@ class Inference:
     proposals: Mapping[str, Any] = field(default_factory=dict)
     # where it should run by default and why (ADR 0085); None for non-entries
     placement: PlacementAdvice | None = None
+    # config files the entry points at on the device, mounted under /config (ADR 0100)
+    files: tuple[FileNeed, ...] = ()
 
     @property
     def draft(self) -> dict[str, Any] | None:
@@ -186,6 +192,7 @@ class Inference:
             "catalog_id": self.catalog_id, "review_probes": list(self.review_probes),
             "notes": list(self.notes), "proposals": dict(self.proposals),
             "placement": None if self.placement is None else self.placement.public(),
+            "files": [f.public() for f in self.files],
         }
 
 
@@ -413,7 +420,8 @@ def _env_and_headers(b: DraftBuilder, sec: _Secrets, env: Mapping[str, str],
     for k, v in env.items():
         if not T.ENV_NAME.match(k):
             continue
-        r = _reason(k, v)
+        # a mounted config file's path is not the secret (its content may be, ADR 0100)
+        r = None if v.startswith(FILES_DIR + "/") else _reason(k, v)
         if r:
             slot = b.add_secret(k, label=k, inject="env", env=k)
             sec.add(slot, r, v)
@@ -504,6 +512,19 @@ def _package(ctx: _Ctx, kind: Literal["npm", "pypi"], spec: str, args: Sequence[
         ok = pm is not None and bool(T.PYPI_NAME.match(ident))
     if not ok:
         return _fail("rejected", kind, f"not a valid {kind} package name", name)
+    # ADR 0100: a config file on the device becomes a file mounted under /config; its
+    # content is given at install (pasted, uploaded or sent by the owner's AI)
+    args, env, needs = rewrite_files(args, env)
+    if needs:
+        notes = [*notes, f"reads {len(needs)} file(s) from the computer: "
+                 + ", ".join(n.local for n in needs) + "; give the content when installing"]
+    inf = _package_inner(ctx, kind, ident, version, args, env, name, notes)
+    return replace(inf, files=tuple(needs)) if needs and inf.outcome == "draft" else inf
+
+
+def _package_inner(ctx: _Ctx, kind: Literal["npm", "pypi"], ident: str, version: str | None,
+                   args: Sequence[str], env: Mapping[str, str], name: str | None,
+                   notes: list[str]) -> Inference:
     if _local_arg(args):
         return _fail("device_capability", kind,
                      "uses local paths on this device; it stays in the client", name)
