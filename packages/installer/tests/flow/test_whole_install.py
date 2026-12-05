@@ -345,3 +345,6 @@ async def test_an_mcp_the_server_cannot_run_stays_in_its_app(tmp_path: Path) -> 
     assert "docs-remote" not in cc
     summary = (w.ctx.home.root / "summary.md").read_text()
     assert "Not moved (the server could not take it): web-search" in summary
+    form = next(f for f in w.wiz.asked if f.id == "connectors.review")
+    assert "Running on your server now:" in (form.intro or "")
+    assert "docs-remote" in (form.intro or "")
