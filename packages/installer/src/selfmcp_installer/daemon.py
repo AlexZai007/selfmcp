@@ -52,6 +52,7 @@ from selfmcp_installer.upload.api import InstallerApi, OwnerSessionSource
 HostKind = Literal["macos", "windows", "linux"]
 STATE_FILE = "install-state.json"
 LOG_FILE = "install.log"
+LAUNCH_FILE = "launch.json"  # daemon options of `start`, reused by `resume`
 PID_FILE = "daemon.json"
 CONTROL_DIR = "control"
 RETRY, REOPEN = "retry", "reopen"
@@ -320,6 +321,27 @@ class SelfmcpHome:
         dest = self.root / f"install-state.{stamp}.json"
         os.replace(self.state_path, dest)
         return dest
+
+    # -- launch options -------------------------------------------------------------
+
+    @property
+    def launch_path(self) -> Path:
+        return self.root / LAUNCH_FILE
+
+    def save_launch(self, args: Sequence[str]) -> None:
+        """The daemon options of ``start`` (paths and image names only, never a secret),
+        so ``resume`` after an interruption runs with the same images and key."""
+        data = {"schema": "selfmcp.launch/v1", "args": [str(a) for a in args]}
+        self.host.write_private(self.launch_path,
+                                (json.dumps(data, indent=1) + "\n").encode("utf-8"))
+
+    def launch_args(self) -> list[str]:
+        try:
+            data = json.loads(self.launch_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        args = data.get("args") if isinstance(data, dict) else None
+        return [str(a) for a in args] if isinstance(args, list) else []
 
     # -- log ----------------------------------------------------------------------
 
@@ -740,6 +762,7 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     p.add_argument("--bundle-dir", type=Path)
     p.add_argument("--app-image")
     p.add_argument("--vaultd-image")
+    p.add_argument("--provision-settings", type=Path)
     p.add_argument("--no-browser", action="store_true")
     return p.parse_args(argv)
 
@@ -785,6 +808,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                       ssh_password=password, ssh_key_path=a.ssh_key,
                       reset_host_key=a.reset_host_key, bundle_dir=a.bundle_dir,
                       app_image=a.app_image, vaultd_image=a.vaultd_image)
+    if a.provision_settings is not None:
+        from selfmcp_installer.provision.config import load_settings
+
+        ctx.extra["provision"] = load_settings(a.provision_settings)
     home.write_pid(os.getpid())
     try:
         asyncio.run(serve(ctx, open_browser=not a.no_browser))

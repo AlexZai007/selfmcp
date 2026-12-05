@@ -406,9 +406,15 @@ class ProvisionConfig(BaseModel):
         return f"https://{self.site_address}"
 
 
-def load_config(path: Path, **overrides: Any) -> ProvisionConfig:
-    """Load YAML; relative paths in it resolve against the file's directory."""
-    raw = yaml.safe_load(path.read_text("utf-8")) or {}
+def load_settings(path: Path) -> dict[str, Any]:
+    """A provisioning settings file (YAML or JSON) as a mapping, relative paths resolved
+    against the file's folder. Used by ``load_config`` and by ``selfmcp-install start
+    --provision-settings`` (image archives built from a source checkout, the connector
+    profile)."""
+    try:
+        raw = yaml.safe_load(path.read_text("utf-8")) or {}
+    except (OSError, yaml.YAMLError) as e:
+        raise ConfigError(f"{path.name} could not be read ({type(e).__name__})") from None
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: top level must be a mapping")
     if "password" in raw:
@@ -424,5 +430,11 @@ def load_config(path: Path, **overrides: Any) -> ProvisionConfig:
     for spec in (raw.get("images") or {}).values():
         if isinstance(spec, dict) and isinstance(spec.get("archive"), str):
             spec["archive"] = str((base / spec["archive"]).resolve())
+    return raw
+
+
+def load_config(path: Path, **overrides: Any) -> ProvisionConfig:
+    """Load YAML; relative paths in it resolve against the file's directory."""
+    raw = load_settings(path)
     raw.update({k: v for k, v in overrides.items() if v is not None})
     return ProvisionConfig.model_validate(raw)

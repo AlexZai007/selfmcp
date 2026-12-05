@@ -38,3 +38,27 @@ e2e-install-local: ## M5 Local mode: real Docker preflight + `local` profile wit
 	SELFMCP_E2E_LOCAL=1 SELFMCP_APP_IMAGE=$(E2E_LOCAL_APP_IMAGE) SELFMCP_VAULTD_IMAGE=$(E2E_LOCAL_VAULTD_IMAGE) \
 	E2E_LOCAL_PROJECT=$(E2E_LOCAL_PROJECT) $(UV) run pytest \
 		tests/e2e/install/test_install_local.py -q -s -p no:cacheprovider
+
+# The owner's real install from a source checkout (ADR 0103, docs/FRESH-INSTALL.md): build
+# the images for the server's CPU, save them as archives, then the same `start` an agent
+# runs, with the archives and the connector profile. Nothing secret on the command line:
+# the wizard asks for the SSH password (or VPS_SSH_KEY names the provider's key).
+VPS_HOST ?=
+VPS_USER ?= root
+VPS_SSH_KEY ?=
+VPS_PLATFORM ?= linux/amd64
+VPS_DIR ?= build/fresh-install
+VPS_TAG := realvps-$(notdir $(VPS_PLATFORM))
+
+.PHONY: vps-images vps-install
+
+vps-images: ## Fresh install: images for VPS_PLATFORM + archives + build/fresh-install/provision.yaml
+	$(MAKE) --no-print-directory realvps-images REALVPS_PLATFORM=$(VPS_PLATFORM) REALVPS_CONNECTORS=1
+	$(UV) run python -m selfmcp_installer.provision archives --out $(VPS_DIR) --tag $(VPS_TAG)
+
+vps-install: vps-images ## Fresh install on VPS_HOST (one command; opens the wizard). VPS_SSH_KEY optional
+	@test -n "$(VPS_HOST)" || { echo "set VPS_HOST=<server IP>"; exit 2; }
+	$(UV) run selfmcp-install start --host $(VPS_HOST) --user $(VPS_USER) \
+		$(if $(VPS_SSH_KEY),--ssh-key $(VPS_SSH_KEY)) \
+		--provision-settings $(VPS_DIR)/provision.yaml
+	@echo "Follow the window that opened. Progress: uv run selfmcp-install status --wait 480"

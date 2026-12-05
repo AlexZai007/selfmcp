@@ -97,12 +97,41 @@ def _ensure(home: SelfmcpHome) -> list[str] | None:
         return None
 
 
+# Keys a --provision-settings file may set (images and the server profile); the target,
+# key and paths always come from the command line and the installer itself.
+SETTINGS_KEYS = frozenset({"images", "connectors", "mem_limits", "healthz_timeout",
+                           "tls_timeout", "app_env", "updater_feed"})
+
+
+def _settings_ok(path: Path | None) -> Path | None:
+    """Check a --provision-settings file before the daemon starts; returns it absolute."""
+    if path is None:
+        return None
+    from selfmcp_installer.provision.config import ConfigError, ImageSpec, load_settings
+
+    path = path.expanduser().resolve()
+    try:
+        raw = load_settings(path)
+        extra = sorted(set(raw) - SETTINGS_KEYS)
+        if extra:
+            raise ConfigError(f"{path.name} may only set {', '.join(sorted(SETTINGS_KEYS))}"
+                              f" (found {', '.join(extra)})")
+        for spec in (raw.get("images") or {}).values():
+            ImageSpec.model_validate(spec)
+    except (ConfigError, ValueError) as e:
+        _say(f"FAILED: preflight: provisioning settings: {str(e).splitlines()[0][:300]}")
+    return path
+
+
 def _extra_args(ssh_key: Path | None, reset_host_key: bool, bundle_dir: Path | None,
                 app_image: str | None, no_browser: bool,
-                vaultd_image: str | None = None) -> list[str]:
+                vaultd_image: str | None = None,
+                settings: Path | None = None) -> list[str]:
     out: list[str] = []
     if ssh_key is not None:
-        out += ["--ssh-key", str(ssh_key)]
+        out += ["--ssh-key", str(ssh_key.expanduser().resolve())]
+    if settings is not None:
+        out += ["--provision-settings", str(settings)]
     if reset_host_key:
         out.append("--reset-host-key")
     if bundle_dir is not None:
@@ -139,10 +168,14 @@ def start(
         help="SelfMCP app image (needed until a release pins one)")] = None,
     vaultd_image: Annotated[str | None, typer.Option(
         help="SelfMCP vault image, local mode (needed until a release pins one)")] = None,
+    provision_settings: Annotated[Path | None, typer.Option(
+        "--provision-settings", help="YAML with image archives and the server profile "
+        "(made by `make vps-install` from a source checkout)")] = None,
     no_browser: Annotated[bool, typer.Option(hidden=True)] = False,
 ) -> None:
     """Start the install in the background and open the installer window."""
     password = _read_password(password_stdin)
+    settings = _settings_ok(provision_settings)
     if local == bool(host):
         _say("FAILED: preflight: give --host <server address>, or --local for this "
              "computer")
@@ -186,9 +219,12 @@ def start(
     h.save(state)
     for w in warnings:
         h.log(f"warning: {w}")
+    args = _extra_args(ssh_key, False, bundle_dir, app_image, False, vaultd_image,
+                       settings)
+    h.save_launch(args)
     spawner(h, password=password,
-            extra_args=_extra_args(ssh_key, reset_host_key, bundle_dir, app_image,
-                                   no_browser, vaultd_image))
+            extra_args=[*args, *(["--reset-host-key"] if reset_host_key else []),
+                        *(["--no-browser"] if no_browser else [])])
     typer.echo(status_line(state))
     typer.echo("Next: selfmcp-install status --wait 480")
 
@@ -245,9 +281,11 @@ def resume(
         h.request(RETRY)
         _say(read_status(h))
         return
+    given = _extra_args(None, False, bundle_dir, app_image, False, vaultd_image)
+    # the options `start` was given (images, key, settings) unless overridden here
+    args = given or h.launch_args()
     spawner(h, password=password,
-            extra_args=_extra_args(None, False, bundle_dir, app_image, no_browser,
-                                   vaultd_image))
+            extra_args=[*args, *(["--no-browser"] if no_browser else [])])
     typer.echo(status_line(state))
 
 

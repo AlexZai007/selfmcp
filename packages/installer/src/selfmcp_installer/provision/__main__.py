@@ -2,6 +2,7 @@
 
   run --config provision.yaml [--password-stdin] [--json]
   local-env --state-dir deploy/.local [--port 8000] [--app-image selfmcp-app:dev]
+  archives --out build/fresh-install --tag realvps-amd64
 """
 
 from __future__ import annotations
@@ -59,6 +60,18 @@ def local_env(
 ) -> None:
     """Write the Local mode compose env (keeps an existing Postgres password)."""
     typer.echo(write_local_env(state_dir, port=port, app_image=app_image, env=env))
+
+
+@app.command("archives")
+def archives(
+    out: Annotated[Path, typer.Option(help="Folder for the archives and provision.yaml")],
+    tag: Annotated[str, typer.Option(help="Tag of the locally built images")],
+    no_connectors: Annotated[bool, typer.Option(help="Only app and vaultd")] = False,
+) -> None:
+    """Save locally built images as archives and write --provision-settings (ADR 0103)."""
+    from selfmcp_installer.provision.archives import write_settings
+
+    typer.echo(write_settings(out, tag, connectors=not no_connectors))
 
 
 if __name__ == "__main__":

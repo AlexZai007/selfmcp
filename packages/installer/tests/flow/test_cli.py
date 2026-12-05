@@ -157,6 +157,44 @@ def test_resume_dead_daemon_respawns(env: dict[str, Any]) -> None:
     assert r.exit_code == 1
 
 
+def test_start_with_settings_and_resume_reuses_the_launch(env: dict[str, Any]) -> None:
+    """The source-checkout cloud path (ADR 0103): image archives + the connector profile
+    come from a settings file; a resume after an interruption gets the same options."""
+    tmp = env["tmp"]
+    (tmp / "app.tar.gz").write_bytes(b"x")
+    (tmp / "provision.yaml").write_text(
+        "images:\n  app: {ref: 'selfmcp-app:vps', archive: app.tar.gz}\n"
+        "connectors: true\nmem_limits: {app: 768}\n")
+    key = tmp / "id_ed25519"
+    r = runner.invoke(cli.app, ["start", "--host", "203.0.113.10", "--ssh-key", str(key),
+                                "--provision-settings", str(tmp / "provision.yaml"),
+                                "--no-browser"])
+    assert r.exit_code == 0, r.output
+    first = env["spawn"].calls[0]["extra"]
+    assert "--provision-settings" in first and str(key) in first and "--no-browser" in first
+    r = runner.invoke(cli.app, ["resume"])
+    assert r.exit_code == 0, r.output
+    again = env["spawn"].calls[1]["extra"]
+    assert again == [a for a in first if a != "--no-browser"]
+    launch = home_of(env).launch_path.read_text()
+    assert PW not in launch and "--reset-host-key" not in launch
+
+
+@pytest.mark.parametrize("body", [
+    "host: 198.51.100.1\n",                      # the target only from the command line
+    "password: x\n",                             # never a password in a file
+    "images:\n  app: {ref: 'x:y', archive: missing.tar.gz}\n",
+    "[not, a, mapping]\n"])
+def test_start_refuses_bad_settings(env: dict[str, Any], body: str) -> None:
+    f = env["tmp"] / "bad.yaml"
+    f.write_text(body)
+    r = runner.invoke(cli.app, ["start", "--host", "203.0.113.10",
+                                "--provision-settings", str(f)])
+    assert r.exit_code == 1 and r.output.startswith("FAILED: preflight: provisioning"), \
+        r.output
+    assert not env["spawn"].calls
+
+
 def test_rollback_clients_uses_the_clients_hook(env: dict[str, Any],
                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_optional", lambda m, n: None)
