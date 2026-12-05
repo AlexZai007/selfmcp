@@ -65,6 +65,7 @@ CLIENT_PROCESSES: dict[ClientId, frozenset[str]] = {
     "claude_desktop": frozenset({"claude desktop", "claude"}),
     "cursor": frozenset({"cursor"}),
     "codex": frozenset({"codex"}),
+    "opencode": frozenset({"opencode"}),
 }
 
 

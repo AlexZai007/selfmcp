@@ -53,7 +53,7 @@ Sensitivity = Literal[
     "secret",               # carries a secret by construction (e.g. an env with a token)
     "identity_document",    # an image that may be an ID scan
 ]
-MCP_SCOPES = ("user", "project", "desktop", "cursor", "codex")
+MCP_SCOPES = ("user", "project", "desktop", "cursor", "codex", "opencode")
 READ_ONLY_KINDS: frozenset[FindingKind] = frozenset({
     "project_mcp_config", "excluded", "permission_denied", "cloud_placeholder",
     "obsidian_registry"})

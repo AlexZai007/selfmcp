@@ -476,16 +476,21 @@ def restore(
 def dry_run(
     out: Annotated[Path, typer.Option(help="Markdown report to write (a new file or an "
                                       "earlier dry-run report)")],
+    include_memory: Annotated[bool, typer.Option(
+        "--include-memory", help="Also count Claude Code memory files (off by default, "
+                                 "like the install)")] = False,
 ) -> None:
     """Report only: scan this computer, find secrets and suggest where each MCP runs,
     then write counts and choices to --out. Nothing is uploaded or changed."""
     from selfmcp_installer.dryrun.report import ValueInReport, render, write_report
     from selfmcp_installer.dryrun.report import dry_run as run_dry
+    from selfmcp_installer.scan.options import ScanOptions
     from selfmcp_installer.upload.runtime import default_catalog
 
     host = host_factory()
     try:
-        result = run_dry(host.os_name, host.env, catalog=default_catalog())
+        result = run_dry(host.os_name, host.env, catalog=default_catalog(),
+                         options=ScanOptions(include_memory=include_memory))
         text = render(result)
         write_report(out, text)
     except (ValueInReport, FileExistsError) as e:

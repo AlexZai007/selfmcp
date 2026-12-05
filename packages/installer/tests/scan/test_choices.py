@@ -104,3 +104,13 @@ def test_client_configs_are_no_filter_input_and_big_configs_are_read(tmp_path: P
     rels = [r for r, _ in text_files(res)]
     assert not [r for r in rels if r.endswith((".claude.json", "mcp.json", "config.toml",
                                                "claude_desktop_config.json"))]
+
+
+def test_opencode_entries_are_found(tmp_path: Path) -> None:
+    fx = materialize("macos", tmp_path / "fx", images=False)
+    res = scan("macos", fx.env, reader=HostReader(os="macos"))
+    oc = {f.payload["name"]: f.payload for f in res.of("mcp_entry")
+          if f.payload["client"] == "opencode"}
+    assert set(oc) == {"notes-remote", "context7"}
+    assert oc["context7"]["scope"] == "opencode"
+    assert oc["context7"]["entry"]["command"][0] == "npx"

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "example/model-large",
+  "autoupdate": true,
+  "mcp": {
+    "notes-remote": {
+      "type": "remote",
+      "url": "https://notes.example.net/mcp",
+      "headers": {
+        "Authorization": "Basic {{planted:opencode_basic}}"
+      },
+      "enabled": true
+    },
+    "context7": {
+      "type": "local",
+      "command": ["npx", "-y", "@upstash/context7-mcp"],
+      "enabled": true
+    }
+  }
+}

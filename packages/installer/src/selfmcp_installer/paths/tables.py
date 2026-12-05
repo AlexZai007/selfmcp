@@ -59,6 +59,9 @@ def _claude(base: EnvVar) -> tuple[PathSpec, ...]:
         PathSpec("claude_settings", base, ".claude/settings.json", "client_env",
                  "claude_code"),
         PathSpec("cursor_config", base, ".cursor/mcp.json", "mcp_entry", "cursor"),
+        # OpenCode keeps its global config in ~/.config/opencode on every OS (ADR 0103)
+        PathSpec("opencode_config", base, ".config/opencode/opencode.json", "mcp_entry",
+                 "opencode"),
     )
 
 

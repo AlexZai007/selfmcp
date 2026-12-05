@@ -36,7 +36,8 @@ from selfmcp_installer.contracts.types import ClientId
 from selfmcp_installer.device.hub import HubApi, HubError, OwnerSession
 
 _FMT: Mapping[ClientId, C.ConfigFormat] = {"claude_code": "json", "claude_desktop": "json",
-                                           "cursor": "json", "codex": "toml"}
+                                           "cursor": "json", "codex": "toml",
+                                           "opencode": "json"}
 
 
 @dataclass
@@ -64,7 +65,7 @@ def _put(data: Any, *, cf: C.ConfigFile, name: str, body: Mapping[str, Any]) -> 
                 t[k] = v
             servers[name] = t
     else:
-        data.setdefault("mcpServers", {}).setdefault(name, dict(body))
+        data.setdefault(C.servers_key(cf), {}).setdefault(name, dict(body))
 
 
 def _backups(folder: Path, client: str) -> list[Path]:

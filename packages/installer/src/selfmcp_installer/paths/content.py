@@ -25,7 +25,8 @@ from selfmcp_installer.paths.tables import HOME_VAR, bases, excluded_by
 _SLUG = re.compile(r"[^a-z0-9_.-]+")
 # client and project configs: never offered, whether named so or reached through a link
 NEVER_NAMES = frozenset({".mcp.json", ".claude.json", "claude_desktop_config.json",
-                         "config.toml", "mcp.json", "settings.json", "obsidian.json"})
+                         "config.toml", "mcp.json", "settings.json", "obsidian.json",
+                         "opencode.json"})
 _CLAUDE_DIRS = (("skills", "claude-skills", "Claude Code skills"),
                 ("agents", "claude-agents", "Claude Code agents"),
                 ("commands", "claude-commands", "Claude Code commands"))

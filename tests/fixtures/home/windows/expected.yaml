@@ -69,6 +69,8 @@ planted:
      files: [Users/sam/.claude.json]}
   - {id: codex_header_key, kind: generic_key, expect: migrate,
      files: [Users/sam/.codex/config.toml]}
+  - {id: opencode_basic, kind: generic_key, expect: migrate,
+     files: [Users/sam/.config/opencode/opencode.json]}
   - {id: transcript_ssh_password, kind: password, expect: excluded,
      files: [Users/sam/.claude/projects/C--Users-sam-code-garden/2f9c1e0a-transcript.jsonl]}
   - {id: codex_session_password, kind: password, expect: excluded,
@@ -143,14 +145,16 @@ migration:
   - {client: cursor, scope: cursor, name: docs-remote, outcome: draft, secrets: [api_key], duplicate_of: claude_code/docs-remote}
   - {client: codex, scope: codex, name: git, outcome: draft, catalog_id: git}
   - {client: codex, scope: codex, name: team-notes, outcome: draft, secrets: [x_api_key]}
-
+  - {client: opencode, scope: opencode, name: notes-remote, outcome: draft, secrets: [authorization]}
+  - {client: opencode, scope: opencode, name: context7, outcome: draft}
 # Connector drafts after de-duplication, and first-party connectors offered instead
 # of superseded entries.
-drafts: [docs-remote, fetch, git, memory, sequential-thinking, team-notes, time, web-search]
+drafts: [context7, docs-remote, fetch, git, memory, notes-remote, sequential-thinking, team-notes, time,
+         web-search]
 offered: [telegram]
 
 # Device facts the installer registers (one lowercase token per value).
 device_facts:
   os: windows
-  apps: [claude-code, claude-desktop, codex, cursor, obsidian]
+  apps: [claude-code, claude-desktop, codex, cursor, obsidian, opencode]
   local_mcps: [garden-db, local-files, screen-helper]

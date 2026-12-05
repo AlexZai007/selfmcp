@@ -7,7 +7,8 @@ see the same entries:
   ``projects.<dir>.mcpServers`` (scope ``project``);
 - Claude Desktop ``claude_desktop_config.json`` (Windows: also the MSIX copy), Cursor
   ``~/.cursor/mcp.json``: ``mcpServers``;
-- Codex ``$CODEX_HOME/config.toml``: ``[mcp_servers.<name>]``.
+- Codex ``$CODEX_HOME/config.toml``: ``[mcp_servers.<name>]``;
+- OpenCode ``~/.config/opencode/opencode.json``: ``mcp`` (ADR 0103).
 
 Project ``.mcp.json`` files are never read here: they are report-only (O22, WS-Scan).
 Edits go through ``edit_json`` / ``edit_toml``: parse, change, write atomically, and refuse
@@ -31,7 +32,7 @@ from selfmcp_installer.contracts.types import ClientId, OsName
 from selfmcp_installer.paths.tables import resolve
 
 ConfigFormat = Literal["json", "toml"]
-Scope = Literal["user", "project", "desktop", "cursor", "codex"]
+Scope = Literal["user", "project", "desktop", "cursor", "codex", "opencode"]
 SELF = "self"
 
 # Path-table source -> (client, format, scope of its top-level entries)
@@ -41,7 +42,17 @@ _SOURCES: dict[str, tuple[ClientId, ConfigFormat, Scope]] = {
     "claude_desktop_msix": ("claude_desktop", "json", "desktop"),
     "cursor_config": ("cursor", "json", "cursor"),
     "codex_config": ("codex", "toml", "codex"),
+    "opencode_config": ("opencode", "json", "opencode"),
 }
+
+
+def servers_key(cf: ConfigFile) -> str:
+    """Where a client keeps its MCP entries: Codex ``mcp_servers``, OpenCode ``mcp``
+    (``{"type": "local", "command": [...], "environment": {...}}`` or ``{"type":
+    "remote", "url": ..., "headers": {...}}``), the others ``mcpServers``."""
+    if cf.fmt == "toml":
+        return "mcp_servers"
+    return "mcp" if cf.client == "opencode" else "mcpServers"
 
 
 class ConfigError(ValueError):
@@ -121,7 +132,7 @@ def _servers(data: Any, key: str) -> Mapping[str, Any]:
 def read_entries(cf: ConfigFile) -> list[Entry]:
     data = load(cf)
     out: list[Entry] = []
-    key = "mcp_servers" if cf.fmt == "toml" else "mcpServers"
+    key = servers_key(cf)
     for name, body in _servers(data, key).items():
         if isinstance(body, Mapping):
             out.append(Entry(cf, cf.scope, str(name), _plain(body)))
@@ -193,7 +204,7 @@ def edit(cf: ConfigFile, change: Callable[[Any], None], *,
 
 
 def remove_entries(data: Any, cf: ConfigFile, names: tuple[str, ...]) -> None:
-    key = "mcp_servers" if cf.fmt == "toml" else "mcpServers"
+    key = servers_key(cf)
     servers = data.get(key) if isinstance(data, Mapping) else None
     if servers is None:
         return
@@ -204,7 +215,7 @@ def remove_entries(data: Any, cf: ConfigFile, names: tuple[str, ...]) -> None:
 
 def remove_self(data: Any, cf: ConfigFile) -> None:
     """Rollback only: drop the ``self`` entry the installer added."""
-    key = "mcp_servers" if cf.fmt == "toml" else "mcpServers"
+    key = servers_key(cf)
     servers = data.get(key) if isinstance(data, Mapping) else None
     if servers is not None and SELF in servers:
         del servers[SELF]
@@ -233,8 +244,17 @@ def add_self_toml(data: Any, url: str, *, headers: Mapping[str, str] | None = No
     servers[SELF] = t
 
 
+def add_self_opencode(data: Any, url: str,
+                      headers: Mapping[str, str] | None = None) -> None:
+    servers = data.setdefault("mcp", {})
+    body: dict[str, Any] = {"type": "remote", "url": url, "enabled": True}
+    if headers:
+        body["headers"] = dict(headers)
+    servers[SELF] = body
+
+
 def has_self(cf: ConfigFile, url: str | None = None) -> bool:
-    key = "mcp_servers" if cf.fmt == "toml" else "mcpServers"
+    key = servers_key(cf)
     body = _servers(load(cf), key).get(SELF)
     if not isinstance(body, Mapping):
         return False

@@ -16,7 +16,7 @@ from selfmcp_installer.contracts.types import ClientId, OsName
 
 CLIENT_APPS: Mapping[ClientId, str] = {
     "claude_code": "claude-code", "claude_desktop": "claude-desktop", "cursor": "cursor",
-    "codex": "codex"}
+    "codex": "codex", "opencode": "opencode"}
 SHELLS = frozenset({"bash", "zsh", "fish", "sh", "git-bash", "powershell", "pwsh", "cmd"})
 _CLAUDE_CODE_KINDS = frozenset({"claude_md", "claude_agent", "claude_command",
                                 "claude_memory"})

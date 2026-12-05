@@ -36,7 +36,7 @@ from selfmcp_installer.testing import FakeWizard, ScriptedPhase, materialize, ne
 from selfmcp_installer.trash.recycle import MacTrashProbe
 from selfmcp_installer.upload.runtime import Runtime
 
-CLIENTS = ("claude_code", "claude_desktop", "cursor", "codex")
+CLIENTS = ("claude_code", "claude_desktop", "cursor", "codex", "opencode")
 # (issued token, client) -> None: one ``status`` call through that client's connection
 Call = Callable[[Any, str], Awaitable[None]]
 

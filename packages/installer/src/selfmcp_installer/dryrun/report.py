@@ -21,15 +21,17 @@ from selfmcp_installer.contracts.findings import FindingKind
 from selfmcp_installer.contracts.redaction import RedactionError
 from selfmcp_installer.contracts.types import OsName
 from selfmcp_installer.filter.ocr import OcrEngine
+from selfmcp_installer.filter.phase import ReviewGroups
 from selfmcp_installer.filter.plan import KIND_LABEL, FilterPlan, run_filter
 from selfmcp_installer.migrate.plan import MigrationItem, MigrationPlan, plan_migration
 from selfmcp_installer.redaction.build import build
+from selfmcp_installer.scan.options import ScanOptions
 from selfmcp_installer.scan.reader import HostReader
 from selfmcp_installer.scan.scanner import ScanResult, scan
 
 HEADER = "# SelfMCP installer dry run (report only)"
 CLIENT_NAMES = {"claude_code": "Claude Code", "claude_desktop": "Claude Desktop",
-                "cursor": "Cursor", "codex": "Codex"}
+                "cursor": "Cursor", "codex": "Codex", "opencode": "OpenCode"}
 CONTENT_KINDS: tuple[tuple[FindingKind, str], ...] = (
     ("claude_md", "CLAUDE.md files"), ("codex_agents_md", "Codex AGENTS.md files"),
     ("claude_skill", "Skills"), ("claude_agent", "Agents"), ("claude_command", "Commands"),
@@ -56,11 +58,12 @@ class DryRun:
 
 def dry_run(os_name: OsName, env: Mapping[str, str], *, catalog: InferCatalog,
             reader: HostReader | None = None,
-            ocr_loader: Callable[[int], OcrEngine | None] = no_ocr) -> DryRun:
+            ocr_loader: Callable[[int], OcrEngine | None] = no_ocr,
+            options: ScanOptions | None = None) -> DryRun:
     """Everything phases 6-8 would decide, in memory, with the default choices (confirmed
     hits move, entropy-only hits stay; each MCP gets inference's suggested placement)."""
     rd = reader or HostReader(os=os_name)
-    result = scan(os_name, env, reader=rd)
+    result = scan(os_name, env, reader=rd, options=options or ScanOptions())
     plan = run_filter(result, rd, ocr_loader=ocr_loader)
     migration = plan_migration(result.findings, catalog)
     by_file: dict[str, int] = {}
@@ -148,7 +151,8 @@ def _mcps(dr: DryRun) -> list[str]:
     move = sum(_placement(i)[0] == "move to server" for i in items)
     out += [f"Totals: {move} move to the server, {keep} keep local, "
             f"{len(dr.migration.drafts)} connector drafts, "
-            f"{len(dr.migration.vault_secrets())} MCP values to the vault, "
+            f"{sum(len(d.secrets) for d in dr.migration.drafts)} MCP values to the vault "
+            f"with their MCP (connect path), "
             f"first-party offers: {', '.join(dr.migration.offered) or 'none'}.", ""]
     projects = dr.scan.of("project_mcp_config")
     if projects:
@@ -175,6 +179,11 @@ def _secrets(dr: DryRun) -> list[str]:
            f"{sum(i.verdict.decision == 'review' for i in plan.images)} for review "
            f"(checked without OCR in this dry run)",
            f"- Files not read (too large or refused): {len(plan.skipped)}", ""]
+    g = ReviewGroups.of(plan)
+    out[-1:-1] = [f"- Review screen (ADR 0103): {len(g.sure)} file(s) with values that move "
+                  f"by default, {g.random_files} file(s) with random-looking strings "
+                  f"({len(g.random)} line(s) shown), {len(g.images)} image(s); one click "
+                  "accepts every suggestion"]
     report_only = Counter(f.rel for f in plan.files for h in f.hits if h.detection.report_only)
     rows = sorted(set(dr.vault_by_file) | set(report_only))
     if rows:
@@ -190,7 +199,8 @@ def _excluded(dr: DryRun) -> list[str]:
     out = ["## Not read", "",
            "- Hard excludes (never opened): "
            + (", ".join(f"{k} {n}" for k, n in sorted(ex.items())) or "none"),
-           f"- Cloud placeholders (not downloaded): {len(dr.scan.of('cloud_placeholder'))}",
+           f"- Cloud placeholders (not downloaded; the install offers to download them "
+           f"first): {len(dr.scan.of('cloud_placeholder'))}",
            f"- Permission denied: {len(dr.scan.of('permission_denied'))}"]
     out += [f"  - `{_cell(f.source_path)}`" for f in dr.scan.of("permission_denied")]
     out += [f"- Scan warnings: {len(dr.scan.warnings)}", ""]

@@ -34,7 +34,7 @@ pytestmark = [pytest.mark.m5, pytest.mark.fixtures]
 
 OSES = [o for o in ("macos", "windows") if os.environ.get("FIXTURE", o) == o]
 URL = "https://hub.example.test/mcp"
-CLIENTS = ("claude_code", "claude_desktop", "cursor", "codex")
+CLIENTS = ("claude_code", "claude_desktop", "cursor", "codex", "opencode")
 
 
 class Sink:

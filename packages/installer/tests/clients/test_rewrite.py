@@ -22,6 +22,7 @@ from selfmcp_installer.clients.rewrite import ClientsContext, complete, rewrite_
 from selfmcp_installer.clients.rollback import rollback_clients
 from selfmcp_installer.contracts import Answers, step
 from selfmcp_installer.contracts.phase import PhaseFailed
+from selfmcp_installer.contracts.types import CLIENT_IDS
 from selfmcp_installer.migrate.ledger import Ledger
 from selfmcp_installer.migrate.plan import plan_migration
 from selfmcp_installer.migrate.upload import MigrationContext, push_plan
@@ -96,7 +97,7 @@ class World:
 
     def wizard(self, **extra):
         answers = {}
-        for c in ("claude_code", "claude_desktop", "cursor", "codex"):
+        for c in CLIENT_IDS:
             answers[f"clients.{c}.login"] = {"done": True}
             answers[f"clients.{c}.verify"] = self._verify
             answers[f"clients.{c}.retry"] = {"next": "skip"}
@@ -131,7 +132,10 @@ async def test_full_rewrite_only_self_and_local_entries_remain(world):
     state = await rewrite_all(world.state, world.wizard(), world.ctx())
     assert complete(state, world.plan)
     recs = {c.client: c for c in state.clients}
-    assert set(recs) == {"claude_code", "claude_desktop", "cursor", "codex"}
+    assert set(recs) == {"claude_code", "claude_desktop", "cursor", "codex", "opencode"}
+    oc = json.loads((world.fx.home / ".config" / "opencode" / "opencode.json").read_text())
+    assert set(oc["mcp"]) == {"self"} and oc["mcp"]["self"]["type"] == "remote"
+    assert oc["model"] == "example/model-large"  # the rest of the file is untouched
     for client, rec in recs.items():
         assert rec.self_added and rec.login_done and rec.verified
         want = {n for ns in world.plan.removals(client).values() for n in ns}
@@ -263,7 +267,7 @@ async def test_local_mode_uses_device_bound_static_tokens(tmp_path):
     state = await rewrite_all(w.state, ui, w.ctx(mode="local"))
     assert not any(f.id.endswith(".login") for f in ui.asked)
     toks = [t for t in w.hub.tokens if t.purpose == "local_client"]
-    assert len(toks) == 3 and all(t.device_id == w.device_id for t in toks)
+    assert len(toks) == 4 and all(t.device_id == w.device_id for t in toks)
     recs = {c.client: c for c in state.clients}
     assert "claude_desktop" not in recs  # claude.ai cannot reach 127.0.0.1: not rewritten
     desktop = {n for ns in w.names("claude_desktop").values() for n in ns}

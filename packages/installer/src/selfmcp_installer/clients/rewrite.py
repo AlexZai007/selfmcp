@@ -52,11 +52,13 @@ from selfmcp_installer.migrate.plan import MigrationPlan
 
 TITLES: Mapping[ClientId, str] = {"claude_code": "Claude Code",
                                   "claude_desktop": "Claude Desktop and claude.ai",
-                                  "cursor": "Cursor", "codex": "Codex"}
+                                  "cursor": "Cursor", "codex": "Codex",
+                                  "opencode": "OpenCode"}
 # client_family the server records for each client's connection (ARCH §5.5)
 FAMILIES: Mapping[ClientId, frozenset[str]] = {
     "claude_code": frozenset({"claude-code"}), "claude_desktop": frozenset({"claude-web"}),
-    "cursor": frozenset({"cursor", "other"}), "codex": frozenset({"codex"})}
+    "cursor": frozenset({"cursor", "other"}), "codex": frozenset({"codex"}),
+    "opencode": frozenset({"opencode", "other"})}
 VERIFY_TOOL = "status"
 Mode = Literal["cloud", "local"]
 
@@ -106,6 +108,8 @@ def login_form(client: ClientId, ctx: ClientsContext) -> Form:
         "cursor": "Open Cursor Settings > MCP. Next to self click Login (or Needs login) "
                   f"and approve in the browser. {pick}",
         "codex": f"A browser window opened for Codex. Approve there. {pick}",
+        "opencode": "In a terminal run: opencode mcp auth self. Approve in the browser "
+                    f"that opens. {pick}",
         "claude_desktop": "In claude.ai open Settings > Connectors > Add custom connector. "
                           f"Paste {ctx.server_url}, name it self, click Connect and approve. "
                           "It appears in Claude Desktop and the mobile app too.",
@@ -200,6 +204,8 @@ async def add_self(client: ClientId, ctx: ClientsContext, ui: WizardBridge,
     cf = files[0]
     if cf.fmt == "toml":
         C.edit(cf, lambda d: C.add_self_toml(d, url, headers=headers))
+    elif client == "opencode":
+        C.edit(cf, lambda d: C.add_self_opencode(d, url, headers))
     else:
         C.edit(cf, lambda d: C.add_self_json(d, url, headers))
     return True
@@ -208,13 +214,14 @@ async def add_self(client: ClientId, ctx: ClientsContext, ui: WizardBridge,
 async def login(client: ClientId, ctx: ClientsContext, ui: WizardBridge) -> bool:
     if ctx.mode == "local":
         return True
-    if client == "codex":
-        exe = ctx.runner.which("codex")
+    cli = {"codex": ("codex", "login"), "opencode": ("opencode", "auth")}.get(client)
+    if cli is not None:
+        exe = ctx.runner.which(cli[0])
         if exe:
-            r = ctx.runner.run([exe, "mcp", "login", C.SELF], timeout=600)
+            r = ctx.runner.run([exe, "mcp", cli[1], C.SELF], timeout=600)
             if r.ok:
                 return True
-            ui.progress("codex mcp login did not finish; follow the steps on screen")
+            ui.progress(f"{cli[0]} mcp {cli[1]} did not finish; follow the steps on screen")
     ans = await ui.ask(login_form(client, ctx))
     return ans.flag("done")
 

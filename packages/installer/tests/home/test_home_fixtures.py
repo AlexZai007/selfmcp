@@ -187,6 +187,9 @@ def _client_entries(fx):
     (cx,) = found["codex_config"]
     for n, e in tomllib.loads(cx.read_text("utf-8"))["mcp_servers"].items():
         out["codex", "codex", n] = (cx, e)
+    (oc,) = found["opencode_config"]
+    for n, e in json.loads(oc.read_text("utf-8"))["mcp"].items():
+        out["opencode", "opencode", n] = (oc, e)
     return out
 
 

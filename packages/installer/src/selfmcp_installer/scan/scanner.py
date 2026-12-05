@@ -58,7 +58,7 @@ _BASE_PREFIX: Mapping[EnvVar, str] = {
     "LOCALAPPDATA": "localappdata", "CODEX_HOME": "codex", "OneDrive": "onedrive"}
 _APP_TOKENS: Mapping[str, str] = {
     "claude_code": "claude-code", "claude_desktop": "claude-desktop", "cursor": "cursor",
-    "codex": "codex", "obsidian": "obsidian"}
+    "codex": "codex", "obsidian": "obsidian", "opencode": "opencode"}
 
 
 def _key(p: Path) -> str:
@@ -483,6 +483,8 @@ def _mcp(ctx: _Ctx, r: Resolved) -> None:
             extra["config"] = "msix" if r.spec.source == "claude_desktop_msix" else "classic"
         if client == "codex":
             n = _entries(ctx, path, client, "codex", data.get("mcp_servers"), extra)
+        elif client == "opencode":
+            n = _entries(ctx, path, client, "opencode", data.get("mcp"), extra)
         elif client == "claude_code":
             n = _entries(ctx, path, client, "user", data.get("mcpServers"), extra)
             projects = data.get("projects")

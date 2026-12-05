@@ -59,6 +59,7 @@ class FakeHub:
     tokens: list[IssuedToken] = field(default_factory=list, repr=False)
     conns: list[ConnectionInfo] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
+    token_clients: dict[UUID, str] = field(default_factory=dict)  # local-mode conn -> client
     fail: set[str] = field(default_factory=set)
     scope_override: frozenset[str] | None = None
     device_override: UUID | None = None
@@ -104,6 +105,7 @@ class FakeHub:
                           self.scope_override or scopes, purpose)
         self.tokens.append(tok)
         if purpose == "local_client" and client:
+            self.token_clients[tok.connection_id] = client
             self.conns.append(ConnectionInfo(tok.connection_id, device_id, FAMILY[client],
                                              tok.scopes))
         return tok
@@ -192,7 +194,7 @@ class FakeHub:
             for i, c in enumerate(self.conns):
                 tok = next((t for t in self.tokens if t.connection_id == c.connection_id
                             and t.purpose == "local_client"), None)
-                if tok is not None and c.client_family == FAMILY[client] \
+                if tok is not None and self.token_clients.get(c.connection_id) == client \
                         and c.device_id == device_id:
                     self.conns[i] = ConnectionInfo(c.connection_id, c.device_id,
                                                    c.client_family, c.scopes, kind, when, tool)
