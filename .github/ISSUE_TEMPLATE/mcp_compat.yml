@@ -1,0 +1,28 @@
+name: MCP server does not work through self
+description: An MCP server works in your local client config but not when added to SelfMCP.
+labels: ["mcp-compat"]
+body:
+  - type: markdown
+    attributes:
+      value: Principle #1 says anything that works in a local config must work in SelfMCP. If it does not, that is a bug.
+  - type: input
+    id: server
+    attributes:
+      label: MCP server (package name or URL host)
+      placeholder: "@modelcontextprotocol/server-github, or https://mcp.example.com"
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: The config you pasted (secrets removed)
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Where it stopped (review, install, first call) and the exact message.
+    validations:
+      required: true

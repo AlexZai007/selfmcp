@@ -1,0 +1,45 @@
+name: Bug report
+description: Something did not work the way the README or the panel said it would.
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying SelfMCP. **Security problem? Do not file it here**: use the Security tab → Report a vulnerability.
+        Please remove passwords, tokens, IP addresses and domains from everything you paste.
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options: [Cloud (own VPS), Local (Docker Desktop), Guest link, Not installed yet]
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Installer, Sign-in / connecting a client, Adding an MCP, Calling a tool, Notes, Skills, Vault, Telegram / mail, Panel, Sharing / guest links, Other]
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: AI client and version
+      placeholder: "Claude Code 2.x / claude.ai web / Codex CLI x.y"
+  - type: input
+    id: env
+    attributes:
+      label: Your computer and server
+      placeholder: "macOS 15, Docker Desktop 4.x; VPS: Ubuntu 24.04, 2 GB RAM"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got. Include the exact error text.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or logs (redacted)
+      render: text
