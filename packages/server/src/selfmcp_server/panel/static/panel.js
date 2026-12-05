@@ -228,7 +228,32 @@
     });
   }
 
+  // ---- "Upload" next to a file's text box: the file is read here and put into the box,
+  // so the form stays a plain text form (ADR 0100); works without script by pasting
+  function uploads() {
+    document.addEventListener("change", function (ev) {
+      var input = ev.target;
+      if (!input.dataset || !input.dataset.into || !input.files || !input.files[0]) return;
+      var box = document.getElementById(input.dataset.into);
+      if (!box) return;
+      var file = input.files[0];
+      input.setCustomValidity("");
+      if (file.size > 65536) {
+        input.value = "";
+        input.setCustomValidity(input.dataset.big || "");
+        input.reportValidity();
+        return;
+      }
+      file.text().then(function (text) {
+        box.value = text;
+        var path = input.dataset.path ? document.getElementById(input.dataset.path) : null;
+        if (path && !path.value) path.value = "/config/" + file.name.replace(/[^A-Za-z0-9_.-]+/g, "_");
+      });
+    });
+  }
+
   function init() {
+    uploads();
     autosubmit();
     filters();
     passkey();

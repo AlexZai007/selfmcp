@@ -46,7 +46,7 @@ from selfmcp_server.panel.i18n import Strings, load_strings
 HERE = Path(__file__).parent
 log = logging.getLogger("selfmcp.panel")
 PLAIN_COOKIE = "selfmcp_panel"  # http (local dev): a ``__Host-`` cookie needs https
-MAX_FORM_BYTES = 256 * 1024
+MAX_FORM_BYTES = 640 * 1024  # config files up to 8 x 64 KB (ADR 0100)
 MAX_PENDING = 50
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; "

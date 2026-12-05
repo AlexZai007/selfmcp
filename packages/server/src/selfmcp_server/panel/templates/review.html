@@ -43,6 +43,20 @@
 {% if installable %}
 <form method="post" action="/panel/connect/review/{{ d.id }}/install" id="install-form" class="sheet-form">
 <input type="hidden" name="csrf" value="{{ csrf }}">
+{% if files %}
+<h3>{{ icon("file") }} {{ t("review.files") }}</h3>
+<p class="sheet-note">{{ t("review.files_note") }}</p>
+{% for f in files %}
+<details class="file"{% if not f.have %} open{% endif %}>
+<summary><code>{{ f.path }}</code> <span class="tag{{ ' perm-allow' if f.have }}{{ ' state-error' if not f.have }}">{% if f.have == "vault" %}{{ t("review.file_have_vault") }}{% elif f.have %}{{ t("review.file_have_plain") }}{% else %}{{ t("review.file_missing") }}{% endif %}</span></summary>
+{% if f.local %}<p class="sheet-note">{{ t("review.file_from") }} <code data-v>{{ f.local }}</code></p>{% endif %}
+<label>{{ t("mcp.file_content") }}<textarea id="rf{{ loop.index }}" name="file_content:{{ f.path }}" rows="6" maxlength="65536" class="mono" spellcheck="false" data-v>{{ f.content or "" }}</textarea></label>
+<label>{{ t("mcp.file_upload") }}<input type="file" data-into="rf{{ loop.index }}" data-big="{{ t('mcp.file_big') }}"></label>
+<label class="check"><input type="checkbox" name="file_secret:{{ f.path }}" value="1"> {{ t("mcp.file_secret") }}</label>
+</details>
+{% endfor %}
+{% if d.file_notes %}<p class="sheet-note warn">{{ t("review.file_dropped") }} {% for n in d.file_notes %}<span data-v>{{ n }}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+{% endif %}
 <label>{{ t("review.namespace") }}<input name="namespace" pattern="[a-z][a-z0-9_]{0,11}" maxlength="12"></label>
 <p class="sheet-note">{{ t("review.namespace_note") }}</p>
 {% if effects %}<label class="check"><input type="checkbox" name="accept_effects" value="1"> {{ t("review.accept_effects") }}</label>{% endif %}

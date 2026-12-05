@@ -229,7 +229,8 @@ async def test_review_discard_and_model_channel_warning(owner: Env) -> None:
 async def test_another_account_of_a_multi_instance_connector(full: Env) -> None:
     svc = full.seeded["svc"]  # type: ignore[attr-defined]
     text = (await full.get(f"/panel/mcp/{svc.id}")).text
-    assert 'action="/panel/connect/instance"' in text and "QzService" in text
+    # ADR 0100: "Add copy" on the MCP page; the older route keeps working
+    assert f'action="/panel/mcp/{svc.id}/copy"' in text and "QzService" in text
     assert flash_of(await full.post("/panel/connect/instance",
                                     {"connector": "qzsvc", "namespace": "9bad"})) \
         == "bad_namespace"

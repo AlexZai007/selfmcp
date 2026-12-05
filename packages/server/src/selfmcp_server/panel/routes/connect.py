@@ -147,6 +147,7 @@ def add(p: Panel) -> None:
             d = dataclasses.replace(d, outcome="no_runtime")  # shown, never stored
         existing = await existing_diff(d)
         return p.page(rq, "review.html", section="mcp", title_key="review.title", d=d,
+                      files=review_files(d),
                       failure=failures.get(d.id), existing=existing,
                       diff=diff_rows(existing) if existing is not None else [],
                       s=s, confidence=conf, publisher=publisher(d),
@@ -155,6 +156,22 @@ def add(p: Panel) -> None:
                       effects={k: list(v) for k, v in effects.items() if v},
                       installable=d.outcome == "draft" and d.manifest is not None,
                       error=None)
+
+    def review_files(d: Any) -> list[dict[str, Any]]:
+        """What the entry reads (ADR 0100): path, where it was on the computer and what
+        arrived already (plain content shown, a secret one only as "in the vault")."""
+        plain = {str(f.get("path")): str(f.get("content") or "") for f in d.files}
+        out = []
+        for n in d.inference.get("files") or []:
+            path = str(n.get("path"))
+            have = "vault" if path in d.file_refs else ("plain" if path in plain else "")
+            out.append({"path": path, "local": n.get("local"), "have": have,
+                        "content": plain.get(path)})
+        for path, content in plain.items():
+            if not any(o["path"] == path for o in out):
+                out.append({"path": path, "local": None, "have": "plain",
+                            "content": content})
+        return out
 
     async def existing_diff(d: Any) -> dict[str, Any] | None:
         """What this paste changes in an installed MCP of the same id (None: new)."""
@@ -188,7 +205,12 @@ def add(p: Panel) -> None:
         choices = ReviewChoices(accept_effects=rq.field("accept_effects") == "1",
                                 enable_hints=rq.field("enable_hints") == "1")
         replace = await existing_diff(d) is not None
-        extra = {"replace": True} if replace else {}
+        extra: dict[str, Any] = {"replace": True} if replace else {}
+        given = [{"path": path, "content": text, "secret": rq.field(f"file_secret:{path}")
+                  == "1"} for path, text in rq.fields("file_content:").items()
+                 if text.strip()]
+        if given:  # held in memory until the factor is given, never stored as is
+            extra["files"] = given
 
         async def run(_token: ApprovalToken) -> str:
             try:

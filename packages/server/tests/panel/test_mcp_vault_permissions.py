@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .conftest import Env, flash_of
@@ -204,3 +205,35 @@ async def test_vault_reveal_open_switch(owner: Env) -> None:
     assert not (await owner.vault.status()).reveal_open
     r = await owner.post("/panel/permissions/vault", {"open": "0"})
     assert flash_of(r) == "perm_vault_closed"
+
+
+async def test_mcp_args_env_files_data_and_copy_forms(full: Env) -> None:
+    """ADR 0100: what a local config sets, on the MCP page; secrets never shown again."""
+    svc = full.seeded["svc"]  # type: ignore[attr-defined]
+    page = f"/panel/mcp/{svc.id}"
+    text = (await full.get(page)).text
+    for form in ("/args", "/env", "/file", "/copy"):
+        assert f'action="{page}{form}"' in text
+    assert flash_of(await full.post(page + "/args", {"args": "--config\n/config/a.json\n"})) \
+        == "mcp_saved"
+    assert flash_of(await full.post(page + "/env", {"name": "QZ_LEVEL", "value": "debug"})) \
+        == "mcp_saved"
+    secret = "-".join(["qz", "file", "pass", "Zx81Lm2Qw9"])
+    content = json.dumps({"accounts": [{"name": "qzwork", "password": secret}]})
+    r = await full.post(page + "/file", {"path": "/config/a.json", "content": content})
+    assert flash_of(r) == "mcp_file_saved"
+    bad = await full.post(page + "/file", {"path": "../x", "content": "y"})
+    assert flash_of(bad) == "mcp_bad"
+    text = (await full.get(bad.headers["location"])).text
+    assert "A file goes under /config/" in text  # the reason, in plain words
+    assert "/config/a.json" in text and "QZ_LEVEL" in text and secret not in text
+    conf = await full.mod.run_settings.view(svc.id)
+    assert conf["args"] == ["--config", "/config/a.json"]
+    assert conf["files"] == [{"path": "/config/a.json", "secret": True, "content": None,
+                              "set": True}]
+    assert flash_of(await full.post(page + "/data/clear", {})) == "mcp_clear_confirm"
+    assert flash_of(await full.post(page + "/copy", {"namespace": "9bad"})) == "bad_namespace"
+    done = await full.approve(await full.post(page + "/copy", {"namespace": "qzcopy"}))
+    assert "mcp_copied" in done.headers["location"]
+    copy = next(i for i in await full.mod.registry.instances() if i.ns == "qzcopy")
+    assert "/config/a.json" in (await full.get(f"/panel/mcp/{copy.id}")).text

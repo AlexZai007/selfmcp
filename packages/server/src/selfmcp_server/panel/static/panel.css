@@ -298,3 +298,7 @@ td{vertical-align:middle}td>select,td>input{margin:0}
 .login-mark .logo svg.i{width:24px;height:24px}
 button.wide{width:100%;padding:10px;border-radius:10px;margin-top:8px}
 body.bare .foot{text-align:center}
+/* run settings: one row per config file (ADR 0100) */
+details.file{border-top:1px solid var(--line);padding:8px 0 2px;margin:0}
+details.file>summary{display:flex;align-items:center;gap:8px}
+textarea.mono{font-family:var(--mono);font-size:12.5px}

@@ -16,6 +16,7 @@
 </div>
 {% if inst.last_error %}<p class="err" role="alert">{{ icon("warn") }} {{ t("setup.last_error") }} {{ v(inst.last_error) }}</p>{% endif %}
 {% if why %}<p class="warn">{{ icon("warn") }} {{ t("setup.not_running") }} {{ v(why) }}</p>{% endif %}
+{% if missing %}<p class="warn">{{ icon("warn") }} {{ t("mcp.missing") }} {% for m in missing %}<code>{{ m }}</code>{% if not loop.last %}, {% endif %}{% endfor %} <a href="#local">{{ t("setup.continue") }}</a></p>{% endif %}
 {% if setup %}<p class="warn">{{ icon("warn") }} {{ t("mcp.needs_setup") }} <a href="/panel/setup/{{ iid }}">{{ t("setup.continue") }}</a></p>{% endif %}
 
 <div class="kpis">
@@ -63,7 +64,7 @@
 <label class="grow">{{ t("mcp.secret_value") }}<input name="value" type="password" autocomplete="new-password" required></label>
 <button>{{ t("mcp.replace_value") }}</button>
 </form></li>{% endfor %}</ul>{% endif %}
-<h3>{{ t("mcp.secret_heading") }}</h3>
+{% if not run or not run.runner %}<h3>{{ t("mcp.secret_heading") }}</h3>
 <form method="post" action="/panel/mcp/{{ iid }}/secret">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="row">
@@ -72,8 +73,89 @@
 </div>
 <p class="muted">{{ t("mcp.secret_note") }}</p>
 <button>{{ t("mcp.secret_save") }}</button>
+</form>{% endif %}
+</section>
+
+{% if run and run.runner %}
+<section class="card" id="local">
+<h2>{{ icon("settings") }} {{ t("mcp.local_heading2") }}</h2>
+<p class="muted">{{ t("mcp.local_note") }}</p>
+
+<h3>{{ t("mcp.args") }} <span class="tag">{{ t("mcp.args_own") if run.args_own else t("mcp.args_package") }}</span></h3>
+<form method="post" action="/panel/mcp/{{ iid }}/args">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label><span class="muted">{{ t("mcp.args_note") }}</span><textarea name="args" rows="{{ [run.args|length + 1, 3]|max }}" maxlength="8000" class="mono" spellcheck="false" data-v>{{ run.args|join("\n") }}</textarea></label>
+<div class="row"><button>{{ t("mcp.args_save") }}</button>{% if run.args_own %}<button name="action" value="default">{{ t("mcp.args_default") }}</button>{% endif %}</div>
+</form>
+
+<h3>{{ t("mcp.env") }}</h3>
+{% if not run.env and not run.secret_env and not run.manifest_env %}<p class="muted">{{ t("mcp.env_none") }}</p>{% endif %}
+<ul class="plain">
+{% for k, val in run.manifest_env.items() %}{% if k not in run.env and k not in run.secret_env %}<li><code>{{ k }}</code> = <code data-v>{{ val }}</code> <span class="tag">{{ t("mcp.env_from_package") }}</span></li>{% endif %}{% endfor %}
+{% for k, val in run.env.items() %}<li><form method="post" action="/panel/mcp/{{ iid }}/env" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ k }}"><code>{{ k }}</code> = <code data-v>{{ val }}</code> <button name="action" value="remove" class="link">{{ t("mcp.remove_x") }}</button></form></li>{% endfor %}
+{% for k, isset in run.secret_env.items() %}<li><form method="post" action="/panel/mcp/{{ iid }}/env" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ k }}"><code>{{ k }}</code> <span class="tag{{ ' perm-allow' if isset }}">{{ t("mcp.env_vault") if isset else t("mcp.slot_empty") }}</span> <button name="action" value="remove" class="link">{{ t("mcp.remove_x") }}</button></form></li>{% endfor %}
+</ul>
+<details>
+<summary>{{ t("mcp.env_add") }}</summary>
+<form method="post" action="/panel/mcp/{{ iid }}/env">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row">
+<label class="grow">{{ t("mcp.secret_name") }}<input name="name" pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" maxlength="64" autocomplete="off" required class="mono"></label>
+<label class="grow">{{ t("mcp.secret_value") }}<input name="value" autocomplete="off" class="mono"></label>
+</div>
+<label class="check"><input type="checkbox" name="secret" value="1"> {{ t("mcp.env_secret") }}</label>
+<p class="muted">{{ t("mcp.env_secret_note") }}</p>
+<button>{{ t("mcp.env_save") }}</button>
+</form>
+</details>
+
+<h3>{{ t("mcp.files") }}</h3>
+<p class="muted">{{ t("mcp.files_note") }}</p>
+{% if not run.files %}<p class="muted">{{ t("mcp.files_none") }}</p>{% endif %}
+{% for f in run.files %}
+<details class="file"{% if not f.set %} open{% endif %}>
+<summary><code>{{ f.path }}</code> <span class="tag{{ ' perm-allow' if f.set and f.secret }}{{ ' state-error' if not f.set }}">{% if not f.set %}{{ t("mcp.file_empty") }}{% elif f.secret %}{{ t("mcp.file_vault") }}{% else %}{{ t("mcp.file_plain") }}{% endif %}</span></summary>
+<form method="post" action="/panel/mcp/{{ iid }}/file">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ f.path }}">
+<label>{{ t("mcp.file_replace") if f.secret else t("mcp.file_content") }}<textarea id="fc{{ loop.index }}" name="content" rows="6" maxlength="65536" class="mono" spellcheck="false" data-v{% if f.secret %} autocomplete="off"{% endif %}>{% if not f.secret %}{{ f.content or "" }}{% endif %}</textarea></label>
+<label>{{ t("mcp.file_upload") }}<input type="file" data-into="fc{{ loop.index }}" data-big="{{ t('mcp.file_big') }}"></label>
+<label class="check"><input type="checkbox" name="secret" value="1"{% if f.secret %} checked{% endif %}> {{ t("mcp.file_secret") }}</label>
+<div class="row"><button>{{ t("mcp.file_save") }}</button><button name="action" value="remove" class="danger" formnovalidate>{{ t("mcp.remove_x") }}</button></div>
+</form>
+</details>
+{% endfor %}
+<details{% if not run.files %} open{% endif %}>
+<summary>{{ t("mcp.file_add") }}</summary>
+<form method="post" action="/panel/mcp/{{ iid }}/file">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t("mcp.file_path") }}<input id="fp-new" name="path" placeholder="{{ t('mcp.file_placeholder') }}" maxlength="120" required class="mono"></label>
+<label>{{ t("mcp.file_content") }}<textarea id="fc-new" name="content" rows="6" maxlength="65536" class="mono" spellcheck="false"></textarea></label>
+<label>{{ t("mcp.file_upload") }}<input type="file" data-into="fc-new" data-path="fp-new" data-big="{{ t('mcp.file_big') }}"></label>
+<label class="check"><input type="checkbox" name="secret" value="1"> {{ t("mcp.file_secret") }}</label>
+<p class="muted">{{ t("mcp.file_secret_note") }}</p>
+<button>{{ t("mcp.file_save") }}</button>
+</form>
+</details>
+
+<h3>{{ t("mcp.data") }}</h3>
+<p class="muted">{{ t("mcp.data_note") }}</p>
+<dl><dt>{{ t("mcp.file_path") }}</dt><dd><code>{{ data_dir }}</code></dd>
+<dt>{{ t("mcp.data_size") }}</dt><dd>{% if data_bytes is none %}{{ t("mcp.data_empty") }}{% else %}<span data-v>{{ data_bytes|filesizeformat }}</span>{% endif %}</dd></dl>
+{% if data_bytes %}<form method="post" action="/panel/mcp/{{ iid }}/data/clear">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="check"><input type="checkbox" name="understand" value="1" required> {{ t("mcp.data_clear_ack") }}</label>
+<button class="danger">{{ icon("trash") }}{{ t("mcp.data_clear") }}</button>
+</form>{% endif %}
+
+<h3>{{ t("mcp.copy_heading") }}</h3>
+<p class="muted">{{ t("mcp.copy_note") }}</p>
+<form method="post" action="/panel/mcp/{{ iid }}/copy" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="grow">{{ t("mcp.copy_name") }}<input name="namespace" pattern="[a-z][a-z0-9_]{0,11}" maxlength="12" required class="mono"></label>
+<button>{{ icon("plus") }}{{ t("mcp.copy_add") }}</button>
 </form>
 </section>
+{% endif %}
 
 <section class="card">
 <h2>{{ icon("globe") }} {{ t("mcp.runs") }}</h2>
@@ -114,7 +196,7 @@
 {% endif %}
 </details>
 </section>
-{% if multiple %}
+{% if multiple and not (run and run.runner) %}
 <section class="card">
 <h2>{{ t("connect.instance_name") }}</h2>
 <form method="post" action="/panel/connect/instance" class="row">

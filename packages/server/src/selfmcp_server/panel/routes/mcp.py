@@ -7,11 +7,13 @@ redirect here."""
 from __future__ import annotations
 
 import logging
+import re
 from datetime import timedelta
 from typing import Any
 
 from fastapi.responses import Response
 
+from selfmcp_core.connectors import runconf as RC
 from selfmcp_core.contracts.approvals import ApprovalToken
 from selfmcp_core.contracts.connectors import ConnectorError
 from selfmcp_core.contracts.devices import safe_fact_value
@@ -189,6 +191,18 @@ def add(p: Panel) -> None:
                         dev_modes[str(dv.id)] = mode
             except Exception:
                 devices = []
+        run: dict[str, Any] | None = None
+        data_bytes: int | None = None
+        missing: list[str] = []
+        if p.d.connectors is not None and conn is not None:
+            rs = p.d.connectors.run_settings
+            try:
+                run = await rs.view(iid)
+                missing = rs.missing(await rs.conf(iid), frozenset(bound))
+            except Exception:
+                run = None
+            if run and run["runner"]:
+                data_bytes = await rs.data_usage(iid)
         groups = {eff: [e for e in tools if (e.effect if e.effect in TOOL_GROUPS else "unknown")
                         == eff] for eff in (*TOOL_GROUPS, "unknown")}
         return {"inst": inst, "conn": conn, "mj": mj,
@@ -206,7 +220,9 @@ def add(p: Panel) -> None:
                 "update": bool(pending), "why": why, "sink": sink,
                 "setup": inst.state in SETUP_STATES,
                 "multiple": mj.get("instances") == "multiple",
-                "devices": devices, "dev_modes": dev_modes, "modes": MODES}
+                "devices": devices, "dev_modes": dev_modes, "modes": MODES,
+                "run": run, "data_bytes": data_bytes, "missing": missing,
+                "data_dir": RC.DATA_DIR, "files_dir": RC.FILES_DIR}
 
     @p.get("/panel/mcp/{iid}")
     async def mcp_detail(rq: Rq) -> Response:
@@ -326,3 +342,101 @@ def add(p: Panel) -> None:
             p.problem(rq.owner.id_hash, page, exc)
             return p.go(page, "mcp_bad")
         return p.go(page, "mcp_secret_saved")
+
+
+    # ---- run settings: args, env, files, data folder, copies (ADR 0100)
+    async def change_run(rq: Rq, change: Any, ok: str = "mcp_saved") -> Response:
+        iid = rq.path("iid")
+        page = f"{LIST}/{iid}"
+        mod = p.d.connectors
+        if mod is None or await detail(iid) is None:
+            return p.go(LIST)
+        try:
+            got = await mod.run_settings.apply(iid, change, actor="owner:panel")
+        except ConnectorError as exc:
+            p.problem(rq.owner.id_hash, page, exc)
+            return p.go(page, "mcp_bad")
+        if got.state == "error" and got.last_error:
+            return p.go(page, "mcp_saved_error")
+        return p.go(page, ok)
+
+    @p.post("/panel/mcp/{iid}/args")
+    async def mcp_args(rq: Rq) -> Response:
+        from selfmcp_server.connectors.runsettings import Change
+
+        if rq.field("action") == "default":
+            return await change_run(rq, Change(args=None))
+        lines = [ln.strip() for ln in str(rq.form.get("args", "")).splitlines()]
+        return await change_run(rq, Change(args=[a for a in lines if a]))
+
+    @p.post("/panel/mcp/{iid}/env")
+    async def mcp_env(rq: Rq) -> Response:
+        from selfmcp_server.connectors.runsettings import Change
+
+        name = rq.field("name")
+        if rq.field("action") == "remove":
+            return await change_run(rq, Change(remove_env=[name]))
+        value = str(rq.form.get("value", ""))
+        if rq.field("secret") == "1":
+            return await change_run(rq, Change(secret_env={name: value}),
+                                    "mcp_secret_saved")
+        return await change_run(rq, Change(env={name: value}, plain_env=[name]))
+
+    @p.post("/panel/mcp/{iid}/file")
+    async def mcp_file(rq: Rq) -> Response:
+        from selfmcp_server.connectors.runsettings import Change
+
+        path = rq.field("path")
+        if rq.field("action") == "remove":
+            return await change_run(rq, Change(remove_files=[path]))
+        return await change_run(rq, Change(files=[{
+            "path": path, "content": str(rq.form.get("content", "")),
+            "secret": rq.field("secret") == "1"}]), "mcp_file_saved")
+
+    @p.post("/panel/mcp/{iid}/data/clear")
+    async def mcp_data_clear(rq: Rq) -> Response:
+        iid = rq.path("iid")
+        page = f"{LIST}/{iid}"
+        mod = p.d.connectors
+        if mod is None or await detail(iid) is None:
+            return p.go(LIST)
+        if rq.field("understand") != "1":
+            return p.go(page, "mcp_clear_confirm")
+        try:
+            await mod.run_settings.clear_data(iid, actor="owner:panel")
+        except Exception as exc:  # the folder stays where it was
+            p.problem(rq.owner.id_hash, page, exc)
+            return p.go(page, "mcp_bad")
+        return p.go(page, "mcp_data_cleared")
+
+    @p.post("/panel/mcp/{iid}/copy")
+    async def mcp_copy(rq: Rq) -> Response:
+        """Another copy with its own name (one per account): asks for the factor like
+        any install."""
+        from selfmcp_server.connectors.registry import NoRuntime
+
+        iid = rq.path("iid")
+        page = f"{LIST}/{iid}"
+        mod = p.d.connectors
+        d = await detail(iid)
+        ns = rq.field("namespace").lower()
+        if mod is None or d is None:
+            return p.go(LIST)
+        if not re.match(r"^[a-z][a-z0-9_]{0,11}$", ns):
+            return p.go(page, "bad_namespace")
+        session_hash = rq.owner.id_hash
+
+        async def run(_token: ApprovalToken) -> str:
+            try:
+                got = await mod.run_settings.copy(iid, ns, actor="owner:panel")
+            except NoRuntime:
+                return page + "?m=no_runtime"
+            except ConnectorError as exc:
+                p.problem(session_hash, page, exc)
+                return page + "?m=mcp_bad"
+            return f"{LIST}/{got.id}?m=mcp_copied"
+
+        return await p.confirm(rq, "connector.install", f"{d['inst'].connector_id}:{ns}",
+                               back=page, run=run, summary=p.t("confirm.copy"),
+                               details=[(p.t("confirm.d.service"), d["inst"].title),
+                                        (p.t("confirm.d.short_name"), ns)])
