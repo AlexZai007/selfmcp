@@ -221,7 +221,7 @@ async def test_panel_in_a_browser_with_a_virtual_authenticator(tmp_path: Path) -
         await page.click('form[action="/panel/connect/paste"] button.primary')
         await page.wait_for_url("**/panel/connect/review/d_*")
         await page.fill('input[name="namespace"]', "qzbrowser")
-        await page.click('form[action$="/install"] button')
+        await page.click('button[form="install-form"]')
         await page.wait_for_url("**/panel/confirm/ch_*")
         assert len(await env.mod.registry.instances()) == before
         await page.click("#passkey-button")
@@ -243,6 +243,7 @@ async def test_panel_in_a_browser_with_a_virtual_authenticator(tmp_path: Path) -
             await dialog.dismiss()
 
         page.on("dialog", decline)
+        await page.click("a.list-row")  # the device page has the one-click remove
         await page.click('form[action$="/revoke"] button')
         assert seen == ["Remove this device and disconnect its AI clients?"]
         assert all(not d.revoked for d in await env.devices.list("owner"))

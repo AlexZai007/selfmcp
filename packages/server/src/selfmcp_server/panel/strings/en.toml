@@ -22,11 +22,28 @@ mcp = "MCP"
 vault = "Vault"
 permissions = "Permissions"
 sign_out = "Sign out"
+skills = "Skills"
+sharing = "Sharing"
+settings = "Settings"
+group_suit = "Library"
+group_more = "Manage"
+
+[tab]
+devices = "Devices & access"
+permissions = "Permissions"
+activity = "Activity log"
+security = "Security"
+backups = "Backups"
+updates = "Updates"
+advanced = "Advanced"
+groups = "Groups & guest links"
+public = "Public links"
 
 [common]
 reason = "The reason, as reported:"
 back = "Back"
 cancel = "Cancel"
+close = "Close"
 save = "Save"
 continue = "Continue"
 yes = "yes"
@@ -65,6 +82,7 @@ passkey = "Confirm with passkey"
 passkey_failed = "The passkey check did not finish. Try again or use a code."
 totp = "Authenticator code"
 totp_submit = "Confirm with code"
+use_code = "Use authenticator code instead"
 explain_passkey = "Only your passkey (fingerprint, face or device PIN) can confirm this. A code from an authenticator app is not accepted here. Nothing happens until you do."
 passkey_failed_only = "The passkey check did not finish. Try again."
 needs_passkey = "This action can only be confirmed with a passkey, and none is set up on this server yet."
@@ -363,6 +381,18 @@ denied = "Was not allowed to use"
 running = "Started"
 failed = "Tried"
 
+[devices.clients_n]
+one = "{n} AI client"
+other = "{n} AI clients"
+
+[devices.local_n]
+one = "{n} local MCP"
+other = "{n} local MCPs"
+
+[devices.limits_n]
+one = "{n} limit"
+other = "{n} limits"
+
 [devices]
 title = "Devices"
 heading = "Devices"
@@ -393,6 +423,19 @@ local_fixed = "stays here: it cannot run on a server"
 local_waiting = "moved: waiting for your review"
 local_on_server = "installed on the server too; remove the entry from the AI app on this computer"
 local_unknown = "how it runs was not reported; to move it, paste its entry on the Add MCP page"
+all = "All devices"
+active = "has AI clients"
+idle = "no AI client"
+revoke_note = "Remove disconnects every AI client on this device at once. Lost device also locks the vault."
+access_heading = "What AI on this device may use"
+access_note = "Applies to every AI client on this device, at once and without reconnecting. Off hides the MCP completely; Read only hides tools that change or send; No sending hides tools that send messages or mail."
+access_unavailable = "Per-device access is not available on this server."
+access_no_mcp = "No MCP is installed yet."
+no_clients = "No AI client is connected from this device."
+clients_heading = "AI clients on this device"
+client_note = "Narrow this one AI client further. The stricter of the device and client setting wins."
+more = "Details, rename, lost device"
+lost_note = "Lost device: disconnects its AI clients and locks the vault right away."
 
 [advanced]
 title = "Advanced"
@@ -435,6 +478,7 @@ codes_none = "There is no vault on this server."
 permissions_link = "What your AI may do without asking: Permissions"
 
 [connections]
+mcp_access = "Which MCPs this AI client may use"
 title = "Connections"
 heading = "Connections"
 note = "Every AI client that holds access to this server."
@@ -531,6 +575,7 @@ vault_item_refused = "The vault refused this. Is it unlocked?"
 vault_item_bad = "Give it a name, a type and at least one field with a value."
 vault_nothing = "Nothing to change."
 perm_saved = "Saved."
+access_saved = "Saved. It applies to the next request of that AI, no reconnect needed."
 perm_saved_vault = "Saved. The vault itself still asks for each value: turn that off below."
 perm_bad = "Choose a preset."
 perm_vault_open = "Your AI can now see vault values while the vault is unlocked."
@@ -713,6 +758,19 @@ unknown = "This draft cannot be installed."
 "update.rolled_back" = "An update did not work and the server went back to the previous version"
 "update.failed" = "An update failed and needs your attention"
 unknown = "Notice"
+
+[access_mode]
+on = "On"
+nosend = "No sending"
+read = "Read only"
+off = "Off"
+unknown = "On"
+
+[net_short]
+none = "no internet"
+allow = "listed hosts only"
+public = "internet"
+unknown = "network unknown"
 
 [egress]
 none = "none"
@@ -1095,6 +1153,15 @@ tools_search = "Find a tool"
 tools_more = "Show {n} more"
 tools_summary = "{n} tools"
 local_manage = "Manage in Devices"
+all = "All MCPs"
+stat_installed = "installed"
+stat_working = "working now"
+stat_attention = "need attention"
+spark_label = "Calls per day, last 14 days"
+local_tag = "on device"
+devices_heading = "Devices that may use it"
+devices_note = "Off hides this MCP from every AI client on that device. Read only and No sending hide the tools that change or send. Applies on the next request."
+devices_none = "No device is registered. Every AI client may use this MCP."
 on_device = "on"
 search = "Search the catalog"
 search_go = "Search"
@@ -1163,6 +1230,10 @@ replace_value = "Replace value"
 [mcp.tools_n]
 one = "{n} tool"
 other = "{n} tools"
+
+[mcp.keys_n]
+one = "{n} key"
+other = "{n} keys"
 
 [mcp.calls_7d]
 one = "{n} call this week"
@@ -1319,3 +1390,15 @@ to = "after the update"
 added = "added"
 removed = "removed"
 unknown = ""
+
+[skills]
+title = "Skills"
+heading = "Skills"
+count = "skills your AI can follow"
+unavailable = "Skills are not available on this server."
+empty = "No skills yet. Copy a skill folder (with its SKILL.md) to the server, or run on the server:"
+note = "Every AI client connected to self sees these skills and can open them by name."
+
+[skills.files_n]
+one = "{n} file"
+other = "{n} files"

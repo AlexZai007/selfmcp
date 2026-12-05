@@ -38,6 +38,7 @@ from selfmcp_server.auth.crypto import ServerKey
 from selfmcp_server.connectors.module import real_infer, real_parse_manifest
 from selfmcp_server.gateway.elicit_relay import ElicitRelay, MemoryElicitStore
 from selfmcp_server.modules.permissions import Permissions
+from selfmcp_server.modules.permissions.access import AccessRules
 from selfmcp_server.panel import Panel, PanelDeps, PanelSettings, build_panel
 from selfmcp_server.panel.adapters import MemoryActivity
 from selfmcp_server.panel.deps import ConnectionView
@@ -266,7 +267,7 @@ async def make_env(tmp_path: Path, *, origin: str = ORIGIN,
         login=login, approvals=approvals, vault=vault, inbox=inbox, outbox=outbox,
         questions=relay, connectors=mod, devices=devices, connections=connections,
         taint=taint, activity=MemoryActivity(calllog), push=push,
-        permissions=Permissions(None))
+        permissions=Permissions(None), access=AccessRules(None))
     panel = build_panel(deps)
     app = FastAPI()
     app.include_router(panel.router)

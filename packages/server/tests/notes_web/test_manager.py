@@ -237,8 +237,12 @@ async def test_graph_json_links_and_filters(m: M) -> None:
     await m.spaces.add_item(s.id, "notes", "Other/")
     r = await m.client.get("/notes/graph.json", params={"space": str(s.id)})
     assert [n["id"] for n in r.json()["nodes"]] == ["Other/z.md"]
+    assert data["groups"] == ["G", "Other"]
     page = await m.client.get("/notes/graph")
-    assert "/notes/static/graph.js" in page.text and "Each dot is a note" in page.text
+    assert "/notes/static/graph.js" in page.text and "Dot = note" in page.text
+    peek = await m.client.get("/notes/peek/G/a.md")
+    assert peek.status_code == 200 and "<article" in peek.text
+    assert (await m.client.get("/notes/peek/G/nope.md")).status_code == 404
 
 
 # ------------------------------------------------------------------ groups (spaces)

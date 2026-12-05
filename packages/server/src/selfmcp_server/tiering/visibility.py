@@ -18,6 +18,7 @@ from collections.abc import Iterable
 
 from selfmcp_core.contracts import CatalogEntry, Principal
 from selfmcp_core.contracts.connectors import is_reserved_tool
+from selfmcp_core.contracts.scopes import effect_allowed_by_mode, upstream_mode
 from selfmcp_server.auth.scopes import entry_allowed
 
 
@@ -27,6 +28,8 @@ def upstream_allow(principal: Principal) -> frozenset[str] | None:
 
 
 def upstream_allowed(principal: Principal, upstream_id: str, namespace: str) -> bool:
+    if upstream_mode(principal, upstream_id, namespace) == "off":  # ADR 0099
+        return False
     allow = upstream_allow(principal)
     return allow is None or upstream_id in allow or namespace in allow
 
@@ -35,6 +38,9 @@ def can_see(principal: Principal, entry: CatalogEntry) -> bool:
     if is_reserved_tool(entry.name):  # __setup/__health/__notify: never client-visible
         return False
     if not upstream_allowed(principal, entry.upstream_id, entry.namespace):
+        return False
+    mode = upstream_mode(principal, entry.upstream_id, entry.namespace)
+    if not effect_allowed_by_mode(mode, str(entry.effect)):  # ADR 0099: read only, no send
         return False
     return entry_allowed(principal, entry)
 
@@ -47,5 +53,6 @@ def view_key(principal: Principal) -> str:
     """Cache key part: everything ``can_see`` depends on besides the entry itself."""
     allow = upstream_allow(principal)
     parts = [principal.kind, ",".join(sorted(principal.scopes)),
-             "*" if allow is None else ",".join(sorted(allow))]
+             "*" if allow is None else ",".join(sorted(allow)),
+             ",".join(f"{k}={m}" for k, m in sorted(principal.upstream_modes))]
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]

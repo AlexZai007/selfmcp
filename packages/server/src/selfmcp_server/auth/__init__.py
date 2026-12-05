@@ -60,6 +60,7 @@ def make_register(*, config: AuthConfig | None = None, store: AuthStore | None =
         the_store: AuthStore = store or (MemoryAuthStore() if kind == "memory"
                                          else SqlAuthStore(lambda: ctx.sessions))
         svc = AuthService(ctx.settings, cfg, the_store, clock or ctx.clock, fetcher=fetcher)
+        svc.access = ctx.services.access  # ADR 0099 (permissions registers first)
         _services[ctx] = svc
         ctx.provide("token_verifier", SelfTokenVerifier(svc))
         ctx.include_router(build_router(svc))

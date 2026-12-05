@@ -631,8 +631,8 @@ async def test_guest_draft_approve_page_names_the_guest(share: Share) -> None:
     page = (await env.get(r.headers["location"])).text
     assert ("Requested by GUEST &#34;QzSam&#34; via link &#34;QzFriend&#34; "
             "(space &#34;Qz Project&#34;)") in page
-    head = page.index('class="guest-origin"')  # its own block, above the draft details
-    assert head < page.index("<dl>") and head < page.index("qzsvc_send")
+    head = page.index('guest-origin"')  # its own block, above the draft details
+    assert head < page.index("sheet-rows") and head < page.index("qzsvc_send")
     assert load_strings("en").t("confirm.guest_draft") in page
     env.outbox.add("d_owner", "qzsvc_send")
     page = (await env.get((await env.post("/panel/inbox/draft/d_owner/approve"))

@@ -1,73 +1,62 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block body_class %}{{ " sheet-page" }}{% endblock %}
 {% block main %}
-<p><a href="/panel/mcp/add">{{ t("common.back") }}</a></p>
-<h1>{{ t("review.heading") }}</h1>
-{% if failure %}<section class="card"><p class="err" role="alert">{{ t("review.failed_because") }}</p><div class="untrusted" data-v>{{ failure }}</div></section>{% endif %}
-<section class="card">
-<h2>{{ v(s.title or s.id or d.id) }}</h2>
-{% if d.channel == "model" %}<p class="warn">{{ t("review.from_model") }}</p>{% endif %}
-{% if not installable %}<p class="warn">{{ label("outcome_text", d.outcome) }}</p>{% endif %}
-<dl>
-<dt>{{ t("review.id") }}</dt><dd><code data-v>{{ s.id or "-" }}</code></dd>
-<dt>{{ t("review.source") }}</dt><dd>{{ v(s.source or "-") }}</dd>
-<dt>{{ t("review.publisher") }}</dt><dd>{% if publisher[1] == "stated" %}{{ t("review.publisher_claimed") }} {{ v(publisher[0]) }}{% elif publisher[1] == "refused" %}{{ t("review.publisher_refused") }}{% else %}{{ t("review.publisher_unknown") }}{% endif %}</dd>
-<dt>{{ t("review.egress") }}</dt><dd>{{ label("egress", s.egress) }}</dd>
-<dt>{{ t("review.run") }}</dt><dd>{{ label("run_mode", (s.run or {}).get("mode", "on_demand")) }}</dd>
-{% if confidence %}<dt>{{ t("review.confidence") }}</dt><dd>{{ v(confidence) }}</dd>{% endif %}
-</dl>
-<h3>{{ t("review.effects") }}</h3>
+<div class="sheet sheet-wide">
+<p class="sheet-req">{{ icon("mcp") }}<span>{{ t("review.heading") }}</span>{% if d.channel == "model" %}<b class="warn">{{ t("review.from_model") }}</b>{% endif %}</p>
+<div class="sheet-body">
+{% if failure %}<p class="sheet-warn" role="alert">{{ icon("warn") }} {{ t("review.failed_because") }}</p><div class="untrusted" data-v>{{ failure }}</div>{% endif %}
+<div class="sheet-title"><span class="mcp-icon" aria-hidden="true" data-v>{{ (s.title or s.id or "?")|string|replace("@", "")|first|upper }}</span>
+<div class="grow"><h1 class="mono-title" data-v>{{ s.title or s.id or d.id }}</h1>
+<div class="facts"><span>{{ v(s.source or "-") }}</span>{% if confidence %}<span>{{ t("review.confidence") }} {{ v(confidence) }}</span>{% endif %}</div></div></div>
+{% if not installable %}<p class="sheet-warn">{{ icon("warn") }} {{ label("outcome_text", d.outcome) }}</p>{% endif %}
+<div class="sheet-rows">
+<div class="sheet-row">{{ icon("info") }}<span class="k">{{ t("review.id") }}</span><span class="v"><code data-v>{{ s.id or "-" }}</code></span></div>
+<div class="sheet-row">{{ icon("shield") }}<span class="k">{{ t("review.publisher") }}</span><span class="v">{% if publisher[1] == "stated" %}{{ t("review.publisher_claimed") }} {{ v(publisher[0]) }}{% elif publisher[1] == "refused" %}{{ t("review.publisher_refused") }}{% else %}{{ t("review.publisher_unknown") }}{% endif %}</span></div>
+<div class="sheet-row">{{ icon("globe") }}<span class="k">{{ t("review.egress") }}</span><span class="v{{ ' warn' if s.egress != 'none' }}">{{ label("egress", s.egress) }}</span></div>
+<div class="sheet-row">{{ icon("play") }}<span class="k">{{ t("review.run") }}</span><span class="v">{{ label("run_mode", (s.run or {}).get("mode", "on_demand")) }}</span></div>
+<div class="sheet-row">{{ icon("key") }}<span class="k">{{ t("review.secrets") }}</span><span class="v">{% if not s.secret_slots %}{{ t("review.secrets_none") }}{% endif %}{% for slot in s.secret_slots %}<span class="secret-slot"><code data-v>{{ slot.slot }}</code> {% if slot.prefilled %}<span class="tag perm-allow">{{ t("review.secret_prefilled") }}</span> {{ v(d.secret_origin) }}{% elif slot.dropped %}<span class="tag">{{ t("review.secret_dropped") }}</span>{% else %}<span class="tag">{{ t("review.secret_empty") }}</span>{% endif %}</span>{% endfor %}</span></div>
+</div>
+{% if s.egress != "none" %}<p class="sheet-note warn">{{ t("review.network_warning") }}</p>{% endif %}
+<details class="sheet-more">
+<summary>{{ icon("tool") }} {{ t("review.effects") }}</summary>
 {% if effects %}
-<p class="muted">{{ t("review.effects_declared") }}</p>
-<dl>
-{% for kind, tools in effects.items() %}<dt>{{ label("effect", kind) }}</dt><dd>{% for tool in tools %}<code data-v>{{ tool }}</code> {% endfor %}</dd>{% endfor %}
-</dl>
-{% else %}
-<p>{{ t("review.effects_none") }}</p>
-{% endif %}
-{% if s.egress != "none" %}<p class="warn">{{ t("review.network_warning") }}</p>{% endif %}
-<h3>{{ t("review.secrets") }}</h3>
-{% if not s.secret_slots %}<p class="muted">{{ t("review.secrets_none") }}</p>{% endif %}
-<ul class="plain">
-{% for slot in s.secret_slots %}
-<li><code data-v>{{ slot.slot }}</code> {% if slot.prefilled %}<span class="tag">{{ t("review.secret_prefilled") }}</span> {{ v(d.secret_origin) }}{% elif slot.dropped %}<span class="tag">{{ t("review.secret_dropped") }}</span>{% else %}<span class="tag">{{ t("review.secret_empty") }}</span>{% endif %}</li>
-{% endfor %}
-</ul>
-{% if s.probes %}
-<h3>{{ t("review.probes") }}</h3>
-<pre class="untrusted" data-v>{{ s.probes|tojson(indent=1) }}</pre>
-{% endif %}
+<p class="sheet-note">{{ t("review.effects_declared") }}</p>
+<dl>{% for kind, tools in effects.items() %}<dt>{{ label("effect", kind) }}</dt><dd>{% for tool in tools %}<code data-v>{{ tool }}</code> {% endfor %}</dd>{% endfor %}</dl>
+{% else %}<p class="sheet-note">{{ t("review.effects_none") }}</p>{% endif %}
+{% if s.probes %}<h3>{{ t("review.probes") }}</h3><pre class="untrusted" data-v>{{ s.probes|tojson(indent=1) }}</pre>{% endif %}
 {% if can_check %}
-<p class="muted">{{ t("review.checks_note") }}</p>
+<p class="sheet-note">{{ t("review.checks_note") }}</p>
 <form method="post" action="/panel/connect/review/{{ d.id }}/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t("review.run_checks") }}</button></form>
 {% endif %}
+</details>
 {% if s.notes %}
 <h3>{{ t("review.notes") }}</h3>
 <div class="untrusted" data-v>{% for n in s.notes %}{{ n }}
 {% endfor %}</div>
 {% endif %}
-</section>
 {% if existing is not none %}
-<section class="card">
-<h2>{{ t("review.already") }}</h2>
+<h3>{{ t("review.already") }}</h3>
 {% if diff %}<table><tbody>{% for what, part, text in diff %}<tr><td>{{ label("diff_what", what) }}</td><td>{{ label("diff_part", part) }}</td><td>{{ v(text) }}</td></tr>{% endfor %}</tbody></table>
-{% else %}<p class="muted">{{ t("review.already_same") }}</p>{% endif %}
-</section>
+{% else %}<p class="sheet-note">{{ t("review.already_same") }}</p>{% endif %}
 {% endif %}
 {% if installable %}
-<section class="card">
-<form method="post" action="/panel/connect/review/{{ d.id }}/install">
+<form method="post" action="/panel/connect/review/{{ d.id }}/install" id="install-form" class="sheet-form">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <label>{{ t("review.namespace") }}<input name="namespace" pattern="[a-z][a-z0-9_]{0,11}" maxlength="12"></label>
-<p class="muted">{{ t("review.namespace_note") }}</p>
+<p class="sheet-note">{{ t("review.namespace_note") }}</p>
 {% if effects %}<label class="check"><input type="checkbox" name="accept_effects" value="1"> {{ t("review.accept_effects") }}</label>{% endif %}
 <label class="check"><input type="checkbox" name="enable_hints" value="1"> {{ t("review.enable_hints") }}</label>
-<p class="muted">{{ t("review.install_note") }}</p>
-<button class="primary">{{ t("review.update") if existing is not none else t("review.install") }}</button>
+<p class="sheet-note">{{ t("review.install_note") }}</p>
 </form>
-</section>
 {% endif %}
+<div class="sheet-buttons">
 <form method="post" action="/panel/connect/review/{{ d.id }}/reject">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button>{{ t("review.discard") }}</button>
 </form>
+{% if installable %}<button class="primary" form="install-form">{{ icon("fingerprint") }}{{ t("review.update") if existing is not none else t("review.install") }}</button>{% endif %}
+</div>
+</div>
+</div>
 {% endblock %}

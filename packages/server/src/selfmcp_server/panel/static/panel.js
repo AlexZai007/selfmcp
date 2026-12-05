@@ -219,7 +219,17 @@
     });
   }
 
+  // ---- forms that save on change (access toggles, ADR 0099)
+  function autosubmit() {
+    document.documentElement.classList.add("js");
+    document.addEventListener("change", function (ev) {
+      var form = ev.target.form;
+      if (form && form.hasAttribute("data-autosubmit")) form.submit();
+    });
+  }
+
   function init() {
+    autosubmit();
     filters();
     passkey();
     passkeyCreate();

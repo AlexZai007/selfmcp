@@ -1,40 +1,48 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block body_class %}{{ " sheet-page" }}{% endblock %}
 {% block main %}
-<section class="card narrow">
-<h1>{{ t("confirm.heading") }}</h1>
-<p class="lead">{{ p.summary }}</p>
 {% set rows = p.details %}
-{% if rows and rows[0][0] == t("confirm.d.requested_by") %}
-<p class="guest-origin" role="note"><strong>{{ rows[0][0] }}</strong> {{ v(rows[0][1]) }}</p>
-{% set rows = rows[1:] %}
-{% endif %}
+{% set guest = rows and rows[0][0] == t("confirm.d.requested_by") %}
+<div class="sheet">
+{% if guest %}<p class="sheet-req guest-origin" role="note">{{ icon("sharing") }}<span><b>{{ rows[0][0] }}</b> {{ v(rows[0][1]) }}</span></p>{% set rows = rows[1:] %}
+{% else %}<p class="sheet-req">{{ icon("shield") }}<span>{{ t("confirm.heading") }}</span></p>{% endif %}
+<div class="sheet-body">
+<div class="sheet-title"><span class="mcp-icon" aria-hidden="true">{{ icon("fingerprint") }}</span>
+<div><h1>{{ p.summary }}</h1></div></div>
 {% if rows %}
-<dl>
-{% for name, value in rows %}<dt>{{ name }}</dt><dd>{{ v(value) }}</dd>{% endfor %}
-</dl>
+<div class="sheet-rows">
+{% for name, value in rows %}<div class="sheet-row"><span class="k">{{ name }}</span><span class="v">{{ v(value) }}</span></div>{% endfor %}
+</div>
 {% endif %}
-{% if p.preview %}<p class="muted">{{ t("inbox.draft.preview") }}</p><pre class="untrusted" data-v>{{ p.preview }}</pre>{% endif %}
-<p class="muted">{{ t("confirm.explain_passkey") if p.require_passkey else t("confirm.explain") }}</p>
-{% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
+{% if p.preview %}<p class="sheet-note">{{ t("inbox.draft.preview") }}</p><pre class="untrusted" data-v>{{ p.preview }}</pre>{% endif %}
+<p class="sheet-note">{{ t("confirm.explain_passkey") if p.require_passkey else t("confirm.explain") }}</p>
+{% if error %}<p class="sheet-warn" role="alert">{{ icon("warn") }} {{ error }}</p>{% endif %}
+{% if not options and "totp" not in p.methods %}<p class="sheet-warn">{{ icon("warn") }} {{ t("confirm.no_factor") }}</p>{% endif %}
+<div class="sheet-buttons">
+<form method="post" action="/panel/confirm/{{ p.challenge_id }}/cancel">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button>{{ t("common.cancel") }}</button>
+</form>
 {% if options %}
 <form method="post" action="/panel/confirm/{{ p.challenge_id }}" id="passkey-form" data-options="{{ options }}" data-failed="{{ t('confirm.passkey_failed_only') if p.require_passkey else t('confirm.passkey_failed') }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="credential" value="">
-<button type="button" id="passkey-button" class="primary">{{ t("confirm.passkey") }}</button>
-<p class="err" id="passkey-error" role="alert" hidden></p>
+<button type="button" id="passkey-button" class="primary">{{ icon("fingerprint") }}{{ t("confirm.passkey") }}</button>
 </form>
 {% endif %}
+</div>
+<p class="sheet-warn" id="passkey-error" role="alert" hidden></p>
 {% if "totp" in p.methods %}
-<form method="post" action="/panel/confirm/{{ p.challenge_id }}">
+<details class="sheet-alt"{% if not options %} open{% endif %}>
+<summary>{{ t("confirm.use_code") }}</summary>
+<form method="post" action="/panel/confirm/{{ p.challenge_id }}" class="row">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<label>{{ t("confirm.totp") }}<input name="totp" inputmode="numeric" autocomplete="one-time-code" required></label>
+<label class="grow">{{ t("confirm.totp") }}<input name="totp" inputmode="numeric" autocomplete="one-time-code" required></label>
 <button>{{ t("confirm.totp_submit") }}</button>
 </form>
+</details>
 {% endif %}
-{% if not options and "totp" not in p.methods %}<p class="warn">{{ t("confirm.no_factor") }}</p>{% endif %}
-<form method="post" action="/panel/confirm/{{ p.challenge_id }}/cancel">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<button class="link">{{ t("common.cancel") }}</button>
-</form>
-</section>
+</div>
+</div>
 {% endblock %}

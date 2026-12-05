@@ -114,6 +114,7 @@ def principal(
     client_verified: bool = False,
     space_id: uuid.UUID | None = None,
     link_id: uuid.UUID | None = None,
+    upstream_modes: tuple[tuple[str, str], ...] = (),
 ) -> Principal:
     """Owner by default. ``kind="guest"`` builds ``guest:<guest_id or random uuid>`` with a
     space and link id (ADR 0020 #33: guest cases run against fakes from M2a)."""
@@ -136,6 +137,7 @@ def principal(
         client_verified=client_verified,
         space_id=space_id,
         link_id=link_id,
+        upstream_modes=upstream_modes,
     )
 
 

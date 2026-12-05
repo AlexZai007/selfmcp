@@ -136,8 +136,8 @@ async def test_confirm_page_shows_what_is_decided(full: Env) -> None:
     for token in ("Short name", "qznotes", "Use the labels the MCP declares",
                   "Turn on the MCP&#39;s tool hints", "Network access"):
         assert token in page, token
-    assert "<dd><span data-v>no</span></dd>" in page  # tool labels: not ticked
-    assert "<dd><span data-v>yes</span></dd>" in page  # hints: ticked
+    assert "<span class=\"v\"><span data-v>no</span></span>" in page  # tool labels: not ticked
+    assert "<span class=\"v\"><span data-v>yes</span></span>" in page  # hints: ticked
     # a draft: the content that will be sent, boxed as untrusted
     r = await full.post("/panel/inbox/draft/d_qz1/approve")
     page = (await full.get(r.headers["location"])).text

@@ -34,7 +34,7 @@ async def _laptop(owner: Env, tmp_path: Path) -> Any:
 
 async def test_lists_local_tools_with_the_right_action(owner: Env, tmp_path: Path) -> None:
     dev = await _laptop(owner, tmp_path)
-    text = (await owner.get("/panel/devices")).text
+    text = (await owner.get(f"/panel/devices/{dev.id}")).text
     assert "Tools that run on this computer" in text
     assert f"/panel/devices/{dev.id}/local/browser/move" in text
     assert f"/panel/devices/{dev.id}/local/blender/move" not in text
@@ -86,7 +86,7 @@ async def test_second_move_reuses_the_open_draft(owner: Env, tmp_path: Path) -> 
     dev = await _laptop(owner, tmp_path)
     first = (await owner.post(f"/panel/devices/{dev.id}/local/browser/move")
              ).headers["location"]
-    text = (await owner.get("/panel/devices")).text
+    text = (await owner.get(f"/panel/devices/{dev.id}")).text
     assert "moved: waiting for your review" in text and first in text
     assert f"/panel/devices/{dev.id}/local/browser/move" not in text
     again = await owner.post(f"/panel/devices/{dev.id}/local/browser/move")
@@ -94,7 +94,7 @@ async def test_second_move_reuses_the_open_draft(owner: Env, tmp_path: Path) -> 
     assert len(await owner.mod.review.drafts.all()) == 1
     await owner.mod.review.reject(first.rsplit("/", 1)[1])
     assert f"/panel/devices/{dev.id}/local/browser/move" in (
-        await owner.get("/panel/devices")).text
+        await owner.get(f"/panel/devices/{dev.id}")).text
     third = (await owner.post(f"/panel/devices/{dev.id}/local/browser/move")
              ).headers["location"]
     assert third != first and third.startswith("/panel/connect/review/d_")

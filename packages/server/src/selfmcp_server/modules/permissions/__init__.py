@@ -184,3 +184,8 @@ def register(ctx: AppContext) -> None:
         ctx.provide("permissions", Permissions(None, default="balanced")
                     if ctx.settings.use_fakes
                     else Permissions.for_data_dir(ctx.settings.data_dir))
+    if ctx.services.access is None:  # ADR 0099: per-device / per-client MCP access
+        from selfmcp_server.modules.permissions.access import AccessRules
+
+        ctx.provide("access", AccessRules(None) if ctx.settings.use_fakes
+                    else AccessRules.for_data_dir(ctx.settings.data_dir))

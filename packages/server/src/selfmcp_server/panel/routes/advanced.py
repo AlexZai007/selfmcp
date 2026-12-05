@@ -23,6 +23,8 @@ from selfmcp_core.contracts.vault import (
     policy_target,
     policy_widens,
 )
+from selfmcp_server.modules.permissions.access import client_key
+from selfmcp_server.panel.access_ui import MODES, apply_form, mcp_rows
 from selfmcp_server.panel.core import Panel, Rq
 from selfmcp_server.panel.push import PushError
 
@@ -63,7 +65,9 @@ def add(p: Panel) -> None:
                     continue
                 taint = await p.d.taint.tainted(c.id) if p.d.taint is not None else None
                 rows.append({"c": c, "preset": preset_of(c.scopes), "taint": taint,
-                             "device": devices.get(c.device_id)})
+                             "device": devices.get(c.device_id),
+                             "modes": p.d.access.of(client_key(c.id))
+                             if p.d.access is not None else {}})
         offer_lock = False
         if rq.query("m") in ("connection_revoked", "connections_revoked",
                              "connections_partly_revoked") and p.d.vault is not None:
@@ -74,7 +78,21 @@ def add(p: Panel) -> None:
         return p.page(rq, "connections.html", section="advanced",
                       title_key="connections.title", rows=rows, offer_lock=offer_lock,
                       available=p.d.connections is not None,
-                      can_scope=hasattr(p.d.connections, "set_scopes"))
+                      can_scope=hasattr(p.d.connections, "set_scopes"),
+                      mcps=await mcp_rows(p.d.connectors) if p.d.access is not None else [],
+                      modes=MODES)
+
+    @p.post("/panel/advanced/connections/{connection_id}/access")
+    async def client_access(rq: Rq) -> Response:
+        """Which MCPs one AI client may use (ADR 0099); the owner's session is enough."""
+        cid = conn_id(rq)
+        live = [c.id for c in await p.d.connections.list() if c.revoked_at is None] \
+            if p.d.connections is not None else []
+        if p.d.access is None or cid is None or cid not in live:
+            return p.go(CONN, "connection_gone")
+        targets = {iid: f"{client_key(cid)}|{iid}" for iid, _ in await mcp_rows(p.d.connectors)}
+        apply_form(p.d.access, rq.form, targets)
+        return p.go(CONN, "access_saved")
 
     @p.post("/panel/advanced/connections/{connection_id}/revoke")
     async def revoke(rq: Rq) -> Response:
@@ -82,6 +100,8 @@ def add(p: Panel) -> None:
         if p.d.connections is None or cid is None \
                 or not await p.d.connections.revoke(cid):
             return p.go(CONN, "connection_gone")
+        if p.d.access is not None:
+            p.d.access.drop(client_key(cid))
         return p.go(CONN, "connection_revoked")
 
     @p.post("/panel/advanced/connections/revoke-all")

@@ -149,10 +149,17 @@ class AuthService:
                 log.warning("touch_connection failed", exc_info=True)
         return row
 
-    @staticmethod
-    def principal(row: BearerRow) -> Principal:
+    access: Any = None  # ADR 0099: ``AccessRules`` (set by ``auth.register``), or None
+
+    def principal(self, row: BearerRow) -> Principal:
         conn, tok = row.connection, row.token
         mode = conn.mode_override or conn.mode
+        modes: tuple[tuple[str, str], ...] = ()
+        if self.access is not None:
+            try:
+                modes = self.access.modes_for(conn.device_id, conn.id)
+            except Exception:  # a broken rules file must not lock the owner out
+                log.warning("access rules unreadable", exc_info=True)
         return Principal(
             connection_id=conn.id,
             client_family=conn.family if conn.family in FAMILIES else "other",
@@ -161,7 +168,8 @@ class AuthService:
             token_kind="static" if tok.kind == "static" else "oauth",
             eval_run_id=conn.eval_run_id, device_id=conn.device_id,
             upstream_allow=(frozenset(conn.upstream_allow)
-                            if conn.upstream_allow is not None else None))
+                            if conn.upstream_allow is not None else None),
+            upstream_modes=modes)
 
     # ---- authorization codes
     async def issue_code(self, *, client: ClientInfo, owner: OwnerRec, redirect_uri: str,

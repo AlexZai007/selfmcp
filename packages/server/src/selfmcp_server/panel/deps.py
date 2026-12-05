@@ -156,3 +156,7 @@ class PanelDeps:
     owner_totp: Any = None
     # ADR 0096: the owner's permission settings (``modules.permissions.Permissions``)
     permissions: Any = None
+    # ADR 0099: per-device / per-client MCP access (``modules.permissions.access``) and
+    # the skills store (Skills screen)
+    access: Any = None
+    skills: Any = None

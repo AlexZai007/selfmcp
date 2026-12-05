@@ -15,5 +15,8 @@ Interface:
 - Storage: `<data_dir>/panel/permissions.json` (0600); memory with fakes.
 - Floors: guests never; every call still logged; values still scrubbed; vault reveal
   still needs an unlocked vault (vaultd `reveal_open`, ADR 0096).
+- `access.AccessRules` (slot `access`, ADR 0099): per device / per client × MCP mode
+  `off` | `read` | `nosend`, file `<data_dir>/panel/access.json` (0600); `modes_for()`
+  feeds `Principal.upstream_modes`, the visibility gate enforces it (strictest wins).
 
-Test: `uv run pytest packages/server/tests/permissions -q`.
+Test: `uv run pytest packages/server/tests/permissions packages/server/tests/mcp_front/test_device_access.py -q`.

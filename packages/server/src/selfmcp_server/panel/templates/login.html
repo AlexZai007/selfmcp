@@ -1,17 +1,21 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
-<section class="card narrow">
+<div class="sheet login">
+<div class="sheet-body">
+<div class="login-mark"><span class="logo" aria-hidden="true">{{ icon("logo") }}</span></div>
 <h1>{{ t("login.heading") }}</h1>
 {% if not available %}
-<p class="warn">{{ t("login.unavailable") }}</p>
+<p class="sheet-warn">{{ icon("warn") }} {{ t("login.unavailable") }}</p>
 {% else %}
-<p class="muted">{{ t("login.intro") }}</p>
-{% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
+<p class="sheet-note">{{ t("login.intro") }}</p>
+{% if error %}<p class="sheet-warn" role="alert">{{ icon("warn") }} {{ error }}</p>{% endif %}
 <form method="post" action="/panel/login">
-<label>{{ t("login.password") }}<input type="password" name="password" autocomplete="current-password" required></label>
+<label>{{ t("login.password") }}<input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <label>{{ t("login.totp") }}<input name="totp" inputmode="numeric" autocomplete="one-time-code" required></label>
-<button>{{ t("login.submit") }}</button>
+<button class="primary wide">{{ t("login.submit") }}</button>
 </form>
 {% endif %}
-</section>
+</div>
+</div>
 {% endblock %}

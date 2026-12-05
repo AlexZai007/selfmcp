@@ -1,39 +1,56 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_spark.html" import spark %}
 {% block main %}
 <div class="row head">
 <h1>{{ t("mcp.heading") }}</h1>
-<a class="button primary" href="/panel/mcp/add">{{ t("mcp.add") }}</a>
+<a class="button primary" href="/panel/mcp/add">{{ icon("plus") }}{{ t("mcp.add") }}</a>
 </div>
 {% if not available %}<p class="warn">{{ t("connect.unavailable") }}</p>{% endif %}
-{% if available and not cards %}<p class="muted">{{ t("mcp.empty") }}</p>{% endif %}
-<div class="grid mcp-grid">
+{% if cards %}
+<p class="stats"><span><b>{{ cards|length }}</b> {{ t("mcp.stat_installed") }}</span>
+<span><b>{{ cards|selectattr("i.state", "equalto", "running")|list|length }}</b> {{ t("mcp.stat_working") }}</span>
+{% set attention = cards|selectattr("setup")|list|length + cards|selectattr("i.state", "equalto", "error")|list|length %}
+{% if attention %}<span class="warn"><b class="warn">{{ attention }}</b> {{ t("mcp.stat_attention") }}</span>{% endif %}</p>
+{% endif %}
+<div class="list">
 {% for c in cards %}
-<a class="card mcp-card" href="/panel/mcp/{{ c.i.id }}">
+<a class="list-row" href="/panel/mcp/{{ c.i.id }}">
 <span class="mcp-icon" aria-hidden="true" data-v>{{ c.initial }}</span>
-<span class="mcp-body">
-<b class="mcp-title" data-v>{{ c.i.title }}</b>
-<span class="tag state-{{ c.i.state }}">{{ label("mcp_state", c.i.state) }}</span>
-{% if c.about.text %}<span class="mcp-desc" data-v>{{ c.about.text }}</span>
-{% elif c.about.topics %}<span class="mcp-desc">{{ t("mcp.works_with") }} <span data-v>{{ c.about.topics|join(", ") }}</span></span>{% endif %}
-<span class="muted">{{ tn("mcp.tools_n", c.tools) }} · {{ tn("mcp.calls_7d", c.calls) }}</span>
-{% if c.i.state == "error" and c.i.last_error %}<span class="err mcp-desc">{{ t("setup.last_error") }} {{ v(c.i.last_error) }}</span>{% endif %}
-{% if c.setup %}<span class="warn">{{ t("mcp.needs_setup") }}</span>{% endif %}
+<span class="list-main">
+<span class="list-title mono" data-v>{{ c.i.title }}</span>
+{% if c.i.state == "error" and c.i.last_error %}<span class="list-sub err">{{ t("setup.last_error") }} {{ v(c.i.last_error) }}</span>
+{% elif c.setup %}<span class="list-sub warn">{{ t("mcp.needs_setup") }}</span>
+{% elif c.about.text %}<span class="list-sub" data-v>{{ c.about.text }}</span>
+{% elif c.about.topics %}<span class="list-sub">{{ t("mcp.works_with") }} <span data-v>{{ c.about.topics|join(", ") }}</span></span>{% endif %}
+<span class="facts">
+<span>{{ icon("tool") }}{{ tn("mcp.tools_n", c.tools) }}</span>
+<span>{{ icon("globe") }}{{ label("net_short", c.runs.egress) }}</span>
+{% if c.nkeys %}<span>{{ icon("key") }}{{ tn("mcp.keys_n", c.nkeys) }}</span>{% endif %}
+<span>{{ icon("activity") }}{{ tn("mcp.calls_7d", c.calls) }}</span>
+{% if c.errors %}<span class="err">{{ tn("mcp.errors_n", c.errors) }}</span>{% endif %}
+</span>
+</span>
+<span class="list-side">
+<span class="dot state-{{ c.i.state }}">{{ label("mcp_state", c.i.state) }}</span>
+{% if c.spark %}{{ spark(c.spark, t("mcp.spark_label")) }}{% endif %}
 </span>
 </a>
+{% else %}
+{% if available %}<div class="empty">{{ t("mcp.empty") }}<br><br><a class="button primary" href="/panel/mcp/add">{{ icon("plus") }}{{ t("mcp.add") }}</a></div>{% endif %}
 {% endfor %}
 </div>
-<section class="card">
-<h2>{{ t("mcp.local_heading") }}</h2>
+<h2>{{ icon("device") }} {{ t("mcp.local_heading") }}</h2>
 {% if local %}
-<ul class="plain">
-{% for l in local %}<li>{{ v(l.name) }} <span class="muted">{{ t("mcp.on_device") }}</span> {{ v(l.device) }}</li>{% endfor %}
-</ul>
-<p><a href="/panel/devices">{{ t("mcp.local_manage") }}</a></p>
+<div class="list">
+{% for l in local %}<a class="list-row" href="/panel/devices"><span class="list-main"><span class="list-title mono" data-v>{{ l.name }}</span><span class="facts"><span>{{ t("mcp.on_device") }} <span data-v>{{ l.device }}</span></span></span></span><span class="dot">{{ t("mcp.local_tag") }}</span></a>{% endfor %}
+</div>
 {% else %}
+<div class="card">
 <p class="muted">{{ t("mcp.local_how") }}</p>
-<div class="row"><code id="local-report">{{ t("mcp.local_command") }}</code>
-<button type="button" data-copy="local-report" data-ok="{{ t('vault.copied') }}">{{ t("vault.copy") }}</button></div>
+<div class="row"><code id="local-report" class="grow">{{ t("mcp.local_command") }}</code>
+<button type="button" data-copy="local-report" data-ok="{{ t('vault.copied') }}">{{ icon("copy") }}{{ t("vault.copy") }}</button></div>
 <p class="muted">{{ t("mcp.local_new") }} <code>selfmcp-install start</code></p>
+</div>
 {% endif %}
-</section>
 {% endblock %}

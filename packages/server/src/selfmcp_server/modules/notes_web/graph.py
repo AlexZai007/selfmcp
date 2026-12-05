@@ -83,7 +83,8 @@ def top_folder(path: str) -> str:
 
 
 def build_graph(notes: Iterable[tuple[str, str]], *, keep: Any = None) -> dict[str, Any]:
-    """``{"nodes": [{"id", "label", "group"}], "links": [[i, j]], "truncated"}``.
+    """``{"nodes": [{"id", "label", "group"}], "links": [[i, j]], "groups": [top folder
+    of group i], "truncated"}``.
     ``keep(path)`` filters nodes (folder / space); edges only join kept nodes."""
     texts: dict[str, str] = {}
     truncated = False
@@ -103,4 +104,9 @@ def build_graph(notes: Iterable[tuple[str, str]], *, keep: Any = None) -> dict[s
         g = groups.setdefault(top_folder(p), len(groups))
         nodes.append({"id": p, "label": _stem(p), "group": g % 8})
     edges = sorted({(index[p], index[q]) for p in paths for q in resolver.links(p, texts[p])})
-    return {"nodes": nodes, "links": [list(e) for e in edges], "truncated": truncated}
+    names = [""] * min(len(groups), 8)
+    for name, g in groups.items():  # groups past 8 share a colour; the first name wins
+        if g < 8:
+            names[g] = name
+    return {"nodes": nodes, "links": [list(e) for e in edges], "groups": names,
+            "truncated": truncated}

@@ -1,10 +1,13 @@
+{% from "_icons.html" import icon %}
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="same-origin">
-<meta name="theme-color" content="#1f2933">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f7f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151515" media="(prefers-color-scheme: dark)">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"selfRequestsOnly":true,"historyCacheSize":0}'>
 <title>{{ t(title_key) }} - {{ t("app.name") }}</title>
 <link rel="stylesheet" href="/panel/static/panel.css?v={{ asset_v }}">
@@ -12,24 +15,34 @@
 <link rel="icon" href="/panel/static/icon.svg" type="image/svg+xml">
 <script src="/panel/static/htmx.min.js?v={{ asset_v }}" defer></script>
 <script src="/panel/static/panel.js?v={{ asset_v }}" defer></script>
+{% block head %}{% endblock %}
 </head>
-<body{% if csrf %} hx-headers='{"X-CSRF-Token":"{{ csrf }}"}' data-csrf="{{ csrf }}"{% endif %}>
-<header class="top">
-<a class="brand" href="/panel/">{{ t("app.name") }}</a>
+{% set ns = nav_state(section, here | default("")) %}
+<body class="{{ 'app' if signed_in else 'bare' }}{% block body_class %}{% endblock %}"{% if csrf %} hx-headers='{"X-CSRF-Token":"{{ csrf }}"}' data-csrf="{{ csrf }}"{% endif %}>
 {% if signed_in %}
+<aside class="side" id="side">
+<a class="brand" href="/panel/"><span class="logo" aria-hidden="true">{{ icon("logo") }}</span>{{ t("app.name") }}</a>
 <nav aria-label="{{ t('nav.label') }}">
 {% for item in nav %}
-<a href="{{ nav_paths[item] }}"{% if item == section %} aria-current="page"{% endif %}>{{ t("nav." + item) }}{% if item == "inbox" %}<span id="inbox-badge" hx-get="/panel/inbox/badge" hx-trigger="load, every 60s" hx-swap="innerHTML"></span>{% endif %}</a>
+{% if item == "mcp" %}<div class="side-sec">{{ t("nav.group_suit") }}</div>{% endif %}
+{% if item == "sharing" %}<div class="side-sec">{{ t("nav.group_more") }}</div>{% endif %}
+<a class="nav-item" href="{{ nav_paths[item] }}"{% if item == ns.item %} aria-current="page"{% endif %}>{{ icon(item) }}<span>{{ t("nav." + item) }}</span>{% if item == "inbox" %}<span class="nav-badge" id="inbox-badge" hx-get="/panel/inbox/badge" hx-trigger="load, every 60s" hx-swap="innerHTML"></span>{% endif %}</a>
 {% endfor %}
 </nav>
-<form method="post" action="/panel/logout" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link">{{ t("nav.sign_out") }}</button></form>
+<form method="post" action="/panel/logout" class="side-foot"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="nav-item plain-btn">{{ icon("logout") }}<span>{{ t("nav.sign_out") }}</span></button></form>
+</aside>
 {% endif %}
-</header>
-<main>
-{% if flash %}<p class="flash" role="status">{{ t("flash." + flash, n=flash_n) }}</p>{% endif %}
-{% if failure_reason is defined and failure_reason %}<div class="card"><p class="err">{{ t("common.reason") }}</p><div class="untrusted" data-v>{{ failure_reason }}</div></div>{% endif %}
+<main class="main">
+{% if signed_in and ns.tabs %}
+<div class="area-head"><h1 class="area-title">{{ t("nav." + ns.item) }}</h1></div>
+<nav class="tabs" aria-label="{{ t('nav.' + ns.item) }}">
+{% for key, path in ns.tabs %}<a class="tab" href="{{ path }}"{% if key == ns.tab %} aria-current="page"{% endif %}>{{ t("tab." + key) }}</a>{% endfor %}
+</nav>
+{% endif %}
+{% if flash %}<p class="flash" role="status">{{ icon("check") }}<span>{{ t("flash." + flash, n=flash_n) }}</span></p>{% endif %}
+{% if failure_reason is defined and failure_reason %}<div class="card problem"><p class="err">{{ icon("warn") }} {{ t("common.reason") }}</p><div class="untrusted" data-v>{{ failure_reason }}</div></div>{% endif %}
 {% block main %}{% endblock %}
+<footer class="foot"><small>{{ t("app.footer") }}</small></footer>
 </main>
-<footer><small>{{ t("app.footer") }}</small></footer>
 </body>
 </html>

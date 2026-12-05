@@ -17,6 +17,7 @@ from selfmcp_server.panel.routes.security import add as add_security
 from selfmcp_server.panel.routes.session import add as add_session
 from selfmcp_server.panel.routes.setup import add as add_setup
 from selfmcp_server.panel.routes.share import add as add_share
+from selfmcp_server.panel.routes.skills import add as add_skills
 from selfmcp_server.panel.routes.updates import add as add_updates
 from selfmcp_server.panel.routes.vault import add as add_vault
 
@@ -25,5 +26,5 @@ def build(panel: Panel) -> None:
     # connect before mcp: ``/panel/mcp/add`` must win over ``/panel/mcp/{iid}``
     for add in (add_session, add_home, add_inbox, add_connect, add_mcp, add_setup,
                 add_vault, add_permissions, add_activity, add_devices, add_advanced,
-                add_catalog_hold, add_updates, add_backups, add_share, add_security):
+                add_catalog_hold, add_updates, add_backups, add_share, add_security, add_skills):
         add(panel)

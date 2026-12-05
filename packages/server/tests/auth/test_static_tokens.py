@@ -199,3 +199,17 @@ def test_upstream_allow_list_reaches_the_principal(make_harness):
     raw = h.static_token(label="scoped2", upstream_allow=["notes", "u_media"])
     row = h.call(h.svc.lookup, raw)
     assert h.svc.principal(row).upstream_allow == frozenset({"notes", "u_media"})
+
+
+def test_owner_access_rules_reach_the_principal(make_harness):
+    """ADR 0099: device and client rules from the panel land in ``upstream_modes`` on
+    every lookup, so a change applies without reconnecting."""
+    from selfmcp_server.modules.permissions.access import AccessRules, client_key
+
+    h = make_harness()
+    h.svc.access = AccessRules(None)
+    raw = h.static_token(label="phone")
+    row = h.call(h.svc.lookup, raw)
+    assert h.svc.principal(row).upstream_modes == ()
+    h.svc.access.set_mode(client_key(row.connection.id), "u_tg", "off")
+    assert h.svc.principal(row).upstream_modes == (("u_tg", "off"),)

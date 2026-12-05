@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
-<p><a href="/panel/mcp">{{ t("common.back") }}</a></p>
+<a class="back" href="/panel/mcp">{{ icon("chevron", "flip") }}{{ t("common.back") }}</a>
 <h1>{{ t("mcp.add_heading") }}</h1>
 {% if not available %}<p class="warn">{{ t("connect.unavailable") }}</p>{% endif %}
 {% if no_runtime %}<p class="warn">{{ t("connect.no_runtime") }}</p>{% endif %}

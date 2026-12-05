@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
-<p><a href="/panel/vault">{{ t("common.back") }}</a></p>
+<a class="back" href="/panel/vault">{{ icon("chevron", "flip") }}{{ t("common.back") }}</a>
 <h1><span data-v>{{ m.title }}</span> <span class="tag">{{ label("item_type", m.type) }}</span></h1>
 {% if st is not none and st != "unavailable" and st.locked %}<p class="warn">{{ t("vault.locked_note") }} <a href="/panel/vault">{{ t("home.vault_unlock") }}</a></p>{% endif %}
 {% if value %}

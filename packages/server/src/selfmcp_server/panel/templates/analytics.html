@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
-<p><a href="/panel/advanced">{{ t("common.back") }}</a></p>
+<a class="back" href="/panel/advanced">{{ icon("chevron", "flip") }}{{ t("common.back") }}</a>
 <h1>{{ t("analytics.heading") }}</h1>
 <p class="row">{% for s in spans %}<a class="button"{% if s == span %} aria-current="true"{% endif %} href="/panel/advanced/analytics?since={{ s }}">{{ label("span", s) }}</a>{% endfor %}</p>
 {% if stats is none %}<p class="warn">{{ t("activity.unavailable") }}</p>

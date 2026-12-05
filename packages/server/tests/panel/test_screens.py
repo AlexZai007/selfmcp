@@ -365,7 +365,7 @@ async def test_activity_in_plain_words_and_paged(full: Env) -> None:
 
 async def test_devices_list_facts_rename_revoke(full: Env) -> None:
     dev = full.seeded["device"]  # type: ignore[attr-defined]
-    text = (await full.get("/panel/devices")).text
+    text = (await full.get(f"/panel/devices/{dev.id}")).text
     for token in ("QzLaptop", "macos", "obsidian", "Reported by the device itself"):
         assert token in text, token
     assert flash_of(await full.post(f"/panel/devices/{dev.id}/rename",
@@ -395,9 +395,9 @@ async def test_device_facts_go_stale(full: Env) -> None:
             d, facts=tuple(replace(f, observed_at=at) for f in d.facts))
 
     observed(29)
-    assert "may be out of date" not in (await full.get("/panel/devices")).text
+    assert "may be out of date" not in (await full.get(f"/panel/devices/{dev.id}")).text
     observed(31)
-    assert "may be out of date" in (await full.get("/panel/devices")).text
+    assert "may be out of date" in (await full.get(f"/panel/devices/{dev.id}")).text
 
 
 async def test_register_device_with_the_factor(owner: Env) -> None:

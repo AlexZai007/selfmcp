@@ -10,7 +10,7 @@ Interface:
   panel session, panel CSRF/Origin checks and CSP; every change one commit `owner via panel`.
 - File manager (`manager.py`, `static/notes.js`): tree with multi-select delete/move, drag
   and drop, folders, item page (rename, move, delete, groups = M7 spaces, public link),
-  search, recent changes with revert, graph (`graph.py`, `static/graph.js`). Append-only
+  search, recent changes with revert, graph (`graph.py`, canvas `static/graph.js` with file tree and `/notes/peek/<path>` side panel, ADR 0099). Append-only
   folders refuse deletes and moves away. Strings and screen help in `strings/en.toml`.
 - Public links (`public.py`, `public_pages.py`): token hash only in
   `<data>/notes-public/links.json`; own CSP (no script, no images), `noindex`.

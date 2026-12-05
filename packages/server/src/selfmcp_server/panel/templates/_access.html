@@ -1,0 +1,13 @@
+{# One row per target with a segmented On / No sending / Read only / Off (ADR 0099). #}
+{% macro access_rows(rows, current, modes, mono=true, scope="d") %}
+{% for key, title in rows %}
+{% set cur = current.get(key, "on") %}
+<div class="access-row">
+<span class="dot {{ 'on' if cur == 'on' else 'off' if cur == 'off' else 'part' }}" aria-hidden="true"></span>
+<span class="grow{{ ' mono' if mono }}" id="acc-{{ scope }}-{{ key }}" data-v>{{ title }}</span>
+<span class="seg" role="radiogroup" aria-labelledby="acc-{{ scope }}-{{ key }}">
+{% for m in modes %}<label><input type="radio" name="mode_{{ key }}" value="{{ m }}"{% if m == cur %} checked{% endif %}>{{ label("access_mode", m) }}</label>{% endfor %}
+</span>
+</div>
+{% endfor %}
+{% endmacro %}

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
-<p><a href="/panel/mcp/{{ iid }}">{{ t("common.back") }}</a></p>
+<a class="back" href="/panel/mcp/{{ iid }}">{{ icon("chevron", "flip") }}{{ t("common.back") }}</a>
 <h1>{{ t("setup.page_heading") }}</h1>
 <p class="muted">{{ t("setup.frame_note") }}</p>
 {% if started %}<p class="muted">{{ t("setup.started_by") }} {{ v(started[0]) }} · {{ v(started[1]) }} · {{ dt(started[2]) }}</p>{% endif %}

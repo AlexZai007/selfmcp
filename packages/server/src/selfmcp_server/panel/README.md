@@ -10,14 +10,13 @@ Interface:
   filled from the app context (auth, connectors, devices, call log, approvals, vault,
   taint) at registration and again at startup. `build_panel(PanelDeps(...))` builds it
   from explicit parts; every dependency is optional and a screen says when one is missing.
-- Screens: Home `/panel/`, Inbox (drafts, questions, update proposals, effects review,
-  notices; `catalog.hold` -> release, bulk effects, ADR 0059), MCP (list, detail, Add MCP
-  -> Review, Setup; ADR 0096, 0098), Notes link, Share (M7 spaces and guest links over
-  `routes.share.SpacesAdmin`, token shown once, ADR 0089), Activity, Devices ("Move to the
-  server", ADR 0085), Updates, Backups (M6), Advanced (Security: passkeys and codes for
-  vault actions, ADR 0095). Sign-in `/panel/login` = password +
-  authenticator code (also unlocks a locked vault with the same password, ADR 0098);
-  passkey sign-in is `/i/login`, same session cookie.
+- Screens (ADR 0099): left sidebar Home, Inbox, MCP, Vault, Notes, Skills, Sharing,
+  Settings (tabs: Devices & access, Permissions, Activity log, Security, Backups,
+  Updates, Advanced; `core.nav_state`). MCP list/detail/Add -> Review/Setup (ADR 0096,
+  0098); Devices list and device page with per-device and per-client MCP access
+  (`access_ui`, rules in `modules/permissions/access`); Skills read-only. Sign-in
+  `/panel/login` = password + authenticator code (unlocks a locked vault with the same
+  password, ADR 0098); passkey sign-in is `/i/login`. One stylesheet, light and dark.
 - `core.Panel`: session lookup, CSRF + `Origin` + `Sec-Fetch-Site` on every POST, strict
   CSP, and `confirm(rq, action, target, run=...)`: the action is parked behind an
   `ApprovalService` challenge and runs only after a passkey or a typed code: drafts,
@@ -27,6 +26,5 @@ Interface:
   `WebPushSink`, `attach(notify, service)`; endpoints limited to browser vendors' hosts.
 - Ports in `deps.py`, adapters in `adapters.py`; `SELFMCP_PANEL_{ENABLED,PUSH,...}`.
 
-Test:
-- `uv run pytest packages/server/tests/panel -q` (the browser test needs
-  `make playwright-install`; `SELFMCP_PANEL_SHOTS=<dir>` keeps screenshots).
+Test: `uv run pytest packages/server/tests/panel -q` (browser test needs
+`make playwright-install`; `SELFMCP_PANEL_SHOTS=<dir>` keeps screenshots).

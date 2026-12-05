@@ -1,22 +1,27 @@
 {% extends "base.html" %}
-{% block main %}
+{% from "_icons.html" import icon %}
+{% block head %}
 <link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
 <script src="/notes/static/notes.js?v={{ css_v }}" defer></script>
-<h1>{{ t("notes_web.heading") }}</h1>
+{% endblock %}
+{% block main %}
+<div class="row head"><h1>{{ t("notes_web.heading") }}</h1>
+<div class="actions">
+<a class="button" href="/notes/graph{% if folder %}?folder={{ folder | urlencode }}{% endif %}">{{ icon("graph") }}{{ t("notes_web.graph") }}</a>
+<a class="button primary" href="/notes/new?folder={{ folder | urlencode }}">{{ icon("plus") }}{{ t("notes_web.new") }}</a>
+</div></div>
 <details class="help"><summary><span class="muted">{{ t("notes_web.help.manager_short") }}</span> <span class="help-q" aria-label="{{ t('notes_web.help_more') }}">?</span></summary>
 <p class="muted">{{ t("notes_web.help.manager") }}</p>
 <p class="muted">{{ t("notes_web.help.drag") }}</p>
 </details>
 <nav class="tools" aria-label="{{ t('notes_web.tools') }}">
-<a href="/notes/new?folder={{ folder | urlencode }}">{{ t("notes_web.new") }}</a>
-<a href="/notes/graph{% if folder %}?folder={{ folder | urlencode }}{% endif %}">{{ t("notes_web.graph") }}</a>
 <a href="/notes/recent">{{ t("notes_web.recent") }}</a>
 <a href="/notes/public">{{ t("notes_web.public_links") }}</a>
 <a href="/notes/history/{{ folder | urlencode }}">{{ t("notes_web.history") }}</a>
 </nav>
-<form method="get" action="/notes/search" class="row search">
-<span><input type="search" name="q" aria-label="{{ t('notes_web.search') }}" placeholder="{{ t('notes_web.search_hint') }}"></span>
-<button>{{ t("notes_web.search") }}</button>
+<form method="get" action="/notes/search" class="search-inline search">
+{{ icon("search") }}<input type="search" name="q" aria-label="{{ t('notes_web.search') }}" placeholder="{{ t('notes_web.search_hint') }}">
+<button class="js-hide">{{ t("notes_web.search") }}</button>
 </form>
 <p class="crumbs"><a href="/notes/" data-folder="">{{ t("notes_web.root") }}</a>{% for c in crumbs %} / <a href="/notes/tree/{{ c.href }}" data-folder="{{ c.path }}">{{ v(c.name) }}</a>{% endfor %}</p>
 {% if folder %}
@@ -25,7 +30,7 @@
 {% for m in here_spaces %} <a class="tag space" href="/panel/share/{{ m.s.id }}">{{ t("notes_web.in_group") }} {{ v(m.s.title) }}</a>{% endfor %}
 </p>
 {% endif %}
-<details class="new-folder"><summary class="button">{{ t("notes_web.new_folder") }}</summary>
+<details class="new-folder"><summary class="button">{{ icon("folder") }}{{ t("notes_web.new_folder") }}</summary>
 <form method="post" action="/notes/folder/new" class="row">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="parent" value="{{ folder }}">
@@ -43,7 +48,7 @@
 {% for r in rows %}
 <tr draggable="true" data-path="{{ r.e.path }}"{% if r.e.is_dir %} data-folder="{{ r.e.path }}"{% endif %}>
 <td><input type="checkbox" class="sel" name="sel_{{ loop.index0 }}" value="{{ r.e.path }}" aria-label="{{ t('notes_web.select') }}"></td>
-<td>{% if r.e.is_dir %}<span class="tag">{{ t("notes_web.folder") }}</span> <a href="/notes/tree/{{ r.e.path | urlencode }}">{{ v(r.e.name) }}</a> <span class="muted count">{{ tn("notes_web.notes_n", r.e.notes) }}</span>{% else %}<a href="/notes/view/{{ r.e.path | urlencode }}">{{ v(r.e.name) }}</a>{% endif %}{% if r.e.ai_hidden %} <span class="tag">{{ t("notes_web.ai_hidden") }}</span>{% endif %}{% if r.public %} <span class="tag public">{{ t("notes_web.is_public") }}</span>{% endif %}</td>
+<td>{% if r.e.is_dir %}<a class="fname" href="/notes/tree/{{ r.e.path | urlencode }}">{{ icon("folder", "folder-i") }}<span class="sr">{{ t("notes_web.folder") }}</span> {{ v(r.e.name) }}</a> <span class="muted count">{{ tn("notes_web.notes_n", r.e.notes) }}</span>{% else %}<a class="fname" href="/notes/view/{{ r.e.path | urlencode }}">{{ icon("notes", "faint") }}{{ v(r.e.name) }}</a>{% endif %}{% if r.e.ai_hidden %} <span class="tag">{{ t("notes_web.ai_hidden") }}</span>{% endif %}{% if r.public %} <span class="tag public">{{ t("notes_web.is_public") }}</span>{% endif %}</td>
 <td>{% for m in r.spaces %}<a class="tag space" href="/panel/share/{{ m.s.id }}">{{ v(m.s.title) }}</a> {% endfor %}</td>
 <td><a href="/notes/item/{{ r.e.path | urlencode }}">{{ t("notes_web.actions") }}</a></td>
 </tr>

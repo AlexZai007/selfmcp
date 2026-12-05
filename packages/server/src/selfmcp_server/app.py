@@ -136,6 +136,8 @@ class Services:
     guest_auth: Any = None
     # ADR 0096: owner-configurable approvals (``modules.permissions.Permissions``)
     permissions: Any = None
+    # ADR 0099: per-device / per-client MCP access (``modules.permissions.access``)
+    access: Any = None
     builtin_providers: list[ToolProvider] = field(default_factory=list)
     # Live provider lists that change at run time (connector instances, F7); the gateway
     # reads them on every lookup.

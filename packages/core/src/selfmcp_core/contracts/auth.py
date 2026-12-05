@@ -43,6 +43,10 @@ class Principal:
     # Upstream allow-list of the connection (ids or namespaces) from
     # ``client_connection.upstream_allow``; None = every upstream (fix F1).
     upstream_allow: frozenset[str] | None = None
+    # Owner's per-device / per-client MCP access (ADR 0099): (upstream id or namespace,
+    # mode) with mode "off" (hidden and uncallable), "read" (read tools only) or "nosend"
+    # (no send tools). Built server-side from the panel's access rules, never from input.
+    upstream_modes: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         # ``kind`` is authoritative; ``principal_id`` can never contradict it.

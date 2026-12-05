@@ -75,7 +75,7 @@ class NotesViewer:
                 "signed_in": rq.session is not None, "asset_v": self.panel.asset_v,
                 "flash": flash if flash and self.strings.has(f"flash.{flash}") else None,
                 "section": SECTION, "push_key": "", "title_key": "notes_web.title",
-                "css_v": self.css_v}
+                "css_v": self.css_v, "here": rq.request.url.path}
         body = self.env.get_template(template).render(**{**base, **ctx})
         return self.panel.html(body, status)
 
@@ -124,6 +124,21 @@ class NotesViewer:
                              front=front.strip().strip("-").strip(),
                              backlinks=await svc.backlinks(note.path),
                              crumbs=_crumbs(note.path, include_last=False))
+
+        @p.get("/notes/peek/{path:path}")
+        async def peek(rq: Rq) -> Response:
+            """The side panel of the graph (ADR 0099): one note, rendered, as a fragment."""
+            svc = self._svc(rq)
+            if isinstance(svc, Response):
+                return svc
+            try:
+                note = await svc.read(rq.path("path"))
+            except OwnerOpError as exc:
+                return self.panel.html("", 404 if exc.code == "not_found" else 400)
+            body = self.env.get_template("notes_peek.html").render(
+                note=note, html=Markup(render(note.text)),  # noqa: S704 - nh3-sanitized
+                backlinks=await svc.backlinks(note.path))
+            return self.panel.html(body)
 
         @p.get("/notes/edit/{path:path}")
         async def edit_form(rq: Rq) -> Response:

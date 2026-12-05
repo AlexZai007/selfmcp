@@ -5,7 +5,7 @@
 {% if box.total == 0 %}<p class="muted">{{ t("inbox.empty") }}</p>{% endif %}
 
 {% if box.drafts %}
-<section>
+<section id="drafts" class="inbox-sec">
 <h2>{{ t("inbox.drafts") }}</h2>
 <p class="muted">{{ t("inbox.drafts_note") }}</p>
 {% for c in box.drafts %}
@@ -24,7 +24,7 @@
 {% endif %}
 
 {% if box.questions %}
-<section>
+<section id="questions" class="inbox-sec">
 <h2>{{ t("inbox.questions") }}</h2>
 <p class="muted">{{ t("inbox.questions_note") }}</p>
 {% for q in box.questions %}
@@ -59,7 +59,7 @@
 {% endif %}
 
 {% if box.updates %}
-<section>
+<section id="updates" class="inbox-sec">
 <h2>{{ t("inbox.updates") }}</h2>
 <p class="muted">{{ t("inbox.updates_note") }}</p>
 {% for u in box.updates %}
@@ -80,7 +80,7 @@
 {% endif %}
 
 {% if box.effects %}
-<section>
+<section id="effects" class="inbox-sec">
 <h2>{{ t("inbox.effects") }}</h2>
 <p class="muted">{{ t("inbox.effects_note") }}</p>
 {% for e in box.effects %}
@@ -95,7 +95,7 @@
 {% endif %}
 
 {% if box.connect %}
-<section>
+<section id="connect" class="inbox-sec">
 <h2>{{ t("inbox.connect") }}</h2>
 <ul class="plain">
 {% for d in box.connect %}
@@ -106,7 +106,7 @@
 {% endif %}
 
 {% if box.notices %}
-<section>
+<section id="notices" class="inbox-sec">
 <h2>{{ t("inbox.notices") }}</h2>
 {% for n in box.notices %}
 <article class="card" id="notice-{{ n.id }}">

@@ -149,8 +149,32 @@ def principal_allows(principal: Principal, needs: ToolNeeds) -> bool:
     return principal.kind == "owner" and allows(principal.scopes, needs)
 
 
+ACCESS_MODES = ("off", "read", "nosend", "on")  # most to least restrictive (ADR 0099)
+
+
+def upstream_mode(principal: Principal, upstream_id: str, namespace: str | None) -> str:
+    """The owner's access mode for this upstream on this device / client (ADR 0099):
+    the most restrictive rule that names its id or namespace; "on" without one."""
+    found = [m for k, m in principal.upstream_modes
+             if k == upstream_id or (namespace is not None and k == namespace)]
+    return min(found, key=ACCESS_MODES.index) if found else "on"
+
+
+def effect_allowed_by_mode(mode: str, effect: str) -> bool:
+    if mode == "off":
+        return False
+    if mode == "read":
+        return effect == "read"
+    if mode == "nosend":
+        return effect != "send"
+    return True
+
+
 def upstream_allowed(principal: Principal, upstream_id: str, namespace: str | None) -> bool:
-    """Per-connection upstream allow-list (ids or namespaces); None = every upstream."""
+    """Per-connection upstream allow-list (ids or namespaces); None = every upstream.
+    An upstream the owner switched off for this device or client is never allowed."""
+    if upstream_mode(principal, upstream_id, namespace) == "off":
+        return False
     allow = principal.upstream_allow
     return allow is None or upstream_id in allow or (namespace is not None
                                                      and namespace in allow)

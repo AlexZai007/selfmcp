@@ -1,15 +1,33 @@
 {% extends "base.html" %}
-{% block main %}
+{% from "_icons.html" import icon %}
+{% block body_class %}{{ " wide-page" }}{% endblock %}
+{% block head %}
 <link rel="stylesheet" href="/notes/static/notes.css?v={{ css_v }}">
 <script src="/notes/static/graph.js?v={{ css_v }}" defer></script>
-<p class="crumbs"><a href="/notes/">{{ t("notes_web.root") }}</a></p>
-<h1>{{ t("notes_web.graph_title") }}</h1>
-<p class="muted">{{ t("notes_web.help.graph") }}</p>
-<form method="get" action="/notes/graph" class="row">
-<span><label>{{ t("notes_web.graph_folder") }}<select name="folder"><option value="">{{ t("notes_web.all_folders") }}</option>{% for f in folders %}<option value="{{ f }}"{% if f == folder %} selected{% endif %}>{{ f }}</option>{% endfor %}</select></label></span>
-<span><label>{{ t("notes_web.graph_group") }}<select name="space"><option value="">{{ t("notes_web.all_groups") }}</option>{% for s in spaces %}<option value="{{ s.id }}"{% if (s.id | string) == space %} selected{% endif %}>{{ s.title }}</option>{% endfor %}</select></label></span>
-<button>{{ t("notes_web.graph_show") }}</button>
+{% endblock %}
+{% block main %}
+<div class="graph-app" id="graph-app">
+<aside class="graph-tree">
+<div class="graph-search">{{ icon("search") }}<input type="search" id="graph-search" placeholder="{{ t('notes_web.graph_search') }}" aria-label="{{ t('notes_web.graph_search') }}" autocomplete="off"></div>
+<form method="get" action="/notes/graph" class="graph-filter" data-autosubmit>
+<select name="folder" aria-label="{{ t('notes_web.graph_folder') }}"><option value="">{{ t("notes_web.all_folders") }}</option>{% for f in folders %}<option value="{{ f }}"{% if f == folder %} selected{% endif %}>{{ f }}</option>{% endfor %}</select>
+{% if spaces %}<select name="space" aria-label="{{ t('notes_web.graph_group') }}"><option value="">{{ t("notes_web.all_groups") }}</option>{% for s in spaces %}<option value="{{ s.id }}"{% if (s.id | string) == space %} selected{% endif %}>{{ s.title }}</option>{% endfor %}</select>{% endif %}
+<button class="js-hide">{{ t("notes_web.graph_show") }}</button>
 </form>
-<p id="graph-status" class="muted" data-empty="{{ t('notes_web.graph_empty') }}" data-truncated="{{ t('notes_web.graph_truncated') }}" data-failed="{{ t('notes_web.graph_failed') }}">{{ t("notes_web.graph_loading") }}</p>
-<div class="graph-box card"><svg id="graph" data-src="/notes/graph.json?folder={{ folder | urlencode }}&amp;space={{ space | urlencode }}" role="img" aria-label="{{ t('notes_web.graph_title') }}"></svg></div>
+<nav id="graph-files" class="graph-files" aria-label="{{ t('notes_web.graph_files') }}"></nav>
+</aside>
+<section class="graph-stage">
+<canvas id="graph" data-src="/notes/graph.json?folder={{ folder | urlencode }}&amp;space={{ space | urlencode }}" role="img" aria-label="{{ t('notes_web.graph_title') }}"></canvas>
+<p id="graph-status" class="graph-status" data-empty="{{ t('notes_web.graph_empty') }}" data-truncated="{{ t('notes_web.graph_truncated') }}" data-failed="{{ t('notes_web.graph_failed') }}">{{ t("notes_web.graph_loading") }}</p>
+<div class="graph-legend" id="graph-legend" data-root="{{ t('notes_web.root') }}"></div>
+<div class="graph-tools">
+<button type="button" id="graph-fit" title="{{ t('notes_web.graph_fit') }}" aria-label="{{ t('notes_web.graph_fit') }}">{{ icon("graph") }}</button>
+</div>
+<p class="graph-hint">{{ t("notes_web.help.graph") }}</p>
+</section>
+<aside class="graph-peek" id="graph-peek" hidden>
+<button type="button" class="plain-btn graph-close" id="graph-close" aria-label="{{ t('common.close') }}">{{ icon("x") }}</button>
+<div id="graph-peek-body" data-failed="{{ t('notes_web.graph_peek_failed') }}"></div>
+</aside>
+</div>
 {% endblock %}

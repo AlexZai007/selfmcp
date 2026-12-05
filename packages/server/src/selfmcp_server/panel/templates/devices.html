@@ -1,50 +1,38 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
-<h1>{{ t("devices.heading") }}</h1>
-<p class="muted">{{ t("devices.note") }}</p>
+<div class="row head"><h1>{{ t("devices.heading") }}</h1></div>
 {% if not available %}<p class="warn">{{ t("devices.unavailable") }}</p>{% endif %}
-{% if available and not rows %}<p class="muted">{{ t("devices.empty") }}</p>{% endif %}
+<div class="list">
 {% for r in rows %}
-<article class="card">
-<h2>{{ v(r.d.name) }} <span class="tag">{{ label("device_kind", r.d.kind) }}</span>{% if r.d.revoked %} <span class="tag">{{ t("devices.revoked") }}</span>{% endif %}</h2>
-<p class="muted">{% if r.d.created_at %}{{ t("devices.added") }} {{ dt(r.d.created_at) }}{% endif %}{% if r.last %} · {{ t("devices.facts_seen") }} {{ dt(r.last) }}{% if r.stale %} · {{ t("devices.facts_stale") }}{% endif %}{% endif %}</p>
-{% if r.facts %}
-<p class="muted">{{ t("devices.facts_note") }}</p>
-<dl>
-{% for key, values in r.facts.items() %}<dt>{{ label("fact", key) }}</dt><dd>{% for x in values %}<code>{{ x }}</code> {% endfor %}</dd>{% endfor %}
-</dl>
-{% endif %}
-{% if r.local %}
-<h3>{{ t("devices.local_heading") }}</h3>
-<p class="muted">{{ t("devices.local_note") }}</p>
-<ul class="plain">{% for m in r.local %}<li><code>{{ m.name }}</code>
-{% if r.d.revoked %}{% elif m.moved == "pending" %}<a href="/panel/connect/review/{{ m.draft }}">{{ t("devices.local_waiting") }}</a>{% elif m.moved == "approved" %}<span class="muted">{{ t("devices.local_on_server") }}</span>{% elif m.movable %}<form method="post" action="/panel/devices/{{ r.d.id }}/local/{{ m.name }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button title="{{ t('devices.local_move_note') }}">{{ t("devices.local_move") }}</button></form>{% elif m.fixed %}<span class="muted">{{ t("devices.local_fixed") }}</span>{% else %}<span class="muted">{{ t("devices.local_unknown") }}</span>{% endif %}</li>{% endfor %}</ul>
-{% if not r.d.revoked and r.local|selectattr("movable")|list %}<p class="muted">{{ t("devices.local_move_note") }}</p>{% endif %}
-{% endif %}
-{% if r.connections %}
-<p>{{ t("devices.connections") }}</p>
-<ul class="plain">{% for c in r.connections %}<li>{{ v(c.label) }} <span class="tag">{{ label("family", c.family) }}</span>{% if c.last_used_at %} · {{ dt(c.last_used_at) }}{% endif %}</li>{% endfor %}</ul>
-{% endif %}
-{% if not r.d.revoked %}
-<form method="post" action="/panel/devices/{{ r.d.id }}/rename" class="row">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<label>{{ t("devices.name") }}<input name="name" value="{{ r.d.name }}" maxlength="60" required></label>
-<button>{{ t("devices.rename") }}</button>
-</form>
-<div class="row">
-<form method="post" action="/panel/devices/{{ r.d.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button data-confirm="{{ t('devices.revoke_confirm') }}">{{ t("devices.revoke") }}</button></form>
-<form method="post" action="/panel/devices/{{ r.d.id }}/lost"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" data-confirm="{{ t('devices.lost_confirm') }}">{{ t("devices.lost") }}</button></form>
-</div>
-{% endif %}
-</article>
+<a class="list-row" href="/panel/devices/{{ r.d.id }}">
+<span class="mcp-icon" aria-hidden="true">{{ icon("phone" if r.d.kind == "account_surface" else "device") }}</span>
+<span class="list-main">
+<span class="list-title" data-v>{{ r.d.name }}</span>
+<span class="facts"><span>{{ label("device_kind", r.d.kind) }}</span>
+<span>{{ tn("devices.clients_n", r.connections|length) }}</span>
+{% if r.local %}<span>{{ tn("devices.local_n", r.local|length) }}</span>{% endif %}
+{% if r.limits %}<span class="warn">{{ icon("shield") }}{{ tn("devices.limits_n", r.limits) }}</span>{% endif %}</span>
+</span>
+<span class="list-side">
+{% if r.d.revoked %}<span class="dot off">{{ t("devices.revoked") }}</span>
+{% elif r.connections %}<span class="dot on">{{ t("devices.active") }}</span>{% else %}<span class="dot">{{ t("devices.idle") }}</span>{% endif %}
+{% set seen = r.connections|map(attribute="last_used_at")|select|list %}
+{% if seen %}<span class="faint">{{ dt(seen|max) }}</span>{% endif %}
+</span>
+</a>
+{% else %}
+{% if available %}<div class="empty">{{ t("devices.empty") }}</div>{% endif %}
 {% endfor %}
+</div>
+<p class="muted">{{ t("devices.note") }}</p>
 {% if available %}
 <section class="card">
-<h2>{{ t("devices.add_heading") }}</h2>
+<h2>{{ icon("plus") }} {{ t("devices.add_heading") }}</h2>
 <p class="muted">{{ t("devices.add_note") }}</p>
-<form method="post" action="/panel/devices/add">
+<form method="post" action="/panel/devices/add" class="row">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<label>{{ t("devices.name") }}<input name="name" maxlength="60" required></label>
+<label class="grow">{{ t("devices.name") }}<input name="name" maxlength="60" required></label>
 <label>{{ t("devices.kind") }}<select name="kind">{% for k in kinds %}<option value="{{ k }}">{{ label("device_kind", k) }}</option>{% endfor %}</select></label>
 <button>{{ t("devices.add") }}</button>
 </form>

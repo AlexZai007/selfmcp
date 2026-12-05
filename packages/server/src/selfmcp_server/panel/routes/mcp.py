@@ -15,7 +15,9 @@ from fastapi.responses import Response
 from selfmcp_core.contracts.approvals import ApprovalToken
 from selfmcp_core.contracts.connectors import ConnectorError
 from selfmcp_core.contracts.devices import safe_fact_value
+from selfmcp_server.modules.permissions.access import device_key
 from selfmcp_server.panel import mcpinfo
+from selfmcp_server.panel.access_ui import MODES, apply_form
 from selfmcp_server.panel.core import Panel, Rq
 
 log = logging.getLogger("selfmcp.panel")
@@ -54,6 +56,23 @@ def chart(days: list[tuple[Any, int, int]]) -> dict[str, Any]:
     return {"w": CHART_W, "h": CHART_H, "bars": bars, "top": top}
 
 
+SPARK_W, SPARK_H, SPARK_DAYS = 96, 24, 14
+
+
+def spark(days: list[tuple[Any, int, int]]) -> dict[str, Any]:
+    """A tiny bar sparkline (ADR 0099): calls per day, the last day darker."""
+    top = max([n for _, n, _ in days] or [0]) or 1
+    width = SPARK_W / max(len(days), 1)
+    bars = []
+    for i, (_day, n, bad) in enumerate(days):
+        h = max(round(n / top * (SPARK_H - 2), 1), 1.0 if n else 0.0)
+        eh = round(bad / top * (SPARK_H - 2), 1)
+        bars.append({"x": round(i * width + .5, 1), "w": round(max(width - 1, 1), 1),
+                     "y": round(SPARK_H - h, 1), "h": h, "ey": round(SPARK_H - eh, 1),
+                     "eh": eh, "hot": i == len(days) - 1})
+    return {"w": SPARK_W, "h": SPARK_H, "bars": bars}
+
+
 def add(p: Panel) -> None:
     def registry() -> Any:
         mod = p.d.connectors
@@ -82,7 +101,19 @@ def add(p: Panel) -> None:
                 conn = await reg.connector(i.connector_id)
                 mj = conn.manifest_json if conn is not None else {}
                 tool_names = [e.exposed_name for e in tools.get(i.id, [])]
+                use = None
+                usage_fn = getattr(p.d.activity, "upstream_usage", None)
+                if usage_fn is not None:
+                    try:
+                        use = await usage_fn((i.id, i.ns), p.d.clock.now()
+                                             - timedelta(days=SPARK_DAYS - 1))
+                    except Exception:
+                        use = None
                 cards.append({
+                    "spark": spark(use["days"]) if use else None,
+                    "errors": int(use.get("errors", 0)) if use else 0,
+                    "nkeys": len(mcpinfo.slots_of(mj)),
+                    "runs": mcpinfo.runs_of(mj),
                     "i": i, "initial": (i.title or i.ns or "?").lstrip("@")[:1].upper(),
                     "about": mcpinfo.describe(mj, tool_names, i.ns),
                     "source": mcpinfo.source_of(mj), "setup": i.state in SETUP_STATES,
@@ -147,6 +178,17 @@ def add(p: Panel) -> None:
 
         why = ConnectorFront(p.d.connectors).not_running(inst, conn) \
             if p.d.connectors is not None else None
+        devices: list[tuple[str, str]] = []
+        dev_modes: dict[str, str] = {}
+        if p.d.devices is not None and p.d.access is not None:
+            try:
+                for dv in await p.d.devices.list("owner"):
+                    devices.append((str(dv.id), dv.name))
+                    mode = p.d.access.of(device_key(dv.id)).get(iid)
+                    if mode:
+                        dev_modes[str(dv.id)] = mode
+            except Exception:
+                devices = []
         groups = {eff: [e for e in tools if (e.effect if e.effect in TOOL_GROUPS else "unknown")
                         == eff] for eff in (*TOOL_GROUPS, "unknown")}
         return {"inst": inst, "conn": conn, "mj": mj,
@@ -163,7 +205,8 @@ def add(p: Panel) -> None:
                 "digest": mcpinfo.short_digest(conn.artifact_digest if conn else None),
                 "update": bool(pending), "why": why, "sink": sink,
                 "setup": inst.state in SETUP_STATES,
-                "multiple": mj.get("instances") == "multiple"}
+                "multiple": mj.get("instances") == "multiple",
+                "devices": devices, "dev_modes": dev_modes, "modes": MODES}
 
     @p.get("/panel/mcp/{iid}")
     async def mcp_detail(rq: Rq) -> Response:
@@ -190,6 +233,17 @@ def add(p: Panel) -> None:
             p.problem(rq.owner.id_hash, f"{LIST}/{iid}", exc)
             return p.go(f"{LIST}/{iid}", "mcp_run_failed")
         return p.go(f"{LIST}/{iid}", "mcp_restarted" if action == "restart" else "mcp_stopped")
+
+    @p.post("/panel/mcp/{iid}/access")
+    async def mcp_access(rq: Rq) -> Response:
+        """Which devices may use this MCP (ADR 0099); the owner's session is enough."""
+        iid = rq.path("iid")
+        d = await detail(iid)
+        if d is None or p.d.access is None:
+            return p.go(LIST)
+        targets = {key: f"{device_key(key)}|{iid}" for key, _ in d["devices"]}
+        apply_form(p.d.access, rq.form, targets)
+        return p.go(f"{LIST}/{iid}", "access_saved")
 
     @p.post("/panel/mcp/{iid}/remove")
     async def mcp_remove(rq: Rq) -> Response:

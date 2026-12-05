@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block main %}
+<div class="row head"><h1>{{ t("skills.heading") }}</h1></div>
+{% if not available %}<p class="warn">{{ t("skills.unavailable") }}</p>{% else %}
+{% if rows %}<p class="stats"><span><b>{{ rows|length }}</b> {{ t("skills.count") }}</span></p>{% endif %}
+<div class="list">
+{% for s in rows %}
+<div class="list-row">
+<span class="mcp-icon" aria-hidden="true">{{ icon("skills") }}</span>
+<div class="list-main">
+<div class="list-title mono" data-v>{{ s.name }}</div>
+<div class="list-sub" data-v>{{ s.trigger or s.description }}</div>
+{% if s.files %}<div class="facts"><span>{{ icon("notes") }}{{ tn("skills.files_n", s.files|length + 1) }}</span></div>{% endif %}
+</div>
+{% if s.updated_at %}<span class="faint">{{ dt(s.updated_at) }}</span>{% endif %}
+</div>
+{% else %}
+<div class="empty">{{ t("skills.empty") }}<br><code>selfmcp skills add &lt;folder&gt;</code></div>
+{% endfor %}
+</div>
+<p class="muted">{{ t("skills.note") }}</p>
+{% endif %}
+{% endblock %}

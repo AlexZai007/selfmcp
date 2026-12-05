@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_access.html" import access_rows %}
+{% block main %}
+<a class="back" href="/panel/devices">{{ icon("chevron", "flip") }}{{ t("devices.all") }}</a>
+<div class="page-head">
+<span class="mcp-icon" aria-hidden="true">{{ icon("phone" if r.d.kind == "account_surface" else "device") }}</span>
+<div class="grow"><h1 class="plain-h" data-v>{{ r.d.name }}</h1>
+<div class="facts"><span>{{ label("device_kind", r.d.kind) }}</span>{% if r.d.created_at %}<span>{{ t("devices.added") }} {{ dt(r.d.created_at) }}</span>{% endif %}{% if r.d.revoked %}<span class="dot off">{{ t("devices.revoked") }}</span>{% endif %}</div></div>
+{% if not r.d.revoked %}
+<form method="post" action="/panel/devices/{{ r.d.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" data-confirm="{{ t('devices.revoke_confirm') }}">{{ icon("x") }}{{ t("devices.revoke") }}</button></form>
+{% endif %}
+</div>
+<p class="muted">{{ t("devices.revoke_note") }}</p>
+
+{% if not r.d.revoked %}
+<section class="card">
+<h2>{{ icon("shield") }} {{ t("devices.access_heading") }}</h2>
+{% if not access_on %}<p class="warn">{{ t("devices.access_unavailable") }}</p>
+{% elif not mcps %}<p class="muted">{{ t("devices.access_no_mcp") }}</p>
+{% else %}
+<p class="muted">{{ t("devices.access_note") }}</p>
+<form method="post" action="/panel/devices/{{ r.d.id }}/access" data-autosubmit>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="who" value="device">
+{{ access_rows(mcps, own, modes) }}
+<button class="js-hide">{{ t("common.save") }}</button>
+</form>
+{% endif %}
+</section>
+
+<section class="card">
+<h2>{{ icon("link") }} {{ t("devices.clients_heading") }}</h2>
+{% if not clients %}<p class="muted">{{ t("devices.no_clients") }}</p>{% endif %}
+{% for x in clients %}
+<details class="client"{% if x.modes %} open{% endif %}>
+<summary><b data-v>{{ x.c.label }}</b> <span class="tag">{{ label("family", x.c.family) }}</span>{% if x.c.last_used_at %} <span class="faint">{{ dt(x.c.last_used_at) }}</span>{% endif %}{% if x.modes %} <span class="warn">{{ tn("devices.limits_n", x.modes|length) }}</span>{% endif %}</summary>
+{% if access_on and mcps %}
+<p class="muted">{{ t("devices.client_note") }}</p>
+<form method="post" action="/panel/devices/{{ r.d.id }}/access" data-autosubmit>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="who" value="client:{{ x.c.id }}">
+{{ access_rows(mcps, x.modes, modes, true, x.c.id) }}
+<button class="js-hide">{{ t("common.save") }}</button>
+</form>
+{% endif %}
+</details>
+{% endfor %}
+</section>
+{% endif %}
+
+{% if r.local %}
+<section class="card">
+<h2>{{ icon("device") }} {{ t("devices.local_heading") }}</h2>
+<p class="muted">{{ t("devices.local_note") }}</p>
+<ul class="plain">{% for m in r.local %}<li><code>{{ m.name }}</code>
+{% if r.d.revoked %}{% elif m.moved == "pending" %}<a href="/panel/connect/review/{{ m.draft }}">{{ t("devices.local_waiting") }}</a>{% elif m.moved == "approved" %}<span class="muted">{{ t("devices.local_on_server") }}</span>{% elif m.movable %}<form method="post" action="/panel/devices/{{ r.d.id }}/local/{{ m.name }}/move" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button title="{{ t('devices.local_move_note') }}">{{ t("devices.local_move") }}</button></form>{% elif m.fixed %}<span class="muted">{{ t("devices.local_fixed") }}</span>{% else %}<span class="muted">{{ t("devices.local_unknown") }}</span>{% endif %}</li>{% endfor %}</ul>
+{% if not r.d.revoked and r.local|selectattr("movable")|list %}<p class="muted">{{ t("devices.local_move_note") }}</p>{% endif %}
+</section>
+{% endif %}
+
+{% if not r.d.revoked %}
+<details class="card">
+<summary>{{ t("devices.more") }}</summary>
+{% if r.facts %}
+<p class="muted">{{ t("devices.facts_note") }}{% if r.last %} {{ t("devices.facts_seen") }} {{ dt(r.last) }}{% if r.stale %} · {{ t("devices.facts_stale") }}{% endif %}{% endif %}</p>
+<dl>{% for key, values in r.facts.items() %}<dt>{{ label("fact", key) }}</dt><dd>{% for x in values %}<code>{{ x }}</code> {% endfor %}</dd>{% endfor %}</dl>
+{% endif %}
+<form method="post" action="/panel/devices/{{ r.d.id }}/rename" class="row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="grow">{{ t("devices.name") }}<input name="name" value="{{ r.d.name }}" maxlength="60" required></label>
+<button>{{ t("devices.rename") }}</button>
+</form>
+<form method="post" action="/panel/devices/{{ r.d.id }}/lost"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" data-confirm="{{ t('devices.lost_confirm') }}">{{ t("devices.lost") }}</button></form>
+<p class="muted">{{ t("devices.lost_note") }}</p>
+</details>
+{% endif %}
+{% endblock %}

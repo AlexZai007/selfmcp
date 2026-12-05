@@ -107,14 +107,28 @@ async def test_notes_manager_in_a_browser(settings: Settings) -> None:
                 await page.wait_for_url("**m=note_reverted")
                 assert (root / "A/a.md").exists() and (root / "B/loose.md").exists()
 
-                # ---- the graph: drawn by graph.js, a click opens the note
+                # ---- the graph: drawn by graph.js on a canvas; the file tree lists the
+                # same notes, a click opens one in the side panel, Open goes to its page
                 await page.goto(base + "/notes/graph")
                 await page.wait_for_selector("#graph[data-ready]")
-                assert len(await page.query_selector_all("#graph circle")) == 4
-                assert len(await page.query_selector_all("#graph line")) >= 2
+                assert await page.get_attribute("#graph", "data-ready") == "4"
+                assert int(await page.get_attribute("#graph", "data-links") or 0) >= 2
+                assert len(await page.query_selector_all("#graph-files a[data-path]")) == 4
+                await page.click('#graph-files a[data-path="A/b.md"]')
+                await page.wait_for_selector('#graph-peek-body[data-path="A/b.md"]')
                 await _shot(page, "graph")
-                await page.click('#graph a[href="/notes/view/A/b.md"] circle')
-                await page.wait_for_url("**/notes/view/A/b.md")
+                # a click on the dot itself selects it too (Escape closes the panel first)
+                await page.keyboard.press("Escape")
+                await page.wait_for_selector("#graph-peek", state="hidden")
+                await page.wait_for_timeout(500)  # the centring glide ends
+                xy = await page.evaluate(
+                    "(() => { const g = window.selfmcpGraph, n = g.nodes[g.byId['A/a.md']];"
+                    " return [n.x * g.k + g.tx, n.y * g.k + g.ty]; })()")
+                box = await page.query_selector("#graph")
+                await box.click(position={"x": xy[0], "y": xy[1]})
+                await page.wait_for_selector('#graph-peek-body[data-path="A/a.md"]')
+                await page.click('#graph-peek-body a[href="/notes/view/A/a.md"]')
+                await page.wait_for_url("**/notes/view/A/a.md")
 
                 # ---- a public link, opened by someone without a session
                 await page.goto(base + "/notes/item/A")

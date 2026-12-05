@@ -14,7 +14,8 @@ async def test_old_urls_redirect_and_nav_has_the_new_items(owner: Env) -> None:
     r = await owner.get("/panel/setup")
     assert r.status_code == 303 and r.headers["location"] == "/panel/mcp"
     home = (await owner.get("/panel/")).text
-    for href in ('href="/panel/mcp"', 'href="/panel/vault"', 'href="/panel/permissions"'):
+    for href in ('href="/panel/mcp"', 'href="/panel/vault"', 'href="/panel/devices"',
+                 'href="/panel/skills"', 'href="/panel/share"'):
         assert href in home, href
     assert 'href="/panel/connect"' not in home
     assert 'href="/panel/permissions"' in (await owner.get("/panel/advanced")).text

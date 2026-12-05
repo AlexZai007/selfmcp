@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
-<p><a href="/panel/advanced">{{ t("common.back") }}</a></p>
+<a class="back" href="/panel/advanced">{{ icon("chevron", "flip") }}{{ t("common.back") }}</a>
 <h1>{{ t("settings.heading") }}</h1>
 <section class="card">
 <h2>{{ t("settings.vault") }}</h2>

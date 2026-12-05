@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block main %}
 <section class="card">
 <p>{{ text }}</p>
-<p><a href="{{ back }}">{{ t("common.back") }}</a></p>
+<a class="back" href="{{ back }}">{{ icon("chevron", "flip") }}{{ t("common.back") }}</a>
 </section>
 {% endblock %}

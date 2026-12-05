@@ -60,13 +60,33 @@ HEADERS = {"Content-Security-Policy": CSP, "Cache-Control": "no-store",
            "Permissions-Policy": "publickey-credentials-get=(self), "
                                  "publickey-credentials-create=(self)"}
 HSTS = "max-age=31536000"
-NAV = ("home", "inbox", "mcp", "vault", "notes", "share", "activity", "devices",
-       "permissions", "updates", "backups", "advanced")
+# ADR 0099: a sidebar of eight places; everything about the server itself sits in
+# Settings (tabs), sharing in Sharing (tabs). Old screens keep their URLs.
+NAV = ("home", "inbox", "mcp", "vault", "notes", "skills", "sharing", "settings")
 NAV_PATHS = {"home": "/panel/", "inbox": "/panel/inbox", "mcp": "/panel/mcp",
-             "vault": "/panel/vault", "notes": "/notes/", "share": "/panel/share",
-             "activity": "/panel/activity", "devices": "/panel/devices",
-             "permissions": "/panel/permissions", "updates": "/panel/updates",
-             "backups": "/panel/backups", "advanced": "/panel/advanced"}
+             "vault": "/panel/vault", "notes": "/notes/", "skills": "/panel/skills",
+             "sharing": "/panel/share", "settings": "/panel/devices"}
+TABS = {
+    "settings": (("devices", "/panel/devices"), ("permissions", "/panel/permissions"),
+                 ("activity", "/panel/activity"), ("security", "/panel/advanced/security"),
+                 ("backups", "/panel/backups"), ("updates", "/panel/updates"),
+                 ("advanced", "/panel/advanced")),
+    "sharing": (("groups", "/panel/share"), ("public", "/notes/public")),
+}
+SECTION_NAV = {"share": "sharing", "activity": "settings", "devices": "settings",
+               "permissions": "settings", "updates": "settings", "backups": "settings",
+               "advanced": "settings", "security": "settings"}
+
+
+def nav_state(section: str, here: str) -> dict[str, Any]:
+    """Which sidebar item is current, and the tab row of its area (ADR 0099)."""
+    item = SECTION_NAV.get(section, section)
+    if here.startswith("/notes/public"):
+        item = "sharing"
+    tabs = TABS.get(item, ())
+    best = max((t for t in tabs if here == t[1] or here.startswith(t[1].rstrip("/") + "/")),
+               key=lambda t: len(t[1]), default=None)
+    return {"item": item, "tabs": tabs, "tab": best[0] if best else ""}
 
 
 def origin_of(url: str) -> str:
@@ -160,7 +180,8 @@ class Panel:
                                undefined=StrictUndefined, trim_blocks=True,
                                lstrip_blocks=True)
         self.env.globals.update(t=self.t, tn=self.tn, label=self.label, v=_value,
-                                dt=_time, nav=NAV, nav_paths=NAV_PATHS)
+                                dt=_time, nav=NAV, nav_paths=NAV_PATHS,
+                                nav_state=nav_state)
 
     # ---- strings (looked up per call so tests can swap the table)
     def t(self, key: str, /, **values: Any) -> str:
@@ -191,6 +212,7 @@ class Panel:
             "signed_in": rq.session is not None, "asset_v": self.asset_v,
             "flash": flash if flash and self.strings.has(f"flash.{flash}") else None,
             "failure_reason": problem,
+            "here": rq.request.url.path,
             "section": ctx.pop("section", ""), "push_key": self.d.push.public_key
             if self.d.push is not None else "",
         }
