@@ -75,6 +75,65 @@
     });
   }
 
+  function creationOptions(json) {
+    if (window.PublicKeyCredential && PublicKeyCredential.parseCreationOptionsFromJSON) {
+      return PublicKeyCredential.parseCreationOptionsFromJSON(json);
+    }
+    var o = Object.assign({}, json, { challenge: b64urlToBytes(json.challenge) });
+    o.user = Object.assign({}, json.user, { id: b64urlToBytes(json.user.id) });
+    o.excludeCredentials = (json.excludeCredentials || []).map(function (c) {
+      return Object.assign({}, c, { id: b64urlToBytes(c.id) });
+    });
+    return o;
+  }
+
+  function attestationJSON(cred) {
+    if (cred.toJSON) return cred.toJSON();
+    var r = cred.response;
+    return {
+      id: cred.id, rawId: bytesToB64url(cred.rawId), type: cred.type,
+      response: {
+        clientDataJSON: bytesToB64url(r.clientDataJSON),
+        attestationObject: bytesToB64url(r.attestationObject),
+        transports: r.getTransports ? r.getTransports() : []
+      },
+      clientExtensionResults: cred.getClientExtensionResults()
+    };
+  }
+
+  // ---- Security screen: create a passkey for this server (ADR 0095)
+  function passkeyCreate() {
+    var form = document.getElementById("passkey-create-form");
+    var button = document.getElementById("passkey-create-button");
+    if (!form || !button) return;
+    var error = document.getElementById("passkey-create-error");
+    button.addEventListener("click", function () {
+      if (!form.reportValidity()) return;
+      button.disabled = true;
+      error.hidden = true;
+      var options;
+      try {
+        options = creationOptions(JSON.parse(form.dataset.options));
+      } catch (e) {
+        options = null;
+      }
+      if (!options || !navigator.credentials || !navigator.credentials.create) {
+        error.textContent = form.dataset.failed;
+        error.hidden = false;
+        button.disabled = false;
+        return;
+      }
+      navigator.credentials.create({ publicKey: options }).then(function (cred) {
+        form.elements.credential.value = JSON.stringify(attestationJSON(cred));
+        form.submit();
+      }).catch(function () {
+        error.textContent = form.dataset.failed;
+        error.hidden = false;
+        button.disabled = false;
+      });
+    });
+  }
+
   // ---- "are you sure" on buttons that revoke something
   function confirms() {
     document.addEventListener("click", function (ev) {
@@ -148,6 +207,7 @@
 
   function init() {
     passkey();
+    passkeyCreate();
     confirms();
     push();
     copies();

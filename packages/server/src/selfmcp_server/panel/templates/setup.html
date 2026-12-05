@@ -8,7 +8,13 @@
 <p><b data-v>{{ inst.title }}</b> <span class="tag">{{ label("trust", inst.trust) }}</span> <span class="tag">{{ label("state", inst.state) }}</span>{% if publisher %} · {{ t("review.publisher_claimed") }} {{ v(publisher) }}{% endif %}</p>
 {% if error %}<p class="err" role="alert">{{ error }}</p>{% elif reported %}<p class="muted">{{ t("setup.reported") }}</p>{% endif %}
 {% if reported %}<div class="untrusted" data-v>{{ reported }}</div>{% endif %}
-{% if view == "start" %}
+{% if view == "idle" %}
+{% if why %}<p class="warn">{{ t("setup.not_running") }} {{ v(why) }}</p>{% else %}<p class="ok">{{ t("setup.nothing") }}</p>{% endif %}
+{% if install %}<form method="post" action="/panel/setup/{{ iid }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="install">
+<button class="primary">{{ t("setup.install_now") }}</button>
+</form>{% endif %}
+{% elif view == "start" %}
 <p>{{ t("setup.start_note") }}</p>
 <form method="post" action="/panel/setup/{{ iid }}">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="start">

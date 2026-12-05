@@ -58,6 +58,7 @@ class ConnectorInstanceProvider:
         self.base_url = base_url
         self._inst = inst
         self._conn = conn
+        self.sync_error: str | None = None  # the hub's last failed tool listing
 
     # ---- ConnectorToolProvider members
     @property
@@ -93,6 +94,22 @@ class ConnectorInstanceProvider:
         net = (self._conn.manifest_json or {}).get("network")
         mode = net.get("egress") if isinstance(net, Mapping) else None
         return mode if isinstance(mode, str) else ("none" if net is None else "unknown")
+
+    async def health(self) -> tuple[str, str | None]:
+        """(``UpstreamHealth.state``, reason) from the instance state (ADR 0095)."""
+        from selfmcp_server.connectors.states import NEEDS_OWNER
+
+        await self.refresh()
+        st = self._inst.state
+        if st in ("ready", "stopped", "running"):
+            if self.sync_error:  # set by the hub: its tools could not be listed
+                return "down", f"installed, {st}: listing its tools failed: {self.sync_error}"
+            return "ok", None
+        if st == "degraded":
+            return "degraded", self._inst.last_error
+        if st in NEEDS_OWNER:
+            return "disabled", f"installed, {st}: needs setup by the owner."
+        return "down", f"installed, {st}: {self._inst.last_error or 'not running'}"
 
     async def refresh(self) -> None:
         inst = await self.registry.instance(self._inst.id)

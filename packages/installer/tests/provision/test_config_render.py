@@ -204,3 +204,20 @@ def test_local_env_vaultd_is_opt_in_and_kept(tmp_path: Path) -> None:
     assert kept == switched  # a re-run never switches vaultd back to the shared role
     with pytest.raises(ValueError):
         write_local_env(state, vaultd_image="not an image!")
+
+
+def test_mem_limits_for_a_bigger_host(cfg_data: dict[str, Any]) -> None:
+    """ADR 0095: the owner raises container limits through the config, not by hand."""
+    env = render.parse_env(render.render_compose_env(make(cfg_data), {}))
+    assert not any(k.endswith("_MEM_LIMIT") for k in env)  # compose's 2 GB defaults
+    cfg = make(cfg_data, mem_limits={"app": 768, "worker": 384, "orchestrator": 256})
+    env = render.parse_env(render.render_compose_env(cfg, {}))
+    assert (env["SELFMCP_APP_MEM_LIMIT"], env["SELFMCP_WORKER_MEM_LIMIT"],
+            env["SELFMCP_ORCHESTRATOR_MEM_LIMIT"]) == ("768m", "384m", "256m")
+    for bad in ({"app": 64}, {"app": 99999}, {"postgres": 512}):
+        with pytest.raises(ValidationError):
+            make(cfg_data, mem_limits=bad)
+    compose = yaml.safe_load((BUNDLE / "compose.yaml").read_text())["services"]
+    assert compose["app"]["mem_limit"] == "${SELFMCP_APP_MEM_LIMIT:-350m}"
+    assert compose["worker"]["mem_limit"] == "${SELFMCP_WORKER_MEM_LIMIT:-300m}"
+    assert compose["orchestrator"]["mem_limit"] == "${SELFMCP_ORCHESTRATOR_MEM_LIMIT:-192m}"

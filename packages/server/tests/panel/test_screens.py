@@ -559,3 +559,62 @@ async def test_relay_toggle_for_a_built_in_service(full: Env) -> None:
 
 def test_password_constant_is_not_a_literal() -> None:
     assert PASSWORD.count("-") == 2
+
+
+# ---------------------------------------------------------------- ADR 0095
+
+async def test_setup_page_of_a_ready_service_has_no_dead_start_button(full: Env) -> None:
+    """The live 409: a ready instance offered "Start setup", which always refused."""
+    svc = full.seeded["svc"]  # type: ignore[attr-defined]
+    assert (await full.mod.registry.instance(svc.id)).state == "ready"
+    page = f"/panel/setup/{svc.id}"
+    text = (await full.get(page)).text
+    assert "Start setup" not in text and "nothing to set up" in text
+    r = await full.post(page, {"action": "start"})
+    assert r.status_code == 200 and "nothing to set up" in r.text
+    # without a connector runtime it says why it cannot run
+    reg = full.mod.registry
+    orch, reg.orchestrator = reg.orchestrator, None
+    try:
+        text = (await full.get(page)).text
+        assert "installed but cannot run" in text and "turned off on this server" in text
+    finally:
+        reg.orchestrator = orch
+
+
+async def test_setup_page_installs_a_package_added_while_packages_were_off(
+        full: Env) -> None:
+    """After the upgrade to the full profile: "Install now" installs it (retry_install)."""
+    reg = full.mod.registry
+    orch, reg.orchestrator = reg.orchestrator, None
+    try:
+        inst = await reg.install(S.manifest("qzpkg", source={"kind": "npm"}), origin=S.PASTE)
+    finally:
+        reg.orchestrator = orch
+    page = f"/panel/setup/{inst.id}"
+    text = (await full.get(page)).text
+    assert "never installed" in text and "Install now" in text
+    r = await full.post(page, {"action": "install"})
+    assert r.status_code == 303
+    conn = await reg.connector(inst.connector_id)
+    assert conn is not None and conn.artifact_digest is not None
+    text = (await full.get(page)).text
+    assert "Install now" not in text and "nothing to set up" in text
+
+
+async def test_package_paste_without_runtime_is_refused_in_the_panel(full: Env) -> None:
+    reg = full.mod.registry
+    orch, reg.orchestrator, reg.runtime_required = reg.orchestrator, None, True
+    try:
+        text = (await full.get("/panel/connect")).text
+        assert "Running MCP packages (npm, PyPI, Docker, git) is turned off" in text
+        r = await full.post("/panel/connect/paste", {"text": "npx -y @qzacme/other-mcp"})
+        assert r.status_code == 200
+        assert "packages are turned off on this server" in r.text
+        # a draft made before the runtime went away cannot be installed either
+        old = full.seeded["draft"]  # type: ignore[attr-defined]
+        assert old.outcome == "draft"
+        page = (await full.get(f"/panel/connect/review/{old.id}")).text
+        assert "turned off on this server, so this cannot be installed" in page
+    finally:
+        reg.orchestrator, reg.runtime_required = orch, False

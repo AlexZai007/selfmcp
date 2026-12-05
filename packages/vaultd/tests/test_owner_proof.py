@@ -84,7 +84,9 @@ def test_totp_is_set_with_the_password_or_a_pinned_factor_and_a_code_of_the_new_
     with pytest.raises(VaultInvalidParams):  # a typo in the secret must not lock the owner out
         app(unlocked, "totp_set", secret=first, code=code_of(second, clock), password=password)
     assert unlocked.factors.totp_secret is None
+    assert app(unlocked, "status")["totp"] is False
     set_totp(unlocked, first, password=password)
+    assert app(unlocked, "status")["totp"] is True  # the panel shows it (ADR 0095)
     ok = passkey.approve("totp.set", "totp", clock=clock)
     set_totp(unlocked, second, approval=ok.to_wire())  # replaced with a passkey approval
     with pytest.raises(ApprovalUsed):

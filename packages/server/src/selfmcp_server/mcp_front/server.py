@@ -394,12 +394,10 @@ class FrontServer:
         if listed is not None:
             skills, specs = listed  # "hide when not applicable" applied for this device
         health = []
-        upstreams = self._opt("upstreams")
-        if upstreams is not None:
-            try:
-                health = self._allowed_health(principal, list(await upstreams.health()))
-            except Exception:
-                log.exception("upstream health failed")
+        try:
+            health = await self._health(principal)
+        except Exception:
+            log.exception("upstream health failed")
         active = visible(principal, await catalog.active())
         # where local-only tools live, the same list search_tools and refusals use (§5.5)
         others = await self._other_devices(principal, device) if principal.is_owner else None
@@ -410,6 +408,30 @@ class FrontServer:
             catalog_version=await catalog.version(), skill_specs=specs, device=device,
             other_devices=others))
         return _ok(text, structured)
+
+    async def _health(self, principal: Principal) -> list[Any]:
+        """Gateway providers plus installed connector instances it does not serve (never
+        started, cannot run here, waiting for setup), with tool counts from the catalog,
+        so status, overview and search_tools tell the same story (ADR 0095)."""
+        health: list[Any] = []
+        upstreams = self._opt("upstreams")
+        if upstreams is not None:
+            health = list(await upstreams.health())
+        extra = getattr(self._opt("connectors"), "instance_health", None)
+        if extra is not None:
+            try:
+                health += list(await extra({h.upstream_id for h in health}))
+            except Exception:
+                log.exception("connector instance health failed")
+        counts: dict[str, int] = {}
+        try:
+            for e in await self.services.require("catalog").active():
+                counts[e.upstream_id] = counts.get(e.upstream_id, 0) + 1
+        except Exception:
+            counts = {}
+        health = [dataclasses.replace(h, tools=counts[h.upstream_id])
+                  if not h.tools and counts.get(h.upstream_id) else h for h in health]
+        return self._allowed_health(principal, health)
 
     @staticmethod
     def _allowed_health(principal: Principal, health: list[Any]) -> list[Any]:
@@ -472,6 +494,14 @@ class FrontServer:
         if not tools:
             hint = ("No tool matched. Try other words or the other language (RU/EN), or check "
                     "overview for connected services. If the service is missing, call connect.")
+            if upstream:  # a named service that is installed but not serving says why
+                want = str(upstream).strip().lower()
+                down = [h for h in await self._health(principal) if h.state != "ok"
+                        and want in (h.namespace.lower(), h.upstream_id.lower())]
+                if down:
+                    hint = (f"No tool matched: service '{down[0].namespace}' is {down[0].state}"
+                            + (f" - {down[0].last_error}" if down[0].last_error else ".")
+                            + " See status(upstream=...).")
             return _ok(hint, {"tools": [], "hint": hint})
         hint = "Call via call_tool(name, arguments)."
         if any(t["direct"] for t in tools):
@@ -572,15 +602,13 @@ class FrontServer:
                        else await dispatcher.job_status(job_id, principal))
             result: ToolResult = outcome.result
             return result
-        health = []
-        upstreams = self._opt("upstreams")
-        if upstreams is not None:
-            health = self._allowed_health(principal, list(await upstreams.health()))
+        health = await self._health(principal)
         wanted = str(args.get("upstream") or "").strip().lower()
         if wanted:
             health = [h for h in health if wanted in (h.namespace.lower(), h.upstream_id.lower())]
         lines = [f"Vault: {self._vault()}."]
-        lines += [f"- {h.namespace}: {h.state} ({h.tools} tools)" for h in health] or [
+        lines += [f"- {h.namespace}: {h.state} ({h.tools} tools)"
+                  + (f" - {h.last_error}" if h.last_error else "") for h in health] or [
             "No upstream services registered." if not wanted else f"No service '{wanted}'."]
         lines.append("Pass draft_id or job_id to check one draft or long-running job.")
         return _ok("\n".join(lines), {

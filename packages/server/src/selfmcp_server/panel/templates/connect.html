@@ -2,6 +2,7 @@
 {% block main %}
 <h1>{{ t("connect.heading") }}</h1>
 {% if not available %}<p class="warn">{{ t("connect.unavailable") }}</p>{% endif %}
+{% if no_runtime %}<p class="warn">{{ t("connect.no_runtime") }}</p>{% endif %}
 <section class="card">
 <h2>{{ t("connect.paste.heading") }}</h2>
 <p class="muted">{{ t("connect.paste.note") }}</p>

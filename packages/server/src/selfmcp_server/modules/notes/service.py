@@ -585,6 +585,41 @@ class NotesService:
                                      lambda: os.replace(d, s))
         return {"from": src_rel, "to": dst_rel, "note_commit": sha}
 
+    async def delete(self, ctx: CallContext, path: str) -> dict[str, Any]:
+        """Delete one note as one git commit, so ``notes_history`` shows it and
+        ``notes_revert`` brings it back (ADR 0095). Needs full write permission on the
+        path, like ``notes_move`` (an append-only folder never loses notes)."""
+        p = ctx.principal
+        self._check_principal(p, "notes:write")
+        perms = await self._ready()
+        shown = self._norm(path)
+        if not (self.root / self._canon(shown)).exists() \
+                and "." not in PurePosixPath(shown).name:
+            shown = self._norm(shown + ".md")
+        self._readable(perms, p, shown)
+        try:
+            self._need_write(perms, p, shown, "all")
+        except NotesError as exc:
+            if exc.code != "append_only":
+                raise
+            raise NotesError("append_only", f"'{shown}' is in an append-only folder: notes "
+                             "there cannot be deleted", exc.extra) from None
+        async with self.lock:
+            rel = self._canon(shown)
+            full = self._fs(rel)
+            if not full.is_file():
+                raise NotesError("not_found", f"note not found: {rel}")
+            before = full.read_bytes()
+            full.unlink()
+
+            def undo() -> None:
+                full.parent.mkdir(parents=True, exist_ok=True)
+                full.write_bytes(before)
+
+            sha = await self._commit([rel], ctx, f"notes_delete: {rel} ({_client(ctx)})",
+                                     undo)
+        return {"path": rel, "note_commit": sha, "deleted": sha is not None}
+
     async def history(self, principal: Principal, path: str, *,
                       limit: int = 20) -> dict[str, Any]:
         self._check_principal(principal, "notes:read")

@@ -201,7 +201,8 @@ def build_overview(inp: OverviewInput) -> tuple[str, dict[str, Any]]:
     bad = [h for h in inp.health if h.state != "ok"]
     if bad:
         sections.append("Service problems:\n" + "\n".join(
-            f"- {h.namespace}: {h.state}" for h in bad))
+            f"- {h.namespace}: {h.state}" + (f" ({h.last_error[:200]})" if h.last_error
+                                              else "") for h in bad))
     sections.append("Drafts and long jobs: sending creates a draft the owner confirms; check "
                     "status(draft_id=...) or status(job_id=...) before saying anything was "
                     "sent or finished.")
@@ -226,7 +227,8 @@ def build_overview(inp: OverviewInput) -> tuple[str, dict[str, Any]]:
                     **({"applies": skill_notes[n]} if skill_notes.get(n) else {})}
                    for n, t in inp.skills],
         "vault": inp.vault,
-        "health": [{"service": h.namespace, "state": h.state, "tools": h.tools}
+        "health": [{"service": h.namespace, "state": h.state, "tools": h.tools,
+                    **({"last_error": h.last_error} if h.last_error else {})}
                    for h in inp.health],
         "services_without_summary": inp.no_summary,
         "catalog_version": inp.catalog_version,

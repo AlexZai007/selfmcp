@@ -25,8 +25,10 @@ from selfmcp_core.contracts.connectors import (
     QuotaExceeded,
     is_reserved_tool,
 )
+from selfmcp_core.contracts.dispatch import UpstreamHealth
 from selfmcp_core.contracts.types import InputChannel
 from selfmcp_server.connectors.elicitation import setup_url
+from selfmcp_server.connectors.registry import NEVER_INSTALLED_TEXT, NO_RUNTIME_TEXT
 from selfmcp_server.connectors.states import NEEDS_OWNER, SERVING
 
 if TYPE_CHECKING:
@@ -43,6 +45,7 @@ _OUTCOME_TEXT = {
                     "add it by hand."),
     "rejected": ("refused", "This input was refused (for example a shell command or a "
                  "privileged container option)."),
+    "no_runtime": ("unsupported", NO_RUNTIME_TEXT),
 }
 
 
@@ -83,10 +86,12 @@ class ConnectorFront:
             d = made[0]
             detected = _str(d.inference.get("detected_as"))
             more = f" ({len(made)} drafts)" if len(made) > 1 else ""
+            # the panel's review screen (owner session + passkey or code to install)
+            link = f"{self.mod.base_url.rstrip('/')}/panel/connect/review/{d.id}"
             return ConnectOutcome(
                 "review", f"A connector draft{more} is waiting for the owner's review "
-                f"(draft {d.id}). The owner reviews it with `selfmcp connector review "
-                f"{d.id}`.", link=None, detected=detected)
+                f"(draft {d.id}). The owner opens the link below (panel -> Connect) and "
+                "approves it there.", link=link, detected=detected)
         first = drafts[0] if drafts else None
         detected_as = _str(first.inference.get("detected_as")) if first else None
         kind, msg = _DETECTED_TEXT.get(detected_as or "") or _OUTCOME_TEXT.get(
@@ -96,20 +101,75 @@ class ConnectorFront:
     async def _existing(self, text: str) -> ConnectOutcome | None:
         if not _NAME.match(text):
             return None
-        for inst in await self.mod.registry.instances():
+        reg = self.mod.registry
+        for inst in await reg.instances():
             if inst.state == "removed" or text not in (inst.ns, inst.connector_id, inst.id):
                 continue
+            conn = await reg.connector(inst.connector_id)
+            why = self.not_running(inst, conn)
+            if why is not None:
+                # installed, but it never ran and cannot run here (ADR 0095): never
+                # "already connected" for a service whose tools nobody can call
+                link = setup_url(self.mod.base_url, inst.id) if conn is not None and \
+                    reg.never_installed(conn) else None
+                return ConnectOutcome("unsupported", f"'{inst.ns}' is installed but not "
+                                      f"running: {why}", service=inst.ns, link=link)
             if inst.state in SERVING:
                 return ConnectOutcome("connected", f"'{inst.ns}' is already connected. Use "
                                       f"search_tools(query=..., upstream=\"{inst.ns}\") to "
                                       "find its tools.", service=inst.ns)
             if inst.state in NEEDS_OWNER:
-                return ConnectOutcome("setup", f"'{inst.ns}' needs setup by the owner.",
+                return ConnectOutcome("setup", f"'{inst.ns}' is installed but not running: "
+                                      "it needs setup by the owner.",
                                       link=setup_url(self.mod.base_url, inst.id),
                                       service=inst.ns)
-            return ConnectOutcome("connected", f"'{inst.ns}' is installed but not available "
-                                  f"right now ({inst.state}).", service=inst.ns)
+            err = f" Last problem: {inst.last_error}" if inst.last_error else ""
+            link = setup_url(self.mod.base_url, inst.id) if inst.state in (
+                "error", "auth_required") else None
+            return ConnectOutcome("unsupported", f"'{inst.ns}' is installed but not "
+                                  f"available right now ({inst.state}).{err}", link=link,
+                                  service=inst.ns)
         return None
+
+    def not_running(self, inst: Any, conn: Any) -> str | None:
+        """Why an installed instance cannot serve tools on this server, or None."""
+        if conn is None:
+            return "its connector record is missing."
+        if not self.mod.registry.can_run(conn.source_kind):
+            return NO_RUNTIME_TEXT
+        if self.mod.registry.never_installed(conn):
+            return NEVER_INSTALLED_TEXT.replace("<id>", inst.id)
+        hub = self.mod.hub
+        err = hub.sync_errors.get(inst.id) if hub is not None else None
+        if err and inst.state in SERVING:
+            return f"listing its tools failed: {err}"
+        if hub is not None and inst.state in SERVING and hub.started \
+                and inst.id not in hub.built_ids():
+            return "the server could not build its transport (see the server log)."
+        return None
+
+    async def instance_health(self, present: set[str]) -> list[UpstreamHealth]:
+        """Connector instances the gateway does not serve (no provider): never started,
+        cannot run here, or waiting for the owner. ``present``: ids already listed."""
+        out: list[UpstreamHealth] = []
+        reg = self.mod.registry
+        for inst in await reg.instances():
+            if inst.state == "removed" or inst.id in present:
+                continue
+            conn = await reg.connector(inst.connector_id)
+            why = self.not_running(inst, conn)
+            if why is None and inst.state in NEEDS_OWNER:
+                why = "needs setup by the owner."
+            elif why is None and inst.state not in SERVING:
+                why = inst.last_error or f"state {inst.state}."
+            state = "disabled" if inst.state in NEEDS_OWNER else "down"
+            if why is None:
+                state, why = "ok", None
+            out.append(UpstreamHealth(inst.id, inst.ns, "connector",
+                                      state,  # type: ignore[arg-type]
+                                      last_error=f"installed, {inst.state}: {why}"
+                                      if why else None))
+        return out
 
     # ---- ColdStartHintSource
     async def cold_start_hints(self) -> Sequence[ColdStartHint]:

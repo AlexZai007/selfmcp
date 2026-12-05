@@ -14,6 +14,17 @@ from selfmcp_server.panel.deps import ActivityRow, ActivityStats, CatalogItem, C
 OK_STATUSES = ("ok", "pending_confirmation", "running")
 
 
+def owner_totp_secret(svc: Any) -> Any:
+    """The owner's sign-in authenticator secret (server-key encrypted in ``auth``), for the
+    Security screen's one-time copy into vaultd (ADR 0095). Never rendered or logged."""
+
+    async def get() -> str | None:
+        owner = await svc.store.get_owner()
+        return svc.owner.totp_secret(owner) if owner is not None else None
+
+    return get
+
+
 class AuthOwnerLogin:
     """Owner password + TOTP through the auth service (same limits as the consent page)."""
 

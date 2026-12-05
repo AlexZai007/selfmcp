@@ -160,6 +160,28 @@ async def test_edit_creates_commit_and_history_revert(viewer: Viewer) -> None:
     assert (v.root / "Notes" / "a.md").read_text(encoding="utf-8") == "one\n"
 
 
+async def test_delete_button_commits_and_revert_restores(viewer: Viewer) -> None:
+    """ADR 0095: the viewer's Delete is one commit; reverting it brings the note back."""
+    v = viewer
+    await _seed(v, "Notes/del.md", "bye\n")
+    page = await v.client.get("/notes/view/Notes/del.md")
+    assert 'action="/notes/delete/Notes/del.md"' in page.text
+    r = await v.post("/notes/delete/Notes/del.md", {}, csrf="0" * 64)
+    assert r.status_code == 403 and (v.root / "Notes" / "del.md").exists()
+    r = await v.post("/notes/delete/Notes/del.md", {})
+    assert not (v.root / "Notes" / "del.md").exists()
+    log = await v.service.git.log("Notes/del.md", 5)
+    assert log[0].message == "panel delete: Notes/del.md"
+    assert r.status_code == 303 and r.headers["location"] == \
+        f"/notes/commit/{log[0].sha}?m=note_deleted"
+    assert 'action="/notes/revert/' in (await v.client.get(r.headers["location"])).text
+    r = await v.post(f"/notes/revert/{log[0].sha}", {})
+    assert r.status_code == 303
+    assert (v.root / "Notes" / "del.md").read_text(encoding="utf-8") == "bye\n"
+    r = await v.post("/notes/delete/Notes/none.md", {})
+    assert r.status_code == 404
+
+
 async def test_create_and_csrf_origin_checks(viewer: Viewer) -> None:
     v = viewer
     r = await v.post("/notes/new", {"path": "Inbox/new", "content": "hello"})

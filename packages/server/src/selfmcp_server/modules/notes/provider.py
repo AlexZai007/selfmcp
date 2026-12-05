@@ -74,6 +74,12 @@ TOOLS: list[ToolDef] = [
         input_schema=_obj({"from": _PATH, "to": _PATH}, ["from", "to"]),
         effect="write", annotations={"readOnlyHint": False, "destructiveHint": False}),
     ToolDef(
+        name="notes_delete",
+        description="Delete a note (one git commit). It can be brought back: notes_history "
+                    "on the path shows the delete commit, notes_revert(sha) restores it.",
+        input_schema=_obj({"path": _PATH}, ["path"]),
+        effect="write", annotations={"readOnlyHint": False, "destructiveHint": True}),
+    ToolDef(
         name="notes_history",
         description="Git history of a note or folder: commit ids, times, authors.",
         input_schema=_obj({
@@ -103,7 +109,7 @@ class NotesProvider:
             "notes_search": self._search, "notes_read": self._read,
             "notes_write": self._write, "notes_list": self._list,
             "notes_move": self._move, "notes_history": self._history,
-            "notes_revert": self._revert,
+            "notes_revert": self._revert, "notes_delete": self._delete,
         }
 
     async def list_tools(self) -> list[ToolDef]:
@@ -147,6 +153,9 @@ class NotesProvider:
 
     async def _move(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         return await self.service.move(ctx, _str(a, "from"), _str(a, "to"))
+
+    async def _delete(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
+        return await self.service.delete(ctx, _str(a, "path"))
 
     async def _history(self, a: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         return await self.service.history(ctx.principal, _str(a, "path"),
@@ -221,6 +230,9 @@ def _render(name: str, d: dict[str, Any]) -> str:
         return f"Saved {d['path']} (commit {d['note_commit'][:12]})."
     if name == "notes_move":
         return f"Moved {d['from']} -> {d['to']} (commit {d['note_commit'][:12]})."
+    if name == "notes_delete":
+        return (f"Deleted {d['path']} (commit {d['note_commit'][:12]}; notes_revert with "
+                "this commit brings it back).")
     if name == "notes_revert":
         if not d["changed"]:
             return "Nothing to revert: the content is already as before that commit."

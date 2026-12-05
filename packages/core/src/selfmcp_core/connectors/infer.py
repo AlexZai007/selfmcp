@@ -758,6 +758,12 @@ def _bare(ctx: _Ctx, word: str, name: str | None) -> Inference:
         ident = word.rsplit("@", 1)[0] if word.count("@") > 1 else word
         if T.NPM_NAME.match(ident):
             return _package(ctx, "npm", word, [], {}, name, [])
+    for m in ctx.catalog.curated:  # a curated catalog id ("time"): the reviewed entry
+        si = _source_ident(m)
+        if m.id == word and si and si[0] in ("npm", "pypi"):
+            known = _from_known(ctx, si[0], si[1], name, {}, {}, ())  # type: ignore[arg-type]
+            if known is not None:
+                return known
     for kind in ("npm", "pypi"):
         known = _from_known(ctx, kind, word, name, {}, {}, ())  # type: ignore[arg-type]
         if known is not None:

@@ -359,7 +359,8 @@ class FakeVault:
             last_activity=s.last_activity, relock_at=relock_at,
             relock_after_s=s.relock_after_s, max_unlock_s=s.max_unlock_s,
             locked_reason=None if state == "unlocked" else s.locked_reason,
-            passkeys=len(s.passkeys), prf_passkeys=len(s.prf))
+            passkeys=len(s.passkeys), prf_passkeys=len(s.prf),
+            totp=s.totp_secret is not None)
 
     def _item(self, item: str) -> _Item:
         it = self.state.items.get(item)

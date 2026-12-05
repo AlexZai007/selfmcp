@@ -121,6 +121,7 @@ class ConnectorHub:
         self._providers: dict[str, ConnectorInstanceProvider] = {}
         self._built: dict[str, str] = {}  # instance id -> config/manifest the provider has
         self._gone: set[str] = set()  # removed instances whose provider was dropped
+        self.sync_errors: dict[str, str] = {}  # last failed tool listing per instance
         self._seen: dict[str, tuple[str, str, str | None]] = {}
         self._task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
@@ -130,6 +131,14 @@ class ConnectorHub:
 
     def providers(self) -> list[ToolProvider]:
         return list(self._providers.values())
+
+    @property
+    def started(self) -> bool:
+        """The reconcile loop runs in this process (the app, not a CLI run)."""
+        return self._task is not None
+
+    def built_ids(self) -> set[str]:
+        return set(self._providers)
 
     def _transport(self, inst: InstanceRecord, conn: ConnectorRecord) -> ToolProvider | None:
         if conn.source_kind == "remote":
@@ -164,6 +173,10 @@ class ConnectorHub:
                         self._gone.add(inst.id)
                         continue
                 live.add(inst.id)
+                if self.registry.never_installed(conn):  # nothing to start (ADR 0095)
+                    if inst.id in self._providers:
+                        self._drop(inst.id)
+                    continue
                 built = json.dumps([conn.manifest_hash, inst.config], sort_keys=True,
                                    default=str)
                 if inst.id not in self._providers or self._built.get(inst.id) != built:
@@ -202,8 +215,15 @@ class ConnectorHub:
             return
         try:
             await self.sync(iid)
+            self.sync_errors.pop(iid, None)
+            if iid in self._providers:
+                self._providers[iid].sync_error = None
         except Exception as exc:
             self._seen.pop(iid, None)  # try again on the next pass
+            # status/connect say why it lists no tools (ADR 0095); scrubbed upstream
+            self.sync_errors[iid] = f"{type(exc).__name__}: {exc}"[:300]
+            if iid in self._providers:
+                self._providers[iid].sync_error = self.sync_errors[iid]
             log.warning("connector catalog sync failed", extra={"fields": {
                 "upstream": iid, "error_code": type(exc).__name__}})
 

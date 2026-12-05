@@ -14,7 +14,8 @@ Interface:
   notices; `catalog.hold` -> release, bulk effects, ADR 0059), Connect -> Review (paste
   box, curated catalog, review), Setup, Notes link, Share (M7 spaces and guest links over
   `routes.share.SpacesAdmin`, token shown once, ADR 0089), Activity, Devices ("Move to the
-  server", ADR 0085), Updates, Backups (M6), Advanced. Sign-in `/panel/login` = password +
+  server", ADR 0085), Updates, Backups (M6), Advanced (Security: passkeys and codes for
+  vault actions, ADR 0095). Sign-in `/panel/login` = password +
   authenticator code; passkey sign-in is `/i/login`, same session cookie.
 - `core.Panel`: session lookup, CSRF + `Origin` + `Sec-Fetch-Site` on every POST, strict
   CSP, and `confirm(rq, action, target, run=...)`: the action is parked behind an

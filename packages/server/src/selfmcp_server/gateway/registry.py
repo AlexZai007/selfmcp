@@ -138,7 +138,15 @@ class GatewayRegistry:
             out.append(UpstreamHealth(r.id, r.namespace, "remote", state,  # type: ignore[arg-type]
                                       tools=r.tool_count, last_error=r.last_error))
         for c in self._connectors():
-            out.append(UpstreamHealth(c.id, c.namespace, c.kind, "ok"))
+            state, err = "ok", None
+            fn = getattr(c, "health", None)
+            if fn is not None:  # connector instances report their lifecycle state
+                try:
+                    state, err = await fn()
+                except Exception as exc:
+                    state, err = "down", type(exc).__name__
+            out.append(UpstreamHealth(c.id, c.namespace, c.kind, state,  # type: ignore[arg-type]
+                                      last_error=err))
         return out
 
     # ---- loading and sync

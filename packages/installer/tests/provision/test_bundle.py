@@ -12,6 +12,10 @@ SERVICES = COMPOSE["services"]
 
 
 def _mb(value: str) -> int:
+    # a limit the installer may raise reads ``${SELFMCP_X_MEM_LIMIT:-350m}``: the default
+    # is the 2 GB budget (ADR 0095)
+    d = re.fullmatch(r"\$\{SELFMCP_[A-Z]+_MEM_LIMIT:-([^}]+)\}", value)
+    value = d.group(1) if d else value
     m = re.fullmatch(r"(\d+)([mg])", value)
     assert m, value
     return int(m.group(1)) * (1024 if m.group(2) == "g" else 1)

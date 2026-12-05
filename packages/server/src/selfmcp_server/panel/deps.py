@@ -145,3 +145,8 @@ class PanelDeps:
     # the upstream registry (``contracts.tools.UpstreamRegistry``): a catalog row's provider
     # kind, trust and egress, read the same way the guest front reads them (ADR 0089 #4)
     upstreams: Any = None
+    # ADR 0095: the Security screen. ``auth.passkeys.Passkeys`` (registration, list,
+    # rename, revoke) and an async callable giving the owner's sign-in authenticator
+    # secret, which the owner may copy into vaultd for vault actions (``totp_set``)
+    passkeys: Any = None
+    owner_totp: Any = None

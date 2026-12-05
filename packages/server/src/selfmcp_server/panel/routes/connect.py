@@ -9,6 +9,7 @@ from fastapi.responses import Response
 
 from selfmcp_core.contracts.approvals import ApprovalToken
 from selfmcp_core.contracts.connectors import ConnectorError
+from selfmcp_server.connectors.registry import NoRuntime
 from selfmcp_server.panel.core import Panel, Rq
 
 BACK = "/panel/connect"
@@ -43,6 +44,8 @@ def add(p: Panel) -> None:
                       title_key="connect.title", installed=installed, drafts=drafts,
                       catalog=catalog, results=results, error=error,
                       available=mod is not None and mod.review is not None,
+                      no_runtime=mod is not None and mod.registry.runtime_required
+                      and not mod.registry.runtime_available,
                       max_chars=p.d.settings.max_paste_chars)
 
     @p.get("/panel/connect")
@@ -110,6 +113,10 @@ def add(p: Panel) -> None:
         if isinstance(conf, dict):
             conf = ", ".join(f"{k}: {v}" for k, v in sorted(conf.items()))
         hints = d.inference.get("review_probes") or []
+        if d.outcome == "draft" and not review_backend().runnable(d.inference):
+            import dataclasses
+
+            d = dataclasses.replace(d, outcome="no_runtime")  # shown, never stored
         return p.page(rq, "review.html", section="connect", title_key="review.title", d=d,
                       s=s, confidence=conf, publisher=publisher(d),
                       can_check=bool(hints) and not d.probes
@@ -142,6 +149,8 @@ def add(p: Panel) -> None:
         async def run(_token: ApprovalToken) -> str:
             try:
                 inst = await review.approve(d.id, namespace=ns, choices=choices)
+            except NoRuntime:
+                return f"/panel/connect/review/{d.id}?m=no_runtime"
             except ConnectorError:
                 return f"/panel/connect/review/{d.id}?m=install_failed"
             if inst.state in NEEDS_SETUP:
@@ -188,6 +197,8 @@ def add(p: Panel) -> None:
         async def run(_token: ApprovalToken) -> str:
             try:
                 inst = await mod.registry.add_instance(cid, namespace=ns)
+            except NoRuntime:
+                return BACK + "?m=no_runtime"
             except ConnectorError:
                 return BACK + "?m=install_failed"
             if inst.state in NEEDS_SETUP:

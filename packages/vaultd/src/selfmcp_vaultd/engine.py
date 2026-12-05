@@ -238,7 +238,8 @@ class Engine:
             "relock_after_s": m.relock_after_s, "max_unlock_s": m.max_unlock_s,
             "locked_reason": None if state == "unlocked" else m.locked_reason,
             "passkeys": len(self.factors.passkeys),
-            "prf_passkeys": sum(1 for p in self.factors.passkeys.values() if p.prf_wrapped_vk)}
+            "prf_passkeys": sum(1 for p in self.factors.passkeys.values() if p.prf_wrapped_vk),
+            "totp": self.factors.totp_secret is not None}
 
     def _set_unlocked(self, vk: bytes) -> None:
         if self._vk is not None:

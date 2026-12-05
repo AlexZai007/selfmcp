@@ -337,6 +337,10 @@ class RunnerOrchestrator:
 
         files = self.lock_files(manifest) if self.lock_files is not None else None
         body = install_spec(manifest, self.sources, files)
+        if body.get("kind") in ("npm", "pypi") and not body.get("version"):
+            raise RunnerError("the package has no pinned version; paste it again with one "
+                              "(`npx name@1.2.3` or `uvx name==1.2.3`) or pick it from the "
+                              "catalog")
         if body.get("build") == "dockerfile":
             # built only by `selfmcp connector build` after the owner approved the
             # Dockerfile (connector.build); the install picks up that image by its pin

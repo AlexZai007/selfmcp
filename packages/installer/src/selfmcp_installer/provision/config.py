@@ -39,6 +39,12 @@ RESERVED_APP_ENV = frozenset({
     "SELFMCP_HOST", "SELFMCP_PORT", "SELFMCP_DATA_DIR",
 })
 
+# Container memory limits the owner may raise on a bigger host (ADR 0095). The defaults in
+# compose.yaml fit the 2 GB budget (ARCH §1.2); keys -> ``SELFMCP_<KEY>_MEM_LIMIT``.
+MemService = Literal["app", "worker", "orchestrator"]
+MEM_LIMIT_RANGE: dict[str, tuple[int, int]] = {
+    "app": (256, 4096), "worker": (192, 4096), "orchestrator": (128, 1024)}
+
 DEFAULT_IMAGES: dict[ImageName, str] = {
     "app": "selfmcp-app:dev",
     "postgres": "pgvector/pgvector:0.8.1-pg16",
@@ -172,6 +178,8 @@ class ProvisionConfig(BaseModel):
     # Release feed the updater reads (ADR 0076; https in prod). Empty = no feed yet (B8):
     # the updater runs, reports "unreachable" and applies nothing.
     updater_feed: str = ""
+    # MB per service (app, worker, orchestrator); empty = compose.yaml's 2 GB defaults
+    mem_limits: dict[MemService, int] = Field(default_factory=dict)
     healthz_timeout: float = Field(180.0, gt=0, le=1800)
 
     @field_validator("host")
@@ -312,6 +320,15 @@ class ProvisionConfig(BaseModel):
                 raise ValueError(f"app_env may not set {key}; the provisioner owns it")
             if "\n" in value or "\r" in value or "\x00" in value:
                 raise ValueError(f"app_env value for {key} must be a single line")
+        return v
+
+    @field_validator("mem_limits")
+    @classmethod
+    def _mem_limits(cls, v: dict[MemService, int]) -> dict[MemService, int]:
+        for name, mb in v.items():
+            lo, hi = MEM_LIMIT_RANGE[name]
+            if not lo <= mb <= hi:
+                raise ValueError(f"mem_limits.{name} must be {lo}-{hi} MB")
         return v
 
     @field_validator("overlay")

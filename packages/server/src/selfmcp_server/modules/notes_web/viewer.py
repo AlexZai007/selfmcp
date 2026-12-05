@@ -166,6 +166,22 @@ class NotesViewer:
                                    error=exc.code, status=400)
             return p.go(f"/notes/view/{quote(note.path, safe='/')}", "note_created")
 
+        @p.post("/notes/delete/{path:path}")
+        async def delete(rq: Rq) -> Response:
+            svc = self._svc(rq)
+            if isinstance(svc, Response):
+                return svc
+            path = rq.path("path")
+            try:
+                sha = await svc.delete(path)
+            except OwnerOpError as exc:
+                return self.error(rq, exc.code, 404 if exc.code == "not_found" else 400)
+            if sha:  # the delete commit's page: its Revert button brings the note back
+                return p.go(f"/notes/commit/{sha}", "note_deleted")
+            folder = path.rsplit("/", 1)[0] if "/" in path else ""
+            return p.go(f"/notes/tree/{quote(folder, safe='/')}" if folder else "/notes/",
+                        "note_unchanged")
+
         @p.get("/notes/history/{path:path}")
         async def history(rq: Rq) -> Response:
             svc = self._svc(rq)

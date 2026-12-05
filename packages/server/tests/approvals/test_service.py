@@ -254,6 +254,43 @@ def test_vault_actions_are_passkey_only_until_vaultd_has_the_totp_secret(
     assert "totp" in h.call(svc.challenge, "vault.totp", "it_1").methods
 
 
+def test_codes_for_vault_actions_follow_vaultd_status(make_harness: Any) -> None:
+    """ADR 0095: once vaultd holds the TOTP secret (Security screen, ``totp_set``) its
+    actions offer a typed code without any setting; passkey-only app actions are not
+    touched (the panel's ``require_passkey`` filters those)."""
+    h = make_harness()
+    h.enroll()
+    svc = h.mod.service
+
+    class Status:
+        def __init__(self, totp: bool) -> None:
+            self.totp = totp
+
+    class Vault:
+        totp = False
+
+        async def status(self) -> Any:
+            return Status(self.totp)
+
+        async def approval_challenge(self, action: str, target: Any) -> Any:
+            return b"n" * 32, None
+
+    vault = Vault()
+    svc._vault = lambda: vault
+    assert h.call(svc.challenge, "vault.reveal", ApprovalTarget("it_1", "pw")).methods \
+        == ("passkey",)
+    vault.totp = True
+    assert h.call(svc.challenge, "vault.reveal", ApprovalTarget("it_1", "pw")).methods \
+        == ("passkey", "totp")
+
+    class Broken(Vault):
+        async def status(self) -> Any:
+            raise OSError("vaultd down")
+
+    svc._vault = lambda: Broken()
+    assert h.call(svc.challenge, "vault.totp", "it_1").methods == ("passkey",)
+
+
 def test_vault_actions_carry_the_proof_and_are_not_consumed_by_the_app(h: Any) -> None:
     key = h.enroll()
     svc = h.mod.service

@@ -17,5 +17,6 @@ State: `build/realvps/` (git-ignored): installer home, image archives, `results/
 phrase and the static token).
 
 How to test: `make realvps-e2e` (builds `linux/amd64` images; `REALVPS_PLATFORM` for arm
-servers). Re-runs are idempotent and do not issue new certificates (`hostname.json`).
+servers). `REALVPS_CONNECTORS=1` adds the full profile (ADR 0095): runner and egress
+images, orchestrator, runner firewall, bigger-host memory limits (`FULL_MEM_LIMITS`). Re-runs are idempotent and do not issue new certificates (`hostname.json`).
 Without the env vars everything here is skipped.

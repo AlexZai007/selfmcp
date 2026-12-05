@@ -57,7 +57,8 @@ HEADERS = {"Content-Security-Policy": CSP, "Cache-Control": "no-store",
            # posts and the S15 origin check would refuse the owner
            "Referrer-Policy": "same-origin",
            "X-Content-Type-Options": "nosniff",
-           "Permissions-Policy": "publickey-credentials-get=(self)"}
+           "Permissions-Policy": "publickey-credentials-get=(self), "
+                                 "publickey-credentials-create=(self)"}
 HSTS = "max-age=31536000"
 NAV = ("home", "inbox", "connect", "setup", "notes", "share", "activity", "devices",
        "updates", "backups", "advanced")

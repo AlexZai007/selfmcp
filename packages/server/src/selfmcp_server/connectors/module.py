@@ -88,7 +88,21 @@ def real_derive_trust(release_file: Path | None) -> DeriveTrust:
     return fn
 
 
-def real_infer(local_only_dir: Path | None = None) -> Infer:
+def _curated_manifests(root: Path | None) -> list[Any]:
+    """The shipped catalog's manifests, so a pasted ``uvx mcp-server-time`` or the bare
+    catalog id ``time`` resolves to the reviewed, pinned entry (ADR 0095: the panel's
+    catalog buttons paste the id, and it matched nothing)."""
+    from selfmcp_server.catalog.curated import FileCuratedCatalog
+
+    try:
+        cat = FileCuratedCatalog(root)
+    except Exception:  # no catalog shipped: pastes infer from scratch
+        log.warning("curated catalog not loadable", exc_info=True)
+        return []
+    return [cat.manifest(cid) for cid in cat.ids()]
+
+
+def real_infer(local_only_dir: Path | None = None, curated_root: Path | None = None) -> Infer:
     """``infer`` with the local-only catalog data (``catalog/local-only``, ADR 0085), so a
     pasted browser or desktop MCP is a device capability here too. ``placement="server"``
     is the owner's "move to the server" from the Devices screen."""
@@ -106,7 +120,10 @@ def real_infer(local_only_dir: Path | None = None) -> Infer:
 
                 folder = default_root() / "local-only"
             manifests, signals = load_local_only(folder)
-            cache.append(InferCatalog(local_only=manifests, signals=signals))
+            root = curated_root if curated_root is not None else (
+                folder.parent if folder is not None else None)
+            cache.append(InferCatalog(curated=_curated_manifests(root),
+                                      local_only=manifests, signals=signals))
         return cache[0]
 
     def run(text: str, channel: InputChannel, /, *,
@@ -186,6 +203,7 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
                  runner_api: Any = None, bridge_client: BridgeAPI | None = None,
                  artifacts_file: Path | None = None, sources_dir: Path | None = None,
                  hub_interval_s: float = 3.0, vault: Any = None,
+                 runtime_required: bool = False,
                  ) -> ConnectorModule:
     """``vault``: a ``contracts.vault.VaultClient``. With it connector secrets live in
     vaultd (``VaultdSecretStore``); without it in the M2a file store."""
@@ -239,7 +257,8 @@ def build_module(*, store: ConnectorStore, event_store: EventStore, cipher: Ciph
         bridge_events = bridge_events or runner
     registry = ConnectorService(store, derive_trust=derive_trust, orchestrator=orchestrator,
                                 secret_sink=secret_store, service_budget_mb=service_budget_mb,
-                                server_hosts=server_hosts)
+                                server_hosts=server_hosts,
+                                runtime_required=runtime_required)
     holder["r"] = registry
     setup = SetupDriver(registry, orchestrator, secret_store, scrubber,
                         server_hosts=server_hosts, clock=clock)

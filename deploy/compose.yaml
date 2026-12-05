@@ -97,7 +97,8 @@ services:
       timeout: 3s
       retries: 30
       start_period: 60s
-    mem_limit: 350m
+    # the installer raises it on a bigger host (mem_limits, ADR 0095)
+    mem_limit: ${SELFMCP_APP_MEM_LIMIT:-350m}
     networks: [core, edge]
 
   worker:
@@ -106,7 +107,7 @@ services:
     depends_on:
       app: {condition: service_healthy}
     healthcheck: {disable: true}
-    mem_limit: 300m
+    mem_limit: ${SELFMCP_WORKER_MEM_LIMIT:-300m}
     networks: [core, edge]
 
   caddy:
@@ -178,7 +179,7 @@ services:
       timeout: 3s
       retries: 30
     # idle ~72 MiB; a local-source install holds the tarball base64 + decoded (ADR 0032)
-    mem_limit: 192m
+    mem_limit: ${SELFMCP_ORCHESTRATOR_MEM_LIMIT:-192m}
     networks: [core]
 
   # vaultd is an overlay (ADR 0049 #7); the installer deploys it by default (ADR 0064,

@@ -466,8 +466,8 @@ def under_prefix(path: str, prefix: str) -> bool:
 
 GUEST_TOOLS: frozenset[str] = frozenset({
     "space_overview",
-    "notes_search", "notes_read", "notes_write", "notes_list", "notes_history",
-    "files_list", "files_get", "files_upload",
+    "notes_search", "notes_read", "notes_write", "notes_delete", "notes_list",
+    "notes_history", "files_list", "files_get", "files_upload",
     "thread_read", "thread_post",
     "search_tools", "get_tool", "call_tool",
     "status",  # only the guest's own draft/job ids, no service health (G14)

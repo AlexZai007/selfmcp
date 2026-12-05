@@ -112,6 +112,8 @@ def render_compose_env(cfg: ProvisionConfig, existing: dict[str, str], *,
         })
         if "runner_node" in cfg.images:
             values["SELFMCP_RUNNER_NODE_IMAGE"] = cfg.images["runner_node"].ref
+    for name, mb in sorted(cfg.mem_limits.items()):  # ADR 0095: a bigger host
+        values[f"SELFMCP_{name.upper()}_MEM_LIMIT"] = f"{mb}m"
     if "backup" in cfg.images:
         values["SELFMCP_BACKUP_IMAGE"] = cfg.images["backup"].ref
     updater = "updater" in cfg.images

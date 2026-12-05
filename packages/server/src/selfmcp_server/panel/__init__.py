@@ -59,13 +59,14 @@ def _push(ctx: AppContext, cfg: PanelSettings, key: Any) -> Any:
 
 def _from_modules(ctx: AppContext, d: PanelDeps) -> None:
     """Sibling M3 modules that keep their objects on a module record, not in a slot."""
-    if d.approvals is None or d.sessions is None:
+    if d.approvals is None or d.sessions is None or d.passkeys is None:
         try:
             from selfmcp_server.modules.approvals import get_module as approvals_of
 
             mod = approvals_of(ctx)
             d.approvals = d.approvals or mod.service
             d.sessions = d.sessions or mod.sessions
+            d.passkeys = d.passkeys or getattr(mod, "passkeys", None)
         except (KeyError, ImportError, AttributeError):
             pass
     if d.vault is None:
@@ -103,6 +104,8 @@ def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
     if auth is not None:
         d.login = d.login or adapters.AuthOwnerLogin(auth)
         d.connections = d.connections or adapters.AuthConnections(auth)
+        if d.owner_totp is None:
+            d.owner_totp = adapters.owner_totp_secret(auth)
     if d.connectors is None:
         try:
             from selfmcp_server.connectors import get_module

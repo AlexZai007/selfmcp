@@ -11,6 +11,7 @@ from selfmcp_server.panel.routes.connect import add as add_connect
 from selfmcp_server.panel.routes.devices import add as add_devices
 from selfmcp_server.panel.routes.home import add as add_home
 from selfmcp_server.panel.routes.inbox import add as add_inbox
+from selfmcp_server.panel.routes.security import add as add_security
 from selfmcp_server.panel.routes.session import add as add_session
 from selfmcp_server.panel.routes.setup import add as add_setup
 from selfmcp_server.panel.routes.share import add as add_share
@@ -20,5 +21,5 @@ from selfmcp_server.panel.routes.updates import add as add_updates
 def build(panel: Panel) -> None:
     for add in (add_session, add_home, add_inbox, add_connect, add_setup, add_activity,
                 add_devices, add_advanced, add_catalog_hold, add_updates, add_backups,
-                add_share):
+                add_share, add_security):
         add(panel)

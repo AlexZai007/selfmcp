@@ -35,11 +35,17 @@ from selfmcp_core.contracts.types import InputChannel
 from selfmcp_core.scrub import default_scrubber
 from selfmcp_server.connectors import policy
 from selfmcp_server.connectors.ports import Infer, ParseManifest, Prober
-from selfmcp_server.connectors.registry import ConnectorService, ReviewChoices
+from selfmcp_server.connectors.registry import (
+    NO_RUNTIME_TEXT,
+    ConnectorService,
+    NoRuntime,
+    ReviewChoices,
+)
 
 MODEL_DRAFTS_PER_HOUR = 10  # per connection (ADR 0020 #36)
 DRAFT_TTL = timedelta(days=7)
 DraftStatus = Literal["pending", "approved", "rejected"]
+NO_RUNTIME = "no_runtime"  # draft outcome: a package source on a server without runners
 _ORIGIN_BY_DETECTED: dict[str, OriginKind] = {"git": "git", "registry": "registry"}
 
 
@@ -168,10 +174,15 @@ class ReviewBackend:
                     default_scrubber.add_secret(value)
                     refs[slot] = await self.owner_items.add_owner_item(value)
             pub = default_scrubber.scrub_obj(inf.public())
+            outcome = inf.outcome
+            if outcome == "draft" and not self.runnable(pub):
+                # refused up front: no draft the owner could approve into an instance
+                # that can never run on this server (ADR 0095)
+                outcome = NO_RUNTIME
             d = Draft(id=f"d_{secrets.token_urlsafe(9)}", created_at=self.clock.now().isoformat(),
                       channel=channel,
                       principal_id=principal.principal_id if principal else "owner",
-                      connection_id=conn_id, outcome=inf.outcome, inference=pub,
+                      connection_id=conn_id, outcome=outcome, inference=pub,
                       secret_refs=refs,
                       secret_origin=(origin_label or "panel paste") if refs else None)
             await self.drafts.put(d)
@@ -182,6 +193,15 @@ class ReviewBackend:
                         "detected_as": pub.get("detected_as"), "slots": sorted(refs)})
             out.append(d)
         return out
+
+    def runnable(self, inference: Mapping[str, Any]) -> bool:
+        """False when the drafted source needs the connector runtime and this server has
+        none (and the registry enforces it)."""
+        draft = inference.get("draft")
+        kind = ((draft or {}).get("source") or {}).get("kind") if isinstance(
+            draft, Mapping) else None
+        reg = self.registry
+        return not getattr(reg, "runtime_required", False) or reg.can_run(kind)
 
     async def _check_quota(self, conn_id: str | None) -> None:
         since = self.clock.now() - timedelta(hours=1)
@@ -240,6 +260,9 @@ class ReviewBackend:
                       config: Mapping[str, Any] | None = None) -> InstanceRecord:
         """Owner pressed Install. Trust comes from the observed origin, never the draft."""
         d = await self._pending(draft_id)
+        if d.outcome == NO_RUNTIME or (d.outcome == "draft" and not self.runnable(
+                d.inference)):
+            raise NoRuntime(NO_RUNTIME_TEXT)
         if d.outcome != "draft" or d.manifest is None:
             raise ConnectorError(f"draft {d.id} is not installable ({d.outcome})")
         manifest = self._parse(d.manifest)

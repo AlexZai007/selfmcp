@@ -208,6 +208,24 @@ class OwnerNotes:
                     await asyncio.to_thread(self.s._atomic_write, full, before)
                 raise OwnerOpError("git_error") from exc
 
+    async def delete(self, raw: str) -> str | None:
+        """Delete one note as one commit; History -> revert brings it back (ADR 0095)."""
+        await self._ready()
+        rel = self._note(raw)
+        async with self.s.lock:
+            full = self._fs(rel)
+            if not full.is_file():
+                raise OwnerOpError("not_found")
+            before = full.read_bytes()
+            full.unlink()
+            try:
+                return await self.s.git.commit_paths([rel], author=PANEL_AUTHOR,
+                                                     message=f"panel delete: {rel}")
+            except GitError as exc:
+                await self.s.git.unstage([rel])
+                await asyncio.to_thread(self.s._atomic_write, full, before)
+                raise OwnerOpError("git_error") from exc
+
     async def revert(self, sha: str) -> str | None:
         await self._ready()
         if not _SHA.match(sha or ""):

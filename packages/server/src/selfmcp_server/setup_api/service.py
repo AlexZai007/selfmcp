@@ -292,7 +292,8 @@ class SetupService:
     async def passkey_link(self, device: str) -> str:
         await self._open_setup()
         raise SetupError(409, "this server cannot register passkeys from the installer yet; "
-                         "continue without a passkey (your authenticator app signs you in)")
+                         "continue without a passkey (your authenticator app signs you in) "
+                         "and add one later in the panel: Advanced -> Security")
 
     async def totp_begin(self) -> dict[str, str]:
         import pyotp

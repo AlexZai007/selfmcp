@@ -32,7 +32,8 @@ async def test_guest_surface_is_closed_and_scoped(gstack: GuestStack) -> None:
     async with client(f"{base}/s/{token}", None, client_name="guest-agent") as c:
         names = _names(await c.list_tools())
         assert names == {"space_overview", "status", "notes_search", "notes_read",
-                         "notes_list", "notes_history", "notes_write", "thread_read",
+                         "notes_list", "notes_history", "notes_write", "notes_delete",
+                         "thread_read",
                          "thread_post", "search_tools", "get_tool", "call_tool"}
         r = await c.call_tool("space_overview", {})
         assert _text(r).startswith('You are talking to GUEST "Partner" (link "Partner") '
@@ -68,6 +69,18 @@ async def test_notes_only_inside_the_space_and_commits_authored_guest(
             "path": "Shared/dev.md", "content": "---\napplies_to: [os:macos]\n---\nhi"})
         assert r.is_error and "cannot set" in _text(r)
         r = await c.call_tool("notes_history", {"path": "Shared/plan.md"})
+        assert r.structured_content["commits"][0]["author"].startswith("guest:")
+        # ADR 0095: delete with the write grant, one guest-authored commit; never outside
+        r = await c.call_tool("notes_write", {"path": "Shared/gone.md", "content": "bye"})
+        assert not r.is_error, _text(r)
+        for bad in ("Private/x.md", "Shared/../Private/x.md", "Shared/missing.md"):
+            r = await c.call_tool("notes_delete", {"path": bad})
+            assert r.is_error, bad
+        r = await c.call_tool("notes_delete", {"path": "Shared/gone"})
+        assert not r.is_error and r.structured_content["deleted"], _text(r)
+        r = await c.call_tool("notes_read", {"path": "Shared/gone.md"})
+        assert r.is_error
+        r = await c.call_tool("notes_history", {"path": "Shared/gone.md"})
         assert r.structured_content["commits"][0]["author"].startswith("guest:")
     notes = gstack.services.builtin_providers
     from selfmcp_server.guest_front.server import GuestFrontServer
@@ -301,6 +314,7 @@ async def test_owner_token_at_share_path_gains_nothing(gstack: GuestStack) -> No
     assert base, "the test server did not start"
     async with client(f"{base}/s/{token}", "smcp_st_" + "o" * 40) as c:
         names = _names(await c.list_tools())
-        assert "notes_write" not in names and "call_tool" not in names
+        assert "notes_write" not in names and "notes_delete" not in names
+        assert "call_tool" not in names
         r = await c.call_tool("space_overview", {})
         assert _text(r).startswith("You are talking to GUEST")

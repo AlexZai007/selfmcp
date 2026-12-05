@@ -136,7 +136,10 @@ def make_register(*, settings: ConnectorsSettings | None = None,
                 "hub_interval_s": cfg.hub_interval_s,
                 # the vaultd client (modules.vault registers first): connector secrets
                 # live there once it is on; without it the M2a file store stays (ADR 0049)
-                "vault": ctx.services.vault, **runner_kw(), **overrides}
+                "vault": ctx.services.vault,
+                # no orchestrator = package sources are refused up front (ADR 0095); fakes
+                # mode (tests, dev) keeps installing them without a runner
+                "runtime_required": not ctx.settings.use_fakes, **runner_kw(), **overrides}
             return build_module(store=stores[0], event_store=stores[1], cipher=key,
                                 signer=key, secrets_file=cfg.secrets_file or
                                 data / "secrets.bin", base_url=ctx.settings.public_url, **kw)

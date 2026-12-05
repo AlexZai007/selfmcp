@@ -181,3 +181,20 @@ def test_owner_key_still_logs_in_as_root_and_admin(h: Any) -> None:
 
     assert asyncio.run(who("root")) == "root"
     assert asyncio.run(who("selfmcp")) == "selfmcp"
+
+
+@pytest.mark.skipif(os.environ.get("SELFMCP_REAL_VPS_CONNECTORS") != "1",
+                    reason="full profile only (REALVPS_CONNECTORS=1, ADR 0095)")
+def test_full_profile_orchestrator_firewall_and_memory(h: Any) -> None:
+    """ADR 0095: connectors on, the runner firewall loop on the host, and the bigger-host
+    memory limits applied through the installer config (not by hand)."""
+    f = asyncio.run(h.facts())
+    services = dict(line.split(" ", 1) for line in f["compose_ps"].splitlines() if line)
+    assert services.get("orchestrator", "").startswith("running healthy"), services
+    assert f["runner_fw"].strip() == "active", f["runner_fw"]
+    limits = {}
+    for line in f["mem_limits"].splitlines():
+        name, _, mem = line.strip().partition(" ")
+        limits[name.strip("/")] = int(mem) // (1024 * 1024)
+    want = {f"selfmcp-{k}-1": v for k, v in h.FULL_MEM_LIMITS.items()}
+    assert {k: limits.get(k) for k in want} == want, limits

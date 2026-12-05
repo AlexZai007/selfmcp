@@ -296,6 +296,7 @@ class VaultStatus:
     locked_reason: LockReason | None = None
     passkeys: int = 0  # pinned
     prf_passkeys: int = 0  # of them, able to unlock
+    totp: bool = False  # vaultd holds the approval TOTP secret (``totp_set``, ADR 0095)
 
     @property
     def locked(self) -> bool:

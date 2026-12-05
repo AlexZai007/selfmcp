@@ -359,6 +359,41 @@ class GuestNotes:
         return {"path": rel, "mode": mode, "changed": sha is not None, "note_commit": sha,
                 "bytes": size}
 
+    async def delete(self, scope: SpaceScope, ctx: CallContext, path: str) -> dict[str, Any]:
+        """Delete one note as one commit (ADR 0095). Needs a full write grant on the path
+        and no narrower owner rule (append-only never loses notes); the owner restores it
+        with ``notes_revert`` (guests have no revert)."""
+        principal = ctx.principal
+        if not principal.is_guest:
+            raise NotesError("permission_denied", "guest surface only")
+        perms = await self._perms()
+        rel = self._path(path, scope, "write")
+        name = PurePosixPath(rel).name
+        if "." not in name:
+            rel = self._path(rel + ".md", scope, "write")
+        acc = guest_access(perms, rel, principal)
+        if not acc.read:
+            raise NotesError("not_found", f"note not found in this space: {rel[:200]}")
+        if acc.write != "all":
+            raise NotesError("permission_denied", f"no delete permission for '{rel}' in "
+                             "this space")
+        svc = self.svc
+        async with svc.lock:
+            rel = self._stored(rel, scope, "write")
+            full = svc._fs(rel)
+            if not full.is_file():
+                raise NotesError("not_found", f"note not found in this space: {rel[:200]}")
+            before = full.read_bytes()
+            full.unlink()
+
+            def undo() -> None:
+                full.parent.mkdir(parents=True, exist_ok=True)
+                svc._atomic_write(full, before)
+
+            sha = await svc._commit([rel], ctx, f"notes_delete (guest): {rel} "
+                                    f"(call {ctx.call_id})", undo)
+        return {"path": rel, "note_commit": sha, "deleted": sha is not None}
+
 
 def _snippet(text: str, words: list[str], width: int = 240) -> str:
     low = text.lower()

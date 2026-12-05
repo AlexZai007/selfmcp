@@ -98,6 +98,8 @@ TOOL_DEFS: dict[str, tuple[str, dict[str, Any]]] = {
                           "mode": {"type": "string",
                                    "enum": ["create", "replace", "append", "patch"]},
                           "old_text": _STR}, ["path", "content"])),
+    "notes_delete": ("Delete a shared note (needs full write access to it; the owner can "
+                     "restore it from the note's history).", _obj({"path": _STR}, ["path"])),
     "files_list": ("List the files shared in this space.", _obj({})),
     "files_get": ("Get a short-lived download link for one shared file.",
                   _obj({"file_id": _STR}, ["file_id"])),
@@ -142,7 +144,7 @@ def tools_for(scope: SpaceScope) -> list[str]:
     if scope.notes != "none":
         names += ["notes_search", "notes_read", "notes_list", "notes_history"]
     if scope.notes == "write":
-        names.append("notes_write")
+        names += ["notes_write", "notes_delete"]
     if scope.files != "none":
         names += ["files_list", "files_get"]
     if scope.files == "upload":
@@ -375,6 +377,10 @@ class GuestFrontServer:
             return _ok(text, data)
         ctx = CallContext(principal=p, call_id=new_call_id(),
                           protocol_version=protocol_version, via="direct", tier="service")
+        if name == "notes_delete":  # ADR 0095: full write grant on the path, one commit
+            data = await notes.delete(scope, ctx, str(args.get("path") or ""))
+            return _ok(f"Deleted {data['path']}." if data.get("deleted") else "No change.",
+                       data)
         content = args.get("content")
         prov = self.m7.provenance
         if prov is None:

@@ -62,9 +62,19 @@ def add(p: Panel) -> None:
             return p.message(rq, "setup.unknown", 404, back="/panel/setup")
         sess = current(rq, iid)
         ctx: dict[str, Any] = {"view": "start", "form": None, "step": None, "fields": [],
-                               "hosts": {}, "retry": None, "error": error,
+                               "hosts": {}, "retry": None, "error": error, "why": None,
+               "install": False,
                                "reported": reported or (sess.message if sess else None)}
-        if sess is not None:
+        if sess is None and fr["inst"].state not in SETUP_STATES:
+            # nothing to start: a "Start setup" button here only ever answered 409
+            # (ADR 0095); say whether it runs, or why it cannot
+            from selfmcp_server.connectors.front import ConnectorFront
+
+            mod = p.d.connectors
+            conn = await mod.registry.connector(fr["inst"].connector_id)
+            ctx.update(view="idle", why=ConnectorFront(mod).not_running(fr["inst"], conn),
+                       install=conn is not None and mod.registry.never_installed(conn))
+        elif sess is not None:
             ctx["view"] = sess.phase
             if sess.phase == "config":
                 try:
@@ -94,7 +104,16 @@ def add(p: Panel) -> None:
             return p.message(rq, "setup.unknown", 404, back="/panel/setup")
         action = rq.field("action")
         sess = current(rq, iid)
+        inst = await mod.registry.instance(iid)
+        if action in ("start", "restart") and inst is not None \
+                and inst.state not in SETUP_STATES:
+            return await render(rq, iid)  # nothing to set up: the page says why
         try:
+            if action == "install":
+                # the owner approved this connector at review; its package was never
+                # installed because running packages was off then (ADR 0095)
+                await mod.registry.retry_install(iid)
+                return p.go(f"/panel/setup/{iid}")
             if action in ("start", "restart"):
                 new = await mod.setup.start(iid, principal=None, client="the panel",
                                             device="panel session")

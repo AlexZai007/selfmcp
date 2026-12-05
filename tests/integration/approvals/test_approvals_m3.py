@@ -289,6 +289,9 @@ async def test_owner_approves_with_a_passkey_and_nothing_else_does(
 
             # ---- update proposal
             cid = "echo" + tag
+            # a local-source manifest with no orchestrator in this stack: the runtime gate
+            # (ADR 0095) is not what this test checks, the update approval is
+            r.conn.registry.runtime_required = False
             await r.conn.registry.install(cs.manifest(cid), origin=cs.PASTE)
             prop = await r.conn.registry.propose_update(
                 cid, to_digest="sha256:" + "b" * 64, manifest=cs.manifest(cid, title="Echo 2"))

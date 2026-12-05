@@ -7,9 +7,12 @@ The server comes only from the environment, never from the repository:
 ``SELFMCP_REAL_VPS_HOST`` (IP address), ``SELFMCP_REAL_VPS_KEY`` (private key the provider
 put on root; it becomes the installer key, so it keeps working for root and the admin
 user), optional ``SELFMCP_REAL_VPS_USER`` (default root),
-``SELFMCP_REAL_VPS_HOSTNAME_CHANGE=1`` (walk the hostname chain again). Images:
-``SELFMCP_APP_IMAGE`` / ``SELFMCP_VAULTD_IMAGE`` (built for the server's CPU; uploaded as
-gzip archives).
+``SELFMCP_REAL_VPS_HOSTNAME_CHANGE=1`` (walk the hostname chain again),
+``SELFMCP_REAL_VPS_CONNECTORS=1`` (full profile, ADR 0095: orchestrator + runner images,
+host runner firewall, and the bigger-host memory limits of ``FULL_MEM_LIMITS``). Images:
+``SELFMCP_APP_IMAGE`` / ``SELFMCP_VAULTD_IMAGE`` and, with connectors,
+``SELFMCP_RUNNER_PYTHON_IMAGE`` / ``SELFMCP_RUNNER_NODE_IMAGE`` /
+``SELFMCP_EGRESS_PROXY_IMAGE`` (built for the server's CPU; uploaded as gzip archives).
 
 State lives in ``build/realvps/`` (git-ignored): installer home (known_hosts, state), image
 archives, ``owner.txt`` (owner password, TOTP secret, recovery phrase and codes; 0600)
@@ -49,6 +52,13 @@ CALLBACK = "http://127.0.0.1:53682/callback"  # never listened on: the code is r
 
 
 DEVICE = "real VPS smoke"  # one owner device, reused by every OAuth run
+# ADR 0095: the 2 vCPU / 3.8 GB test host. The app sat at 267 of 350 MiB under load with
+# no runner; the orchestrator peaked at 137 of 192 MiB on a local install (ADR 0032).
+FULL_MEM_LIMITS = {"app": 768, "worker": 384, "orchestrator": 256}
+
+
+def connectors_on() -> bool:
+    return os.environ.get("SELFMCP_REAL_VPS_CONNECTORS") == "1"
 
 
 class Skip(RuntimeError):
@@ -95,6 +105,8 @@ def flow() -> Any:
                               # the panel's "change hostname": walk the chain again
                               "hostname_change": os.environ.get(
                                   "SELFMCP_REAL_VPS_HOSTNAME_CHANGE") == "1"}
+    if connectors_on():
+        ctx.extra["provision"].update(connectors=True, mem_limits=FULL_MEM_LIMITS)
     return ctx
 
 
@@ -118,8 +130,19 @@ def image_archive(ref: str, name: str) -> Path:
 def images() -> dict[str, Any]:
     app = os.environ.get("SELFMCP_APP_IMAGE", "selfmcp-app:realvps-amd64")
     vaultd = os.environ.get("SELFMCP_VAULTD_IMAGE", "selfmcp-vaultd:realvps-amd64")
-    return {"app": {"ref": app, "archive": image_archive(app, "app")},
-            "vaultd": {"ref": vaultd, "archive": image_archive(vaultd, "vaultd")}}
+    out = {"app": {"ref": app, "archive": image_archive(app, "app")},
+           "vaultd": {"ref": vaultd, "archive": image_archive(vaultd, "vaultd")}}
+    if connectors_on():
+        for name, var, default in (
+                ("runner_python", "SELFMCP_RUNNER_PYTHON_IMAGE",
+                 "selfmcp-runner-python:realvps-amd64"),
+                ("runner_node", "SELFMCP_RUNNER_NODE_IMAGE",
+                 "selfmcp-runner-node:realvps-amd64"),
+                ("egress_proxy", "SELFMCP_EGRESS_PROXY_IMAGE",
+                 "selfmcp-egress-proxy:realvps-amd64")):
+            ref = os.environ.get(var, default)
+            out[name] = {"ref": ref, "archive": image_archive(ref, name.replace("_", "-"))}
+    return out
 
 
 def load_state(ctx: Any) -> Any:
@@ -546,6 +569,9 @@ FACTS = {
     "listeners": "ss -Htln",
     "published": "docker ps --format '{{.Names}} {{.Ports}}'",
     "disk": "df -h /",
+    "runner_fw": "systemctl is-active selfmcp-runner-fw || true",
+    "mem_limits": "docker inspect -f '{{.Name}} {{.HostConfig.Memory}}' "
+                  "$(docker ps -q --filter label=com.docker.compose.project=selfmcp)",
     "uptime": "uptime",
 }
 

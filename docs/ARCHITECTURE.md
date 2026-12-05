@@ -827,7 +827,7 @@ Path validator (shared with federation and git push): reject `..`, absolute, sym
 
 ### 8.3 Search and tools
 
-`note_chunk(path, chunk_no, heading, text, tsv, embedding?, mtime, sha)`, chunk by heading ≤ 1,200 chars, reindexed by a worker job per commit. Tools: `notes_search(query, folder?, limit)`, `notes_read(path, range?)`, `notes_write(path, content, mode ∈ {create, replace, append, patch})`, `notes_list(folder)`, `notes_move`, `notes_history`, `notes_revert`.
+`note_chunk(path, chunk_no, heading, text, tsv, embedding?, mtime, sha)`, chunk by heading ≤ 1,200 chars, reindexed by a worker job per commit. Tools: `notes_search(query, folder?, limit)`, `notes_read(path, range?)`, `notes_write(path, content, mode ∈ {create, replace, append, patch})`, `notes_list(folder)`, `notes_move`, `notes_delete(path)` (one commit; `notes_revert` restores it; guests only with a full write grant on the path, ADR 0095), `notes_history`, `notes_revert`.
 
 ### 8.4 Web viewer
 

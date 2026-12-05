@@ -81,9 +81,10 @@ class Approvals:
         self._owner_id, self._totp = owner_id, totp
         self._vault = vault or (lambda: None)
         self._audit, self._ip = audit, client_ip or (lambda: None)
-        # vaultd checks a code against its own copy of the TOTP secret (ARCH §6.4), and
-        # nothing gives it one yet (``totp_set``): until that is wired, vault actions are
-        # passkey-only instead of offering a code that can never verify.
+        # vaultd checks a code against its own copy of the TOTP secret (ARCH §6.4). Codes
+        # are offered for vault actions only once vaultd holds one (the panel's Security
+        # screen copies it with ``totp_set``, ADR 0095) or when forced on by the setting;
+        # otherwise they would be offered and could never verify.
         self._vault_totp = vault_totp
         self._verify_rate = SlidingWindow(verify_per_ip_per_min, 60, clock)
         self._challenge_rate = SlidingWindow(challenge_per_ip_per_min, 60, clock)
@@ -101,6 +102,18 @@ class Approvals:
             await self._audit(f"approval.{event}", ok, f"{action} {tid}"[:200])
         except Exception:  # bookkeeping never fails an approval
             log.warning("approval audit failed", exc_info=True)
+
+    async def vault_totp_on(self) -> bool:
+        """Does vaultd accept a typed code for its actions (it holds a TOTP secret)?"""
+        if self._vault_totp:
+            return True
+        vault = self._vault()
+        if vault is None:
+            return False
+        try:
+            return bool(getattr(await vault.status(), "totp", False))
+        except Exception:  # vaultd not answering: offer only what it can verify later
+            return False
 
     async def methods(self) -> tuple[ApprovalMethod, ...]:
         owner = await self._owner_id()
@@ -124,7 +137,8 @@ class Approvals:
         nonce = await self._nonce(action, t)
         raw = challenge_digest(action, t, nonce)
         methods = await self.methods()
-        if action in VAULT_VERIFIED_ACTIONS and not self._vault_totp:
+        if action in VAULT_VERIFIED_ACTIONS and "totp" in methods \
+                and not await self.vault_totp_on():
             methods = tuple(m for m in methods if m != "totp")
         owner = await self._owner_id()
         public_key = (await self.passkeys.assertion_options(raw, owner)

@@ -60,6 +60,27 @@ TRASH_REASON = "volumes copied to server trash and verified"
 ToolsChanged = Callable[[str], Awaitable[None]]  # connector id -> re-list its instances
 
 
+# Source kinds the server runs itself: they need the connector runtime (orchestrator +
+# runner images, compose profile ``connectors``). ``remote`` is someone else's server.
+NEVER_INSTALLED_TEXT = (
+    "it was added while running MCP packages was turned off, so its package was never "
+    "installed. The owner installs it now: panel -> Setup -> this service -> Install now "
+    "(or `selfmcp connector retry-install <id>`).")
+NO_RUNTIME_TEXT = ("Running MCP packages (npm, PyPI, Docker, git or local sources) is turned "
+                   "off on this server; remote URL MCPs still work. The owner can turn it "
+                   "on by re-running the installer with connectors enabled.")
+
+
+def needs_runtime(source_kind: object) -> bool:
+    return str(source_kind or "") != "remote"
+
+
+class NoRuntime(ConnectorError):
+    """A package source on a server without the connector runtime (ADR 0095)."""
+
+    code = "no_runtime"
+
+
 class UpdatePending(ConnectorError):
     """The instance holds an artifact the owner has not approved (or failed to install)."""
 
@@ -152,14 +173,38 @@ class ConnectorService:
                  secret_sink: SecretSink | None = None,
                  service_budget_mb: int = 300,
                  on_tools_changed: ToolsChanged | None = None,
-                 server_hosts: tuple[str, ...] = ()) -> None:
+                 server_hosts: tuple[str, ...] = (),
+                 runtime_required: bool = False) -> None:
         self.store = store
+        # True in the server wiring: without an orchestrator, package sources are refused
+        # up front instead of being installed as instances that can never run (ADR 0095).
+        # Off by default so unit tests can install package manifests over fakes.
+        self.runtime_required = runtime_required
         self._derive_trust = derive_trust
         self.orchestrator = orchestrator
         self.secret_sink = secret_sink
         self.service_budget_mb = service_budget_mb
         self._on_tools_changed = on_tools_changed
         self.server_hosts = server_hosts
+
+    # ---- connector runtime (ADR 0095)
+    @property
+    def runtime_available(self) -> bool:
+        """Can this server run package sources (an orchestrator is wired)?"""
+        return self.orchestrator is not None
+
+    def can_run(self, source_kind: object) -> bool:
+        return not needs_runtime(source_kind) or self.runtime_available
+
+    def never_installed(self, conn: ConnectorRecord) -> bool:
+        """A package connector added while running packages was off (ADR 0095): it has
+        no installed artifact, so a runner cannot start it until the owner installs it."""
+        return self.runtime_available and needs_runtime(conn.source_kind) \
+            and conn.artifact_digest is None
+
+    def check_runnable(self, source_kind: object) -> None:
+        if self.runtime_required and not self.can_run(source_kind):
+            raise NoRuntime(NO_RUNTIME_TEXT)
 
     # ---- connector rows
     def _check_manifest(self, manifest: ConnectorManifest,
@@ -180,6 +225,7 @@ class ConnectorService:
                       title: str | None = None,
                       review: ReviewChoices | None = None,
                       actor: str = "owner") -> InstanceRecord:
+        self.check_runnable(manifest.source.kind)
         mjson = manifest_to_json(manifest)
         self._check_manifest(manifest, mjson)
         # Core computes the manifest hash itself: a caller-supplied one is never trusted.
@@ -220,6 +266,7 @@ class ConnectorService:
         if conn is None:
             raise ConnectorError(f"unknown connector {connector_id}")
         mj = conn.manifest_json
+        self.check_runnable(conn.source_kind)
         if not NS_RE.match(namespace):
             raise ConnectorError("namespace must be 1-12 chars [a-z0-9_], starting with a "
                                  "letter")
@@ -411,7 +458,8 @@ class ConnectorService:
         """Owner action for a held instance: build again. A digest that still differs from
         the pin holds it again behind a fresh update proposal."""
         inst = await self._inst(instance_id)
-        if await self.hold(instance_id) is None and inst.state != "error":
+        if await self.hold(instance_id) is None and inst.state != "error" \
+                and not self.never_installed(await self._conn(inst.connector_id)):
             raise ConnectorError(f"{instance_id} is not waiting for a reinstall")
         await self._set_hold(inst.connector_id, instance_id, None)
         await self.set_state(instance_id, "installing", actor=actor)

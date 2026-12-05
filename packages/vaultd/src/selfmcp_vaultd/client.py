@@ -53,7 +53,8 @@ def status_from_wire(d: Mapping[str, Any]) -> VaultStatus:
         unlocked_at=_dt(d.get("unlocked_at")), last_activity=_dt(d.get("last_activity")),
         relock_at=_dt(d.get("relock_at")), relock_after_s=int(d["relock_after_s"]),
         max_unlock_s=int(d["max_unlock_s"]), locked_reason=d.get("locked_reason"),
-        passkeys=int(d.get("passkeys", 0)), prf_passkeys=int(d.get("prf_passkeys", 0)))
+        passkeys=int(d.get("passkeys", 0)), prf_passkeys=int(d.get("prf_passkeys", 0)),
+        totp=bool(d.get("totp", False)))
 
 
 def meta_from_wire(d: Mapping[str, Any]) -> VaultItemMeta:

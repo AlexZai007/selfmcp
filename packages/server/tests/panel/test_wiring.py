@@ -112,3 +112,20 @@ async def test_panel_can_be_switched_off(tmp_path: Path) -> None:
 async def test_push_can_be_switched_off(tmp_path: Path) -> None:
     _, deps = make_app(tmp_path, push=False)
     assert deps.push is None and not (tmp_path / "data" / "panel").exists()
+
+
+def test_passkeys_come_from_the_approvals_module_even_with_sessions_set(monkeypatch) -> None:
+    """ADR 0095: deps with approvals and sessions already filled still get the passkeys
+    (the Security screen said "not available" on a real server)."""
+    from types import SimpleNamespace
+
+    import selfmcp_server.modules.approvals as approvals
+    from selfmcp_server.panel import PanelDeps, _from_modules
+
+    pk = object()
+    monkeypatch.setattr(approvals, "get_module", lambda ctx: SimpleNamespace(
+        service=FakeApprovals(), sessions=FakePanelSessions(), passkeys=pk))
+    d = PanelDeps(public_url=BASE, sessions=FakePanelSessions(), approvals=FakeApprovals())
+    d.vault, d.taint = object(), object()  # only the approvals part runs
+    _from_modules(SimpleNamespace(), d)  # type: ignore[arg-type]
+    assert d.passkeys is pk

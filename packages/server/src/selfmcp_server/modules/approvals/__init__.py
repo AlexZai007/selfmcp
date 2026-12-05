@@ -66,8 +66,9 @@ class ApprovalsSettings(BaseSettings):
     verify_per_ip_per_min: int = 20
     challenge_per_ip_per_min: int = 60
     network_alerts: bool = True
-    # TOTP for vault.reveal / vault.totp / passkey.add: only once vaultd holds the TOTP
-    # secret (``totp_set``); off = those actions are passkey-only (ADR 0045 #11)
+    # TOTP for vault.reveal / vault.totp / passkey.add: offered automatically once vaultd
+    # holds the TOTP secret (``totp_set`` from the panel's Security screen, ADR 0095);
+    # True forces it on (ADR 0045 #11)
     vault_totp: bool = False
 
 
