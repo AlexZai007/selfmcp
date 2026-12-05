@@ -104,16 +104,6 @@ def iter_notes(root: Path, folder: str = "") -> Iterator[tuple[str, str]]:
             yield full.relative_to(root).as_posix(), text
 
 
-def count_notes(root: Path) -> int:
-    """How many visible text notes there are (names only; nothing is read)."""
-    n = 0
-    for _dirpath, dirnames, files in os.walk(root, followlinks=False):
-        dirnames[:] = [d for d in dirnames if is_visible_name(d)]
-        n += sum(1 for f in files
-                 if is_visible_name(f) and f.lower().endswith(TEXT_SUFFIXES))
-    return n
-
-
 class OwnerNotes:
     def __init__(self, service: NotesService, *, push_log: PushLog | None = None,
                  on_moved: Callable[[list[tuple[str, str]]], Awaitable[None]] | None = None
