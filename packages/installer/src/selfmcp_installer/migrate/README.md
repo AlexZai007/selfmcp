@@ -13,11 +13,13 @@ Interface:
 - `placement`: "keep on this computer / move to the server" form (`upload.placement`,
   default + reason per entry, ADR 0085), choices in `~/.selfmcp/placement.json`,
   `plan_migration(..., placement=)`; `local_entries` (kept tools, no values).
-- `upload.migrate_and_register(state, ui, plan=, findings=, ctx=)`: secrets -> vault,
-  drafts with `secret_refs`, device registration with scanned facts; resumable through
-  `ledger.Ledger` (`~/.selfmcp/migration.json`, refs only, owner-only).
+- `upload.migrate_and_register(state, ui, plan=, findings=, ctx=)`: each moving entry
+  through the server's connect path (`connect_plan`, ADR 0103; old servers: drafts via
+  `push_plan`), device registration with scanned facts; resumable through
+  `ledger.Ledger` (`~/.selfmcp/migration.json`: refs and connect answers, no values);
+  `plan.keeping(ledger.not_moved())` keeps what the server did not take in the client.
 
-Rules: a draft never holds a value; duplicates merge only when they add no secret;
+Rules: a value goes only to the owner's server over HTTPS; a draft never holds a value; duplicates merge only when they add no secret;
 project entries are never removed; the state never holds a secret.
 
 Test: `uv run pytest packages/installer/tests/migrate -q` (both synthetic homes).

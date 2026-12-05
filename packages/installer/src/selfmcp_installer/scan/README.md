@@ -3,12 +3,14 @@
 Purpose: phase 6 (ARCH §13.5). Finds Obsidian vaults (registry first, iCloud folder,
 "find more vaults"), Claude Code content (CLAUDE.md, skills, agents, commands, memory),
 Codex AGENTS.md/skills and MCP entries of Claude Code (user + project scope), Claude
-Desktop (classic + MSIX), Cursor and Codex. Emits `Finding`s (contracts).
+Desktop (classic + MSIX), Cursor, Codex and OpenCode. Emits `Finding`s (contracts).
+Choices (ADR 0103, `options.py`, `~/.selfmcp/scan-choices.json`): memory off by default;
+cloud placeholders downloaded first (`cloud.hydrate`, bounded) or skipped.
 
 Rules: hard excludes (transcripts `.jsonl`, Codex sessions/history, `~/.selfmcp`) are
 reported as `excluded` and never opened; a project `.mcp.json` is read for names only
 (`project_mcp_config`, read-only, O22); `PermissionError` = `permission_denied` with a
-fix + Rescan (O7); cloud placeholders are reported, never hydrated; links are
+fix + Rescan (O7); client configs are no filter input; links are
 followed only inside the folder being walked (no loops), excludes checked on the real
 target too; nested vaults are walked once; content behind a link out of its content
 root (a symlinked skill folder) gets `payload.upload_only` (ADR 0069). Content findings

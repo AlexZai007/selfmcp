@@ -32,6 +32,10 @@ Ran in about 70 s. Two findings for later work (not changed here):
   filter to the MCP entries of that file is an open item.
 - Entropy-only (review) hits dominate overall; the review form needs grouping per file.
 
+Both are settled by ADR 0103 (client configs no filter input, review grouped by file,
+memory off by default, cloud placeholders downloaded first or skipped). Second run the
+same day: 5502 -> 729 detections, 346 -> 77 values to the vault, 5156 -> 652 for review.
+
 ## Tests
 `packages/installer/tests/dryrun` (both synthetic homes): every group present, no planted
 or bait value in the report, the value gate fires, an unrelated file is never

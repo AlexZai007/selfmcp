@@ -46,6 +46,8 @@ e2e-install-local: ## M5 Local mode: real Docker preflight + `local` profile wit
 VPS_HOST ?=
 VPS_USER ?= root
 VPS_SSH_KEY ?=
+# VPS_FLAGS: e.g. --reset-host-key after rebuilding the server, --new for a new install
+VPS_FLAGS ?=
 VPS_PLATFORM ?= linux/amd64
 VPS_DIR ?= build/fresh-install
 VPS_TAG := realvps-$(notdir $(VPS_PLATFORM))
@@ -60,5 +62,5 @@ vps-install: vps-images ## Fresh install on VPS_HOST (one command; opens the wiz
 	@test -n "$(VPS_HOST)" || { echo "set VPS_HOST=<server IP>"; exit 2; }
 	$(UV) run selfmcp-install start --host $(VPS_HOST) --user $(VPS_USER) \
 		$(if $(VPS_SSH_KEY),--ssh-key $(VPS_SSH_KEY)) \
-		--provision-settings $(VPS_DIR)/provision.yaml
+		--provision-settings $(VPS_DIR)/provision.yaml $(VPS_FLAGS)
 	@echo "Follow the window that opened. Progress: uv run selfmcp-install status --wait 480"

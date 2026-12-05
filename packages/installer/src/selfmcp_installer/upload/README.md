@@ -15,7 +15,8 @@ Interface:
   runner, server session) and the test seams in `ctx.extra`.
 - `phase_set.py` — `UploadPhase` (content, then `migrate_and_register`; a reviewed file
   that changed re-runs the review once), `VerifyPhase` (`manifest_ok`,
-  `restic_verified` for the cleanup gates), `ConnectorsPhase` (points to the panel).
+  `restic_verified` for the cleanup gates), `ConnectorsPhase` (what runs, what needs the
+  panel). `http.connect_entry` = `POST /setup/api/connect` (ADR 0103).
 
 What never goes up: client configs, `client_env`, project `.mcp.json`, hard excludes,
 placeholders, files the filter did not read or that changed since the review.

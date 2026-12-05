@@ -10,7 +10,8 @@ secret value or note text: per file only "how many values would move to the vaul
 `check_no_values` refuses a report that contains any MCP value bound for the vault. The
 output file is written only if it is new or an earlier dry-run report.
 
-Interface: `dry_run(os, env, catalog=, reader=) -> DryRun`, `render(DryRun) -> str`,
+Scans with the install's defaults (memory off; `--include-memory` counts it, ADR 0103).
+Interface: `dry_run(os, env, catalog=, reader=, options=) -> DryRun`, `render(DryRun) -> str`,
 `write_report(path, text)`; CLI `selfmcp_installer.cli:dry_run`.
 
 Test: `uv run pytest packages/installer/tests/dryrun -q` (macOS and Windows synthetic

@@ -16,7 +16,8 @@ not already a document (cap 2000). Placeholders and images > 50 MB: review, unre
 `>= 0.8` document, `0.4-0.8` review (thumbnail), else none.
 
 Interface: `run_filter(scan, reader, ocr_loader=...) -> FilterPlan` (no values; JSON in
-`~/.selfmcp/filter-plan.json`; `.with_choices(ids)`, `.summary()`), `FilterPhase`.
+`~/.selfmcp/filter-plan.json`; `.with_choices(ids)`, `.summary()`), `FilterPhase`
+(review: one screen of counts, groups by file via `ReviewGroups`, ADR 0103).
 Gate: precision >= 0.9, recall >= 0.95 on both synthetic homes (`tests/filter`).
 
 Test: `uv run pytest packages/installer/tests/filter -q`.

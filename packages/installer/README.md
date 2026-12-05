@@ -7,9 +7,11 @@ State: all 13 phases are wired into the daemon (ADR 0067): each package contribu
 phases through `<pkg>.phase_set.phases(ctx)` (`daemon.PHASE_PROVIDERS`: provision, scan,
 filter, upload, clients, trash) plus the wizard's own (wizard, owner, recovery kit) and
 `localmode/` for `start --local`. Phases 8-12 talk to the server through
-`upload.api.InstallerApi` + an owner session in `FlowContext`; **the server side of that
-API does not exist yet** (WS-SetupAPI, PLAN M5), so a real run stops at phase 8 with a
-plain message. Tests drive it with `testing.hub.FakeInstallerHub`.
+`upload.api.InstallerApi` + an owner session in `FlowContext` (server side:
+`setup_api`, ADR 0071; MCPs move through `POST /setup/api/connect`, ADR 0103). Tests
+drive it with `testing.hub.FakeInstallerHub`. The install ends on a summary
+(`summary.py`, `~/.selfmcp/summary.md`). Fresh install from a checkout:
+`make vps-install`, docs/FRESH-INSTALL.md.
 
 Folders (PLAN M5 "Boundaries"): `daemon.py`/`cli.py`, `wizard/`, `ssh/` + `provision/`,
 `scan/` + `paths/`, `filter/` + `redaction/`, `upload/` (phases 8, 9, 12; integration),

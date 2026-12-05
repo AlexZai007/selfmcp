@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -175,14 +176,27 @@ class VerifyPhase:
             "files": len(checked), "differ": len(bad)})
 
 
-def connectors_form(state: InstallState, drafts: int, offered: tuple[str, ...]) -> Form:
-    lines = [f"{drafts} connector draft(s) from your old MCP settings wait for your review "
-             f"at {_origin(state)}/panel/connect (each one needs your approval there)."]
+def connectors_form(state: InstallState, drafts: int, offered: tuple[str, ...],
+                    connected: Mapping[str, Mapping[str, str]] | None = None) -> Form:
+    if connected:  # the connect path (ADR 0103): most MCPs already run
+        running = sorted(r.get("name", "") for r in connected.values()
+                         if r.get("status") in ("connected", "installed"))
+        todo = sorted(f"{r.get('name')} ({r.get('link') or _origin(state) + '/panel'})"
+                      for r in connected.values()
+                      if r.get("status") in ("setup", "review", "failed"))
+        lines = [f"Running on your server now: {', '.join(running) or 'none'}."]
+        if todo:
+            lines.append("Finish in the panel (a sign-in or a missing value): "
+                         + "; ".join(todo) + ".")
+    else:
+        lines = [f"{drafts} connector draft(s) from your old MCP settings wait for your "
+                 f"review at {_origin(state)}/panel/connect (each one needs your approval "
+                 "there).", "You can do this now or later; nothing runs until you approve "
+                 "it."]
     if offered:
         lines.append("Built-in connectors that replace old entries: " + ", ".join(offered)
-                     + " (set them up from the same page).")
-    lines.append("You can do this now or later; nothing runs until you approve it.")
-    return Form(id="connectors.review", phase="connectors", title="Review your connectors",
+                     + f" (set them up at {_origin(state)}/panel/connect).")
+    return Form(id="connectors.review", phase="connectors", title="Your MCP servers",
                 intro=" ".join(lines),
                 fields=(FormField(name="done", kind="confirm", label="Got it"),))
 
@@ -200,7 +214,8 @@ class ConnectorsPhase:
         drafts = state.upload.connector_drafts if state.upload else 0
         offered = rt.plan(state.os).offered
         if drafts or offered:
-            await ui.ask(connectors_form(state, drafts, offered))
+            connected = rt.ledger(state).connected
+            await ui.ask(connectors_form(state, drafts, offered, connected))
         return state.with_phase("connectors", detail={"drafts": drafts,
                                                       "offered": len(offered)})
 
