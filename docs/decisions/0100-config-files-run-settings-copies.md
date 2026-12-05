@@ -43,6 +43,10 @@ principle #1 (no difference from local MCPs).
    `connect(action=copy, name=...)` adds another instance of the same connector with its
    own name, tools, data folder and vault values; plain settings are copied, vault ones
    are listed as missing until set. The connector becomes `instances: multiple`.
+   Tool-name repair never crosses namespaces: `mail2__x` called before the new copy's
+   tools are listed is not guessed as `mail__x` of the other account; the caller gets
+   candidates instead (found live: the first call to a fresh copy answered with the
+   first copy's accounts).
 6. **Data folder**: every runner gets the volume `mcpdata` at `/data/mcp` as `HOME`
    (`SELFMCP_DATA_DIR` too), 1 GB, kept across restarts and updates. The MCP page shows
    its size; "Clear" (with an explicit acknowledgement) stops the MCP, copies the volume
@@ -70,3 +74,13 @@ config, audit or log; copies; configure; clear; plain errors; review page path),
 `packages/bridge/tests/test_files.py`, `tests/integration/runners/test_config_files.py`
 (real Docker: read-only file, both accounts, no secret in labels or logs, data folder
 survives a restart and clears into the trash).
+
+## Live check (disposable test VPS, full profile)
+PyPI `mcp-email-server` 0.16.0 pasted as a Claude Code entry whose env
+`MCP_EMAIL_SERVER_CONFIG_PATH` points at a local TOML with two accounts, sent with
+`connect(service=..., files=[...])` in one call: installed as `email`, the path became
+`/config/config.toml`, `list_available_accounts` lists both accounts (passwords masked by
+the MCP). The passwords are in no container label, no service or runner log and not in
+a full database dump; the file is `0440 root:connector`, the MCP process has no
+`SELFMCP_BRIDGE_FILE_*` variable. `connect(action=copy, name=email2, files=[...])` with a
+one-account TOML gives that copy only its own account.
