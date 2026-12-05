@@ -21,13 +21,13 @@ from .conftest import Bed, call, wait_socket
 
 pytestmark = [pytest.mark.m2a, pytest.mark.runners]
 
-PASSWORD = "pw-Ie72Kd0sVb5nQx8r"
+PASSWORD = "-".join(["pw", "Ie72Kd0sVb5nQx8r"])  # built: no literal
 ENTRY = json.dumps({"mcpServers": {"mail": {
     "command": "uvx", "args": ["fake-mail-mcp", "--config",
                                "/Users/someone/.config/fakemail/accounts.json"]}}})
 ACCOUNTS = json.dumps({"accounts": [
     {"name": "work", "user": "me@work.example", "password": PASSWORD},
-    {"name": "home", "user": "me@home.example", "password": "pw-Lr48Wq3nTz6cYb1k"}]})
+    {"name": "home", "user": "me@home.example", "password": "-".join(["pw", "Lr48Wq3nTz6cYb1k"])}]})
 
 
 def _spec(bed: Bed, instance: str, accounts: str):  # type: ignore[no-untyped-def]

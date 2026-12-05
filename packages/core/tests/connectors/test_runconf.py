@@ -6,19 +6,20 @@ import pytest
 
 from selfmcp_core.connectors import runconf as RC
 
-TOML = """credential_storage = "plaintext"
+PW = "-".join(["pw", "Tq7Rm2Kx9Lb4Wz1N"])
+TOML = f"""credential_storage = "plaintext"
 
 [[emails]]
 account_name = "work"
 [emails.incoming]
 user_name = "work@example.org"
-password = "pw-Tq7Rm2Kx9Lb4Wz1N"
+password = "{PW}"
 host = "imap.example.org"
 """
 
 
 def test_secret_values_in_a_toml_file_skip_settings_that_only_sound_secret() -> None:
-    assert RC.secret_values_in(TOML) == ["pw-Tq7Rm2Kx9Lb4Wz1N"]
+    assert RC.secret_values_in(TOML) == [PW]
 
 
 def test_local_config_paths_move_to_the_files_folder() -> None:

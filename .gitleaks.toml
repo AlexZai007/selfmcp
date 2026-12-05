@@ -17,6 +17,11 @@ paths = [
   '''connectors/telegram/tests/conftest\.py$''',
   '''tests/integration/runners/test_telegram_runner\.py$''',
   '''tests/integration/connectors/test_telegram_m2b\.py$''',
+  # ADR 0100 config-file tests: fake mailbox passwords (first commits had literals)
+  '''packages/server/tests/connectors/test_config_files\.py$''',
+  '''tests/integration/runners/test_config_files\.py$''',
+  '''packages/core/tests/connectors/test_runconf\.py$''',
+  '''packages/orchestrator/tests/test_engine\.py$''',
 ]
 regexes = [
   '''(?i)planted''',

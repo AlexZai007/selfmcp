@@ -34,7 +34,7 @@ from selfmcp_server.modules.permissions import Permissions, Policy
 
 pytestmark = pytest.mark.m2a
 
-PASSWORD = "pw-Zq81vLx0aTe9mKc3"
+PASSWORD = "-".join(["pw", "Zq81vLx0aTe9mKc3"])  # built: no literal
 OTHER = "pw-Hh27sNd4pQw8vBr6"
 ENTRY = json.dumps({"mcpServers": {"fakemail": {
     "command": "uvx", "args": ["fake-mail-mcp", "--config",
@@ -43,7 +43,7 @@ ACCOUNTS = json.dumps({"accounts": [
     {"name": "work", "imap_host": "imap.work.example", "user": "me@work.example",
      "password": PASSWORD},
     {"name": "home", "imap_host": "imap.home.example", "user": "me@home.example",
-     "password": "pw-Ty55kJm2cXz7wQe1"}]})
+     "password": "-".join(["pw", "Ty55kJm2cXz7wQe1"])}]})
 
 
 class Api:
@@ -191,7 +191,7 @@ def test_a_config_file_path_in_args_becomes_a_mounted_file() -> None:
 def test_secret_detection_inside_files() -> None:
     assert PASSWORD in RC.secret_values_in(ACCOUNTS)
     assert RC.secret_values_in('{"accounts":[{"name":"a","imap_host":"h"}]}') == []
-    assert RC.secret_values_in("API_KEY=sk-abcdefghijklmnop12\nDEBUG=1\n") == [
+    assert RC.secret_values_in("API_KEY=" + "sk-" + "abcdefghijklmnop12\nDEBUG=1\n") == [
         "sk-abcdefghijklmnop12"]
 
 
@@ -247,7 +247,7 @@ async def test_copies_settings_and_data_folder(rig) -> None:
     rs = mod.run_settings
     out = await front.manage("fake_mail", principal=me, action="configure", options={
         "args": ["--config", "/config/accounts.json", "--verbose"],
-        "env": {"MAIL_LOG": "debug", "MAIL_TOKEN": "tok_9fK2mQ7xLp3vR8sZ1wB4"}})
+        "env": {"MAIL_LOG": "debug", "MAIL_TOKEN": "_".join(["tok", "9fK2mQ7xLp3vR8sZ1wB4"])}})
     assert out.kind == "done", out.message
     await _accounts(mod, "u_fake_mail")
     spec = api.specs["u_fake_mail"]

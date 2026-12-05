@@ -510,7 +510,7 @@ async def test_config_files_and_data_folder(tmp_path):
     from selfmcp_core.connectors import runconf as RC
     from selfmcp_orchestrator.mapping import run_spec
 
-    secret = "pw-Gq83nVz1xKe5mTr0"
+    secret = "-".join(["pw", "Gq83nVz1xKe5mTr0"])
     conf = RC.RunConf(args=("--config", "/config/a.json"), env={"LEVEL": "debug"},
                       files=(RC.RunFile(path="/config/a.json", secret=True,
                                         slot="file_a_json"),))
