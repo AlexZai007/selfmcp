@@ -905,7 +905,7 @@ No args stored. One structured logger with an allow-list of fields; every sink s
   2. `uvx --from selfmcp-installer==<X.Y.Z> selfmcp-install start --host 203.0.113.10 --user root` (identical in all shells). If the user pasted a password, pipe it with `--password-stdin`; never as an argument.
   3. Loop `uvx --from selfmcp-installer==<X.Y.Z> selfmcp-install status --wait 480` until `DONE` or `NEEDS_USER: <plain instruction>`; relay the instruction verbatim.
   4. Codex: ask the user to approve **exactly this command** with network and file access (the README shows it and says why). No instruction to escalate silently (S18).
-- `start` spawns a detached daemon, writes `~/.selfmcp/install.log` + state, opens the wizard, returns in < 5 s. `status`, `resume`, `rollback-clients`, `restore` subcommands. Nothing reads stdin after `start`.
+- `start` spawns a detached daemon, writes `~/.selfmcp/install.log` + state, opens the wizard, returns in < 5 s. `status`, `resume`, `rollback-clients`, `restore` subcommands; `dry-run --out <file>` is report only (counts and suggested choices, no values, nothing changed; ADR 0094). Nothing reads stdin after `start`.
 - Preflight detects sandboxing (no TCP to VPS:22, cannot write `~/.selfmcp`) → `NEEDS_USER`.
 - Supported: macOS 13+ (arm64, x64); **Windows 11 x64** (Windows 10 22H2 x64 and Windows arm64: best effort, §22 D4). Core deps pure-Python or wheels for win-x64, mac-arm64, mac-x64 on Python 3.12; OCR is an optional extra fetched lazily (O8).
 

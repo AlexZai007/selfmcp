@@ -434,6 +434,30 @@ def restore(
     typer.echo(json.dumps(report.to_json(), sort_keys=True, default=str))
 
 
+@app.command("dry-run")
+def dry_run(
+    out: Annotated[Path, typer.Option(help="Markdown report to write (a new file or an "
+                                      "earlier dry-run report)")],
+) -> None:
+    """Report only: scan this computer, find secrets and suggest where each MCP runs,
+    then write counts and choices to --out. Nothing is uploaded or changed."""
+    from selfmcp_installer.dryrun.report import ValueInReport, render, write_report
+    from selfmcp_installer.dryrun.report import dry_run as run_dry
+    from selfmcp_installer.upload.runtime import default_catalog
+
+    host = host_factory()
+    try:
+        result = run_dry(host.os_name, host.env, catalog=default_catalog())
+        text = render(result)
+        write_report(out, text)
+    except (ValueInReport, FileExistsError) as e:
+        _say(f"FAILED: dry-run: {e}")
+        return
+    moved = sum(result.vault_by_file.values())
+    typer.echo(f"DONE: report in {out} ({len(result.scan.of('obsidian_vault'))} vault(s), "
+               f"{len(result.migration.items)} MCP(s), {moved} value(s) to the vault)")
+
+
 @app.command()
 def version() -> None:
     """Print the version."""

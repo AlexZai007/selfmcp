@@ -13,7 +13,8 @@ plain message. Tests drive it with `testing.hub.FakeInstallerHub`.
 
 Folders (PLAN M5 "Boundaries"): `daemon.py`/`cli.py`, `wizard/`, `ssh/` + `provision/`,
 `scan/` + `paths/`, `filter/` + `redaction/`, `upload/` (phases 8, 9, 12; integration),
-`migrate/` + `clients/` + `device/`, `trash/`, `localmode/`, `contracts/`, `testing/`.
+`migrate/` + `clients/` + `device/`, `trash/`, `localmode/`, `dryrun/` (`dry-run`, report
+only, ADR 0094), `contracts/`, `testing/`.
 
 Rule: installer code never deletes user data; local removal = `send2trash` only (a test
 forbids `os.remove`/`unlink`/`rmtree`).
