@@ -64,9 +64,10 @@ def instructions_form(g: GroupPlan, gate: GateResult, os_label: str) -> Form:
     memory_ok = g.intact
     lines = [f"{name} tells {who} who you are and how to work. A copy is already on your "
              f"server, in your notes at {instructions.NOTE_PATH[app]}.",
-             f"Recommended: replace it with the short text below. Then {who} uses your "
-             "server as its memory: it reads your profile and old instructions from there "
-             "and saves new facts there, so every AI app shares one memory.",
+             f"Recommended: add the short text below at the top of {name}; your own text "
+             f"stays under it. Then {who} uses your server as its memory: it reads your "
+             "profile from there and saves new facts there, so every AI app shares one "
+             "memory.",
              f"Your old {name} is saved first, and selfmcp-install rollback-clients puts "
              "it back."]
     lines += [SYNC_WARNING[s] for s in sorted(g.sync)]
@@ -78,7 +79,7 @@ def instructions_form(g: GroupPlan, gate: GateResult, os_label: str) -> Form:
                      + "; ".join(gate.reasons) + ".")
     choices = (
         Choice(value="memory", label="Make SelfMCP your AI's memory (recommended)",
-               hint=f"rewrites {name}; the old one is backed up", disabled=not memory_ok),
+               hint=f"adds a short block on top of {name}; a copy is saved first", disabled=not memory_ok),
         Choice(value="keep", label=f"Keep {name} as it is"),
         Choice(value="trash", label=f"Move {name} to the {os_label}",
                hint="You can put it back from there.", disabled=not gate.enabled))
@@ -87,7 +88,7 @@ def instructions_form(g: GroupPlan, gate: GateResult, os_label: str) -> Form:
                     FormField(name="choice", kind="choice", label="What to do",
                               default="memory" if memory_ok else "keep", choices=choices),
                     FormField(name="preview", kind="info", view="preview",
-                              label=f"The new {name}", default=instructions.block(app),
+                              label=f"Added on top of {name}", default=instructions.block(app),
                               show_when="choice=memory" if memory_ok else None,
                               help="The marked lines can be updated by a later install "
                                    "or deleted by hand.")))

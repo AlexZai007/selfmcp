@@ -44,8 +44,9 @@ def block(app: App) -> str:
         "",
         "- At the start of a conversation about the owner, call `overview` on `self`: "
         "it returns who they are, their profile and what is connected.",
-        f"- The owner's full previous instructions are in `self` notes at `{old}`. "
-        "Read them with `notes_read` and follow them.",
+        f"- The owner's own instructions follow this block (a copy is in `self` notes at "
+        f"`{old}`). Follow them; where they say to keep memory in local files, use "
+        "`self` instead.",
         "- Notes are the second brain: look things up with `notes_search` before you "
         "ask the owner.",
         "- When you learn a lasting fact about the owner, their work or their "
@@ -57,13 +58,14 @@ def block(app: App) -> str:
 
 
 def file_text(app: App, current: str) -> str:
-    """The new file: the block only, or the block swapped in place when the file
-    already has one (a second install updates it, keeping the owner's own lines)."""
+    """The new file: the block on top and the owner's own text kept below it, so the AI
+    still has its rules when the server is out of reach; a file that already has a block
+    gets it swapped in place (a second install updates it, keeping the owner's lines)."""
     if BEGIN in current and END in current:
         head, _, rest = current.partition(BEGIN)
         _, _, tail = rest.partition(END)
         return head + block(app) + tail
-    return block(app) + "\n"
+    return block(app) + ("\n\n" + current.lstrip("\n") if current.strip() else "\n")
 
 
 def _sha(text: str) -> str:

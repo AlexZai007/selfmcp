@@ -207,6 +207,7 @@ def test_adopt_backs_up_rewrites_and_rollback_restores(tmp_path: Path) -> None:
     done = instructions.adopt(md, "claude_code", sd)
     text = md.read_text()
     assert text.startswith(instructions.BEGIN) and instructions.END in text
+    assert text.endswith("\n\n# me\nold rules\n")  # the owner's rules stay, under it
     assert done.backup.read_text() == "# me\nold rules\n"
     # a second install updates the block in place, keeping lines around it
     md.write_text("mine above\n" + text + "mine below\n")
