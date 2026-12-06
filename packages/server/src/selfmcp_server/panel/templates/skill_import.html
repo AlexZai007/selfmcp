@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block main %}
+<a class="back" href="/panel/skills">{{ icon("chevron", "flip") }}{{ t("skills.back") }}</a>
+<h1>{{ t("skills.import_heading") }}</h1>
+<p class="muted sk-lead">{{ t("skills.import_lead") }}</p>
+{% if error %}<div class="card problem" role="alert"><p class="err">{{ icon("warn") }} {{ t("skills.import_failed") }}</p><div class="sk-error" data-v>{{ error }}</div></div>{% endif %}
+{% if result %}
+<div class="card{% if not result.imported %} problem{% endif %}">
+{% if result.imported %}<p class="ok">{{ icon("check") }} {{ tn("skills.imported_n", result.imported|length) }}</p>
+<ul class="plain">{% for n in result.imported %}<li><a class="mono" href="/panel/skills/{{ n }}" data-v>{{ n }}</a></li>{% endfor %}</ul>{% endif %}
+{% if result.skipped %}<p class="err">{{ icon("warn") }} {{ tn("skills.skipped_n", result.skipped|length) }}</p>
+<ul class="plain">{% for n, why in result.skipped %}<li><span class="mono" data-v>{{ n }}</span> <span class="faint" data-v>{{ why }}</span></li>{% endfor %}</ul>
+<p class="muted small">{{ t("skills.skipped_note") }}</p>{% endif %}
+</div>
+{% endif %}
+<div class="sk-import">
+<form method="post" action="/panel/skills/+import" enctype="multipart/form-data" class="card sk-way">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="how" value="zip">
+<h2>{{ icon("folder") }} {{ t("skills.way_zip") }}</h2>
+<p class="muted">{{ t("skills.way_zip_note", mb=max_mb) }}</p>
+<input type="file" name="files" accept=".zip,application/zip" required aria-label="{{ t('skills.way_zip') }}">
+<label>{{ t("skills.import_name") }}<input name="name" value="{{ name }}" maxlength="64" class="mono" placeholder="{{ t('skills.import_name_ph') }}"></label>
+<button class="primary">{{ t("skills.import_go") }}</button>
+</form>
+<form method="post" action="/panel/skills/+import" enctype="multipart/form-data" class="card sk-way">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="how" value="folder">
+<h2>{{ icon("folder") }} {{ t("skills.way_folder") }}</h2>
+<p class="muted">{{ t("skills.way_folder_note") }}</p>
+<input type="file" name="files" multiple webkitdirectory required aria-label="{{ t('skills.way_folder') }}">
+<label>{{ t("skills.import_name") }}<input name="name" value="{{ name }}" maxlength="64" class="mono" placeholder="{{ t('skills.import_name_ph') }}"></label>
+<button class="primary">{{ t("skills.import_go") }}</button>
+</form>
+<form method="post" action="/panel/skills/+import" class="card sk-way sk-way-wide">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="how" value="text">
+<h2>{{ icon("notes") }} {{ t("skills.way_text") }}</h2>
+<p class="muted">{{ t("skills.way_text_note") }}</p>
+<textarea data-v name="text" rows="10" class="mono" spellcheck="false" placeholder="{{ t('skills.way_text_ph') }}" aria-label="{{ t('skills.way_text') }}">{{ text }}</textarea>
+<label>{{ t("skills.import_name") }}<input name="name" value="{{ name }}" maxlength="64" class="mono" placeholder="{{ t('skills.import_name_ph') }}"></label>
+<button class="primary">{{ t("skills.import_go") }}</button>
+</form>
+</div>
+{% endblock %}

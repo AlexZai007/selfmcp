@@ -1,24 +1,69 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_skill_help.html" import skill_help %}
 {% block main %}
-<div class="row head"><h1>{{ t("skills.heading") }}</h1></div>
+<div class="row head sk-head">
+<div><h1>{{ t("skills.heading") }}</h1><p class="muted sk-lead">{{ t("skills.lead") }}</p></div>
+{% if available %}<div class="actions"><a class="button" href="/panel/skills/+import">{{ icon("folder") }}<span>{{ t("skills.import") }}</span></a><a class="button primary" href="/panel/skills/+new">{{ icon("plus") }}<span>{{ t("skills.new") }}</span></a></div>{% endif %}
+</div>
 {% if not available %}<p class="warn">{{ t("skills.unavailable") }}</p>{% else %}
-{% if rows %}<p class="stats"><span><b>{{ rows|length }}</b> {{ t("skills.count") }}</span></p>{% endif %}
-<div class="list">
-{% for s in rows %}
-<div class="list-row">
+{% if not rows %}
+<div class="card sk-empty">
+<span class="sk-empty-ic">{{ icon("skills") }}</span>
+<h2>{{ t("skills.empty_title") }}</h2>
+<p class="muted">{{ t("skills.empty_text") }}</p>
+<div class="actions sk-center"><a class="button primary" href="/panel/skills/+new">{{ icon("plus") }}<span>{{ t("skills.new") }}</span></a><a class="button" href="/panel/skills/+import">{{ icon("folder") }}<span>{{ t("skills.import") }}</span></a></div>
+</div>
+{{ skill_help(open=True) }}
+{% else %}
+{{ skill_help() }}
+<div class="sk-bar">
+<label class="search-inline sk-search">{{ icon("search") }}<input type="search" data-filter="sk-row" value="{{ query }}" placeholder="{{ t('skills.search') }}" aria-label="{{ t('skills.search') }}"></label>
+<nav class="seg-links" aria-label="{{ t('skills.filter') }}">
+{% for key in ["all", "on", "off", "fix"] %}<a href="/panel/skills{{ '' if key == 'all' else '?show=' + key }}"{% if show == key %} aria-current="true"{% endif %}>{{ t("skills.show_" + key) }} <span class="faint">{{ counts[key] }}</span></a>{% endfor %}
+</nav>
+</div>
+<div class="list sk-list">
+{% for s in shown %}
+<div class="list-row sk-row{% if not s.enabled %} is-off{% endif %}" data-search="{{ s.name }} {{ s.description }}">
 <span class="mcp-icon" aria-hidden="true">{{ icon("skills") }}</span>
 <div class="list-main">
-<div class="list-title mono" data-v>{{ s.name }}</div>
-<div class="list-sub" data-v>{{ s.trigger or s.description }}</div>
-{% if s.files %}<div class="facts"><span>{{ icon("notes") }}{{ tn("skills.files_n", s.files|length + 1) }}</span></div>{% endif %}
+<div class="sk-title"><a class="sk-link mono" href="/panel/skills/{{ q(s.name) }}" data-v>{{ s.name }}</a>
+{% if not s.valid %}<span class="tag state-error">{{ icon("warn") }}{{ t("skills.needs_fix") }}</span>{% elif not s.enabled %}<span class="tag">{{ t("skills.off") }}</span>{% endif %}</div>
+{% if s.description %}<div class="sk-desc" data-v>{{ s.description }}</div>{% else %}<div class="sk-desc faint">{{ t("skills.no_description") }}</div>{% endif %}
+{% if not s.valid %}<div class="sk-problem err">{{ t("skills.problem") }} <span data-v>{{ s.problem }}</span></div>{% endif %}
+<div class="facts">
+<span title="{{ t('skills.origin') }}">{{ icon("link") }}{{ t("skills.origin_" + s.origin.kind) if s.origin.kind in ["panel", "import_zip", "import_folder", "import_text", "copy", "restored"] else t("skills.origin_outside") }}{% if s.origin.kind == "copy" %} <span class="mono" data-v>{{ s.origin.source }}</span>{% endif %}</span>
+<span>{{ icon("file") }}{{ tn("skills.files_n", s.file_count) }} · {{ v(size(s.size)) }}</span>
+<span>{{ icon("clock") }}{{ t("skills.changed") }} {{ ago(s.updated_at) }}</span>
+<span>{{ icon("activity") }}{% if s.uses %}{{ tn("skills.used_n", s.uses) }} · {{ t("skills.last") }} {{ ago(s.last_used) }}{% else %}{{ t("skills.not_used") }}{% endif %}</span>
 </div>
-{% if s.updated_at %}<span class="faint">{{ dt(s.updated_at) }}</span>{% endif %}
+</div>
+<form method="post" action="/panel/skills/{{ q(s.name) }}/enabled" class="sk-toggle" data-autosubmit>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/panel/skills{{ '' if show == 'all' else '?show=' + show }}">
+<input type="hidden" name="on" value="{{ '0' if s.enabled else '1' }}">
+<label class="switch" title="{{ t('skills.toggle_hint') }}"><input type="checkbox"{% if s.enabled and s.valid %} checked{% endif %}{% if not s.valid %} disabled{% endif %} aria-label="{{ t('skills.toggle_hint') }}"><span class="switch-ui" aria-hidden="true"></span><span class="switch-txt">{{ t("skills.on") if s.enabled and s.valid else t("skills.off") }}</span></label>
+<button class="js-hide">{{ t("skills.turn_off") if s.enabled else t("skills.turn_on") }}</button>
+</form>
+<a class="sk-open" href="/panel/skills/{{ q(s.name) }}" aria-label="{{ t('skills.open') }}">{{ icon("chevron") }}</a>
 </div>
 {% else %}
-<div class="empty">{{ t("skills.empty") }}<br><code>selfmcp skills add &lt;folder&gt;</code></div>
+<div class="empty">{{ t("skills.none_here") }}</div>
 {% endfor %}
+<div class="empty" data-nomatch-for="sk-row" hidden>{{ t("skills.no_match") }}</div>
 </div>
-<p class="muted">{{ t("skills.note") }}</p>
+{% endif %}
+{% if trash %}
+<details class="card sk-trash"{% if not rows %} open{% endif %}>
+<summary>{{ icon("trash") }}<span>{{ t("skills.trash_title") }}</span> <span class="faint">{{ trash|length }}</span></summary>
+<p class="muted small">{{ t("skills.trash_note") }}</p>
+<ul class="mini">
+{% for item in trash %}
+<li><span><span class="mono" data-v>{{ item.skill }}{% if item.kind == "file" %}/{{ item.path }}{% endif %}</span> <span class="faint">{{ t("skills.trash_skill") if item.kind == "skill" else t("skills.trash_file") }} · {{ ago(item.at) }}</span></span>
+<form method="post" action="/panel/skills/+trash/{{ item.id }}/restore" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sk-small">{{ icon("refresh") }}{{ t("skills.restore") }}</button></form></li>
+{% endfor %}
+</ul>
+</details>
+{% endif %}
 {% endif %}
 {% endblock %}

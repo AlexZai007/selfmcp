@@ -854,6 +854,7 @@ Commit authors (§8.1) are built from the credential, not the client label: `own
 ## 9. Skills and profile
 
 - Skills `/data/skills/<name>/SKILL.md` (+ files). Exposed as: Skills extension (Claude Code ≥ 2.1.331), MCP prompts (`/self:<name>`), and `get_skill` (service tool, always listed). Skill names + one-line triggers are part of `overview` and instructions (U7).
+- Owner panel (ADR 0108): skills can be switched off (hidden from every client surface), edited, imported/exported; every change is a git commit in the skills folder, deletes go to `.trash/` and can be restored; per-skill use counts in `.selfmcp/usage.json`.
 - `SKILL.md` front matter may carry `applies_to` / `requires` (§5.5). `get_skill` prepends the applicability line for the calling device; `overview` marks skills that do not apply here; a skill set to "hide when not applicable" is left out of `overview`, prompts and the Skills extension list for that connection (still readable by name).
 - Profile `/data/profile/PROFILE.md` (migrated from `CLAUDE.md`/`AGENTS.md`); `## Summary` section (or first 2,000 chars) feeds instructions (trimmed to budget) and `overview`. Full text: resource `self://profile`, prompt `/self:profile`. Panel shows "what the model sees" per client family.
 

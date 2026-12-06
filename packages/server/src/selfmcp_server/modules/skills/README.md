@@ -14,6 +14,9 @@ Interface:
   `does_not_apply` of an opted-in skill hides it from lists; reading by name always works,
   `get_skill` puts the applicability line first. Manifests carry sha256 + size of the bytes
   served on `skill://<name>/<path>`.
+- `manage.py` (ADR 0108): `SkillAdmin` for the panel: every folder (valid or not), on/off
+  and origin in `.selfmcp/skills.json`, use counts in `.selfmcp/usage.json`, edit/rename,
+  files, duplicate, zip import/export, git history + restore, deletes to `.trash/`.
 - `front.py`: what `mcp_front` calls (prompts, resources incl. `self://profile`,
   `skills/list`, `skills/get`, overview list); owner principals with an MCP scope only.
 

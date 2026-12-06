@@ -1,0 +1,18 @@
+{% from "_icons.html" import icon %}
+{% macro skill_help(open=False) %}
+<details class="card sk-help"{% if open %} open{% endif %}>
+<summary>{{ icon("info") }}<span>{{ t("skills.help_title") }}</span></summary>
+<div class="sk-help-body">
+<p>{{ t("skills.help_what") }}</p>
+<div class="sk-steps">
+<div class="sk-step"><span class="sk-num">1</span><div><b>{{ t("skills.help_step1_h") }}</b><p class="muted">{{ t("skills.help_step1") }}</p></div></div>
+<div class="sk-step"><span class="sk-num">2</span><div><b>{{ t("skills.help_step2_h") }}</b><p class="muted">{{ t("skills.help_step2") }}</p></div></div>
+<div class="sk-step"><span class="sk-num">3</span><div><b>{{ t("skills.help_step3_h") }}</b><p class="muted">{{ t("skills.help_step3") }}</p></div></div>
+</div>
+<dl class="sk-clients">
+<dt>{{ t("skills.help_cc") }}</dt><dd>{{ t("skills.help_cc_how") }} <code>/mcp__self__&lt;name&gt;</code></dd>
+<dt>{{ t("skills.help_other") }}</dt><dd>{{ t("skills.help_other_how") }} <code>get_skill("&lt;name&gt;")</code></dd>
+</dl>
+</div>
+</details>
+{% endmacro %}

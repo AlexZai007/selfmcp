@@ -53,6 +53,13 @@ def parse_skill_uri(uri: str) -> tuple[str, str] | None:
     return name, rel
 
 
+async def _used(store: Any, name: str) -> None:
+    """Per-skill use count (owner's Skills screen); a store without one is fine."""
+    note = getattr(store, "note_use", None)
+    if note is not None:
+        await note(name)
+
+
 async def listed(store: SkillSource, device: DeviceView | None,
                  surface: SkillSurface) -> list[SkillView]:
     return [v for v in await store.views(device) if skill_listed(v.skill, v.applicability,
@@ -84,6 +91,7 @@ async def get_skill(store: SkillSource, name: str,
         return False, (f"No skill named '{name[:60]}'. Skills: {', '.join(names)}."), {
             "error": "unknown_skill", "skills": names}
     s = doc.skill
+    await _used(store, s.name)
     text, structured = render_skill(s.name, s.trigger, doc.body.strip(), s.applies, device)
     structured["files"] = [skill_uri(s.name, f) for f in s.files]
     if s.files:
@@ -158,6 +166,7 @@ async def extension_get(store: Any, uri: str) -> dict[str, Any] | None:
     loaded = await store.loaded(parsed[0])
     if loaded is None:
         return None
+    await _used(store, loaded.skill.name)
     return {"resultType": "complete", "skill": extension_entry(loaded),
             "ttlMs": LIST_TTL_MS, "cacheScope": "private"}
 
@@ -171,6 +180,8 @@ async def read_skill_resource(store: Any, uri: str) -> dict[str, Any] | None:
     data = await store.read_file(*parsed)
     if data is None:
         return None
+    if parsed[1] == SKILL_FILE:
+        await _used(store, parsed[0])
     mime = mime_of(parsed[1])
     if mime != "application/octet-stream":
         try:
