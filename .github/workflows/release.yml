@@ -79,8 +79,9 @@ jobs:
       fail-fast: true
       matrix:
         # orchestrator runs the app image (compose default): it is pinned to app's digest
-        # in the metadata job, never built twice. cloud is built once its Dockerfile exists.
-        component: [app, vaultd, updater, backup, runner-python, runner-node, egress-proxy, cloud]
+        # in the publish job, never built twice. cloud and front-caddy (SelfMCP Cloud, ADR 0104)
+        # and telemetry-collector (ADR 0105) are built whenever the tag has their Dockerfile.
+        component: [app, vaultd, updater, backup, runner-python, runner-node, egress-proxy, cloud, front-caddy, telemetry-collector]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

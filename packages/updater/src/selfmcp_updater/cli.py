@@ -3,6 +3,11 @@
     serve                      daemon (daily check, planned apply) + API for the panel
     init --release F --signature F --key F [--channel stable|alpha]
                                trust a key and record the installed release (verified)
+    init --running --key F [--channel stable|alpha]
+                               adopt a stack that runs no release yet (a build from
+                               source): record what runs now as seq 0, so the first
+                               published release arrives as a normal, guarded update
+                               with snapshot, health gate and rollback (ADR 0106)
     status                     the state file
     check                      check now; applies only when the window says so
     apply-now                  check now and apply without waiting for the window or a
@@ -46,8 +51,9 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve")
     i = sub.add_parser("init")
-    i.add_argument("--release", required=True, type=Path)
-    i.add_argument("--signature", required=True, type=Path)
+    i.add_argument("--release", type=Path)
+    i.add_argument("--signature", type=Path)
+    i.add_argument("--running", action="store_true")
     i.add_argument("--key", required=True, type=Path)
     i.add_argument("--channel", choices=("stable", "alpha"), default="stable")
     for name in ("status", "check", "apply-now", "resume", "self-update"):
@@ -73,7 +79,12 @@ def main(argv: list[str] | None = None) -> int:
             _print(up.state.to_json())
             return 0
         with store.lock():
+            if args.cmd == "init" and args.running:
+                return _adopt_running(up, stack, args)
             if args.cmd == "init":
+                if args.release is None or args.signature is None:
+                    _print({"error": "give --release and --signature, or --running"})
+                    return 1
                 key_text = args.key.read_text("utf-8")
                 try:
                     rel = check_signed(args.release.read_bytes(),
@@ -115,6 +126,40 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     _print(out.to_json())
     return 0 if out.outcome in ("done", "up_to_date", "waiting") else 1
+
+
+RUNNING_DEFAULTS = {"app": "selfmcp-app:dev", "vaultd": "selfmcp-vaultd:dev",
+                    "updater": "selfmcp-updater:dev"}
+
+
+def _adopt_running(up: Any, stack: Any, args: argparse.Namespace) -> int:
+    """What the stack runs now becomes installed seq 0: its .env image pins (compose
+    defaults where none is pinned) and the database's current revision."""
+    from selfmcp_updater.compose import COMPONENT_ENV
+
+    if up.store.load() is not None:
+        _print({"error": "already initialised", "message": "the updater has a state"})
+        return 1
+    env = stack.c.read_env()
+    images = {comp: env[var] for comp, var in COMPONENT_ENV.items() if env.get(var)}
+    for comp, default in RUNNING_DEFAULTS.items():
+        images.setdefault(comp, default)
+    images.setdefault("orchestrator", images["app"])
+    head = asyncio.run(stack_head(stack))
+    if head is None:
+        _print({"error": "no_database", "message": "the database revision is unreadable"})
+        return 1
+    st = up.initialise(InstalledRelease(version="0.0.0", seq=0, migration_head=head,
+                                        images=images, channel=args.channel),
+                       args.key.read_text("utf-8"))
+    _print(st.to_json())
+    return 0
+
+
+async def stack_head(stack: Any) -> str | None:
+    from selfmcp_updater.compose import ComposeMigrator
+
+    return await ComposeMigrator(stack.c).current_head()
 
 
 def _serve(s: UpdaterSettings) -> int:

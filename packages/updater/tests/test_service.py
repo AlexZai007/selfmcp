@@ -147,6 +147,34 @@ def test_cli_init_verifies_before_trusting(tmp_path: Path, monkeypatch: pytest.M
     assert FileUpdaterStore(tmp_path / "data").load().held is True  # type: ignore[union-attr]
 
 
+@posix_only
+def test_cli_init_running_adopts_what_runs_as_seq_zero(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    from selfmcp_updater import cli
+
+    monkeypatch.setenv("SELFMCP_UPDATER_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("SELFMCP_STACK_DIR", str(tmp_path))
+    (tmp_path / ".env").write_text("SELFMCP_APP_IMAGE=selfmcp-app:built\n"
+                                   "SELFMCP_RUNNER_PYTHON_IMAGE=selfmcp-runner-python:dev\n")
+    k = new_test_key()
+    (tmp_path / "k.pub").write_text(k.public.to_text())
+
+    async def head(stack: Any) -> str:
+        return "0012_vault_reveal_open"
+
+    monkeypatch.setattr(cli, "stack_head", head)
+    args = ["init", "--running", "--key", str(tmp_path / "k.pub"), "--channel", "alpha"]
+    assert cli.main(args) == 0
+    out = json.loads(capsys.readouterr().out)
+    inst = out["installed"]
+    assert inst["seq"] == 0 and inst["migration_head"] == "0012_vault_reveal_open"
+    assert inst["images"]["app"] == inst["images"]["orchestrator"] == "selfmcp-app:built"
+    assert inst["images"]["runner-python"] == "selfmcp-runner-python:dev"
+    assert out["channel"] == "alpha"
+    assert cli.main(args) == 1  # never over an existing state
+
+
 def test_fake_store_matches_file_store_format(tmp_path: Path) -> None:
     k = new_test_key()
     fake, real = FakeUpdaterStore(), FileUpdaterStore(tmp_path)
