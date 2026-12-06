@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block tag %}Console{% endblock %}
+{% block body %}
+<main class="wrap"><section class="hero">
+<h1>Set up the owner console</h1>
+{% if error %}<div class="note err" role="alert">{{ error }}</div>{% endif %}
+{% if not secret %}
+<form method="post" action="/setup?t={{ token }}" class="card" autocomplete="off">
+<input type="hidden" name="step" value="password">
+<p class="small muted">At least 12 characters. It is separate from your own SelfMCP's password.</p>
+<p><input type="password" name="password" placeholder="New password" aria-label="New password" required minlength="12" autocomplete="new-password"></p>
+<p><input type="password" name="password2" placeholder="Repeat it" aria-label="Repeat the password" required minlength="12" autocomplete="new-password"></p>
+<button type="submit">Next</button>
+</form>
+{% else %}
+<form method="post" action="/setup?t={{ token }}" class="card" autocomplete="off">
+<input type="hidden" name="step" value="code">
+<p>Add this key to your authenticator app (“enter a setup key”), or open the link on the phone that has the app:</p>
+<div class="copy-row"><pre class="cmd" id="totp-key">{{ secret }}</pre><button class="ghost small" data-copy="totp-key" type="button">Copy</button></div>
+{% if uri %}<p class="small"><a href="{{ uri }}">Open in the authenticator app</a></p>{% endif %}
+<p><input name="code" placeholder="The 6-digit code it shows" aria-label="Authenticator code" inputmode="numeric" required autocomplete="one-time-code"></p>
+<button type="submit">Finish</button>
+</form>
+{% endif %}
+</section></main>
+{% endblock %}

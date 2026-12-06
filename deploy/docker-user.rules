@@ -49,7 +49,9 @@ case "$CMD" in
     ipt -A "$CHAIN" -s "$POOL" -p udp --dport 53 -j DROP
     ipt -A "$CHAIN" -s "$POOL" -p tcp --dport 53 -j DROP
     ACKS=""
-    for f in "$DIR"/*.rules; do
+    # one file per runner; SelfMCP Cloud tenants write into their own subfolder
+    # (<DIR>/t-<name>/, ADR 0104), so equal instance ids of two tenants never collide
+    for f in "$DIR"/*.rules "$DIR"/*/*.rules; do
       [ -e "$f" ] || continue
       subnet=""
       serial=""

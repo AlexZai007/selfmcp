@@ -25,7 +25,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -363,6 +363,37 @@ def create_app(settings: Settings | None = None, *,
         except Exception:
             return JSONResponse({"status": "db_unavailable"}, status_code=503)
         return JSONResponse({"status": "ready"})
+
+    @app.get("/_cloud/usage", include_in_schema=False)
+    async def cloud_usage(request: Request) -> JSONResponse:
+        """Counts for the SelfMCP Cloud console (ADR 0104): no names, no content. Only
+        with ``SELFMCP_CLOUD_USAGE_TOKEN`` set (a hosted tester's stack); the front proxy
+        does not route this path, the host reads it inside the container."""
+        import hmac
+        import os
+
+        want = os.environ.get("SELFMCP_CLOUD_USAGE_TOKEN", "")
+        got = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if len(want) < 32 or not hmac.compare_digest(want, got):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        out: dict[str, object] = {"version": __version__}
+        try:
+            async with ctx.engine.connect() as conn:
+                out["mcps"] = (await conn.execute(text(
+                    "SELECT count(*) FROM upstream WHERE kind <> 'builtin' "
+                    "AND state <> 'removed'"))).scalar_one()
+                row = (await conn.execute(text(
+                    "SELECT count(*) FILTER (WHERE ts >= now() - interval '24 hours'), "
+                    "count(*) FILTER (WHERE ts >= now() - interval '10 minutes'), max(ts) "
+                    "FROM tool_call WHERE ts >= now() - interval '30 days' "
+                    "AND eval_run_id IS NULL"))).one()
+                out["calls_24h"], out["calls_10m"] = int(row[0]), int(row[1])
+                out["last_call_at"] = row[2].isoformat() if row[2] else None
+                out["owner"] = (await conn.execute(text(
+                    "SELECT count(*) FROM owner"))).scalar_one() > 0
+        except Exception as exc:  # the console shows "unknown", never a stack trace
+            out["error"] = type(exc).__name__
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     for router, prefix in ctx.routers:
         app.include_router(router, prefix=prefix)

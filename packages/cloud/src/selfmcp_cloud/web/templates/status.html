@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="wrap">
+<section class="hero">
+{% if t.status == "provisioning" %}
+<h1>Making {{ t.primary_host }}</h1>
+<p class="lead">Your own SelfMCP is being created. This page updates by itself.</p>
+<div class="card"><ul class="steps" id="steps" data-live="1">
+{% for s in prog.steps %}<li><span class="dot {{ s.state }}"></span><div><div>{{ s.label }}</div>{% if s.detail %}<div class="small muted">{{ s.detail }}</div>{% endif %}</div></li>{% else %}<li><span class="dot running"></span><div>Starting</div></li>{% endfor %}
+</ul></div>
+{% elif t.status == "failed" %}
+<h1>Something went wrong</h1>
+<p class="lead">Your SelfMCP at {{ t.primary_host }} could not be finished. Nothing is lost: your name is kept for you.</p>
+<div class="note err" role="alert">{{ t.last_error or "The host did not say why." }}</div>
+<form method="post" action="/join/retry"><button type="submit">Try again</button></form>
+<p class="small muted">If it fails again, the host has been told and will fix it; come back to this page later.</p>
+{% elif t.status in ("ready", "updating") %}
+{% if not t.setup_done %}
+<h1>Your SelfMCP is ready</h1>
+<p class="lead">Last step: set your password and your authenticator app on your own server. The link works once, for two hours.</p>
+{% if link %}
+<p><a class="btn big" href="{{ link }}">Set up {{ t.primary_host }}</a></p>
+{% else %}
+<div class="note warn">The setup link expired.</div>
+<form method="post" action="/join/new-link"><button type="submit">Get a new setup link</button></form>
+{% endif %}
+<p class="small muted">Your password never passes through this sign-up site: the setup page runs on your own server.</p>
+{% else %}
+<h1>You are all set</h1>
+<p class="lead">Your SelfMCP is at <a href="{{ lines.panel }}">{{ t.primary_host }}</a>. Connect your AI apps below.</p>
+{% endif %}
+<div class="card">
+<h2>Connect your AI</h2>
+<p class="small muted">After the setup above. Each app asks you to sign in to your SelfMCP once.</p>
+<h3>Claude Code (terminal)</h3>
+<div class="copy-row"><pre class="cmd" id="l-cc">{{ lines.claude_code }}</pre><button class="ghost small" data-copy="l-cc" type="button">Copy</button></div>
+<p class="small muted">Then type <code>/mcp</code> in Claude Code, choose <b>self</b> and approve in the browser.</p>
+<h3>claude.ai, Claude Desktop and the Claude mobile app</h3>
+<div class="copy-row"><pre class="cmd" id="l-ai">{{ lines.claude_ai }}</pre><button class="ghost small" data-copy="l-ai" type="button">Copy</button></div>
+<p class="small muted">In claude.ai open Settings, Connectors, Add custom connector, paste the address, name it self and click Connect.</p>
+<h3>Codex</h3>
+<div class="copy-row"><pre class="cmd" id="l-cx">{{ lines.codex }}</pre><button class="ghost small" data-copy="l-cx" type="button">Copy</button></div>
+<p class="small muted">Then run <code>codex mcp login self</code> and approve in the browser.</p>
+<h3>Check it</h3>
+<p class="small">In a new chat ask: “Call the self status tool.”</p>
+</div>
+{% elif t.status == "suspended" %}
+<h1>Paused</h1>
+<p class="lead">Your SelfMCP is paused by the host. Ask the person who invited you.</p>
+{% else %}
+<h1>Gone</h1>
+<p class="lead">This SelfMCP was removed by the host.</p>
+{% endif %}
+</section>
+</main>
+{% endblock %}

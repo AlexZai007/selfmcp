@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="wrap">
+<section class="hero">
+<h1>Your own SelfMCP, hosted for you</h1>
+<p class="lead">One remote MCP server for every AI you use: your profile, notes, skills, MCP servers and a password vault, the same in Claude Code, claude.ai, Codex, Cursor and on your phone. No server to rent, nothing to install.</p>
+{% if error %}<div class="note err" role="alert">{{ error }}</div>{% endif %}
+{% if cap.ok %}
+<form class="row" method="post" action="/join" autocomplete="off">
+<input class="code" name="code" value="{{ code }}" placeholder="Invite code, e.g. ABCD-EFGH-JKLM" aria-label="Invite code" required maxlength="40" autofocus>
+<button type="submit">Join the beta</button>
+</form>
+<p class="small muted">The beta is invite only. No invite yet? Ask the person who told you about SelfMCP.</p>
+{% else %}
+<div class="note warn">Sign-ups are paused: {{ cap.reason }}</div>
+{% endif %}
+</section>
+
+<div class="grid">
+<div class="card soft"><h2>Your own server</h2><p class="small muted">Every tester gets a full SelfMCP of their own: own database, own vault, own MCP runners on their own networks. Testers never see each other.</p></div>
+<div class="card soft"><h2>Two minutes</h2><p class="small muted">Pick a name, set your password and authenticator, then paste one line into Claude Code, claude.ai or Codex.</p></div>
+<div class="card soft"><h2>Leave any time</h2><p class="small muted">Export everything with one command and move it to your own server or computer.</p></div>
+</div>
+
+<div class="card">
+<h2>What the host can and cannot see</h2>
+<p class="small">Your SelfMCP runs on a server run by the SelfMCP project. Please read this before you join:</p>
+<ul class="small">
+<li><b>Vault secrets</b> (passwords, tokens, keys you put in the vault) are encrypted with your master password. The host cannot read them.</li>
+<li><b>Everything else</b> (notes, files, profile, skills, MCP settings, the call log) is stored on that server and is <b>not encrypted at rest</b>. The server's administrator could technically read it. Do not put anything there you would not trust the host with.</li>
+<li><b>Statistics</b>: anonymous counts (how many tools, calls, errors; no names, no content) are sent to the project, on by default. You can switch them off during setup or later in your panel.</li>
+<li>This is a beta: there are no backups made for you yet. Keep copies of what matters.</li>
+</ul>
+</div>
+</main>
+{% endblock %}

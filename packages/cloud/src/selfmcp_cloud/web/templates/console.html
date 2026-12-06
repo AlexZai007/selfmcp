@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Console - SelfMCP Cloud{% endblock %}
+{% block tag %}Console{% endblock %}
+{% block topright %}
+<div class="acts">
+{% if stats_url %}<a class="btn ghost small" href="{{ stats_url }}">Statistics dashboard</a>{% endif %}
+<a class="btn ghost small" href="{{ site_url }}">Sign-up page</a>
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ s.csrf }}"><button class="ghost small" type="submit">Sign out</button></form>
+</div>
+{% endblock %}
+{% block body %}
+<main class="wide">
+{% set msgs = {"suspend_ok": "Suspended.", "resume_ok": "Resumed.", "limits_ok": "Limits saved; the stack was restarted with them.", "delete_ok": "Deleted: stopped and archived to the trash. Purge it below when you are sure.", "retry_ok": "Provisioning started again.", "revoked": "Invite revoked.", "rollout": "Update roll-out started; it goes one server at a time.", "purged": "Trash entry purged for good.", "confirm_name": "Type the exact name to confirm.", "bad_invite": "Uses and days must be numbers.", "unknown": "Unknown tenant or action."} %}
+{% if flash and flash in msgs %}<div class="note {{ 'warn' if flash in ('confirm_name','bad_invite','unknown') else 'ok' }}">{{ msgs[flash] }}</div>{% endif %}
+
+<div class="stats">
+<div class="stat"><b>{{ host.mem_available_mb or "?" }} / {{ host.mem_total_mb or "?" }} MB</b><span>memory available / total</span></div>
+<div class="stat"><b>{{ host.load1 if host.load1 is not none else "?" }}</b><span>load (1 min), {{ host.cpus or "?" }} CPUs</span></div>
+<div class="stat"><b>{{ ((host.free_mb or 0) / 1024) | round(1) }} GB</b><span>disk free of {{ ((host.total_mb or 0) / 1024) | round(0) | int }} GB</span></div>
+<div class="stat"><b>{{ "Open" if cap.ok else "Paused" }}</b><span>{{ "sign-ups" if cap.ok else cap.reason }}</span></div>
+</div>
+
+<div class="section-head"><h2>Tenants</h2><span class="small muted">numbers refresh every minute; nothing private is read</span></div>
+<div class="card scroll">
+<table>
+<tr><th>Name</th><th>Status</th><th>Created</th><th>Last activity</th><th>RAM</th><th>CPU</th><th>Disk</th><th>MCPs</th><th>Calls 24h</th><th>Version</th><th></th></tr>
+{% for r in rows %}{% set t = r.t %}
+<tr>
+<td><b>{{ t.name }}</b>{% if t.adopted %} <span class="faint small">owner</span>{% endif %}<br><a class="small" href="{{ t.url }}/panel">{{ t.primary_host }}</a>
+{% if t.aliases %}<div class="small faint">also {{ t.aliases | join(", ") }}</div>{% endif %}</td>
+<td><span class="pill"><span class="dot {{ t.status }}"></span>{{ t.status }}</span>
+{% if r.online %}<br><span class="pill small"><span class="dot done"></span>online now</span>{% endif %}
+{% if t.status == "ready" and not t.setup_done %}<br><span class="small faint">owner not set up yet</span>{% endif %}
+{% if t.last_error %}<div class="small errtext">{{ t.last_error[:160] }}</div>{% endif %}</td>
+<td class="small">{{ t.created_at | date }}</td>
+<td class="small">{{ r.last_call_at | iso_age }}</td>
+<td class="small">{{ r.mem_mb }} MB<br><span class="faint">{{ r.containers }} up{% if r.runners %}, {{ r.runners }} runners{% endif %}</span></td>
+<td class="small">{{ r.cpu_pct }}%</td>
+<td class="small">{{ r.disk_mb }}{% if r.disk_quota_mb %} / {{ r.disk_quota_mb }}{% endif %} MB
+{% if r.disk_quota_mb %}<progress class="{{ 'hot' if r.over_quota else '' }}" max="{{ r.disk_quota_mb }}" value="{{ [r.disk_mb, r.disk_quota_mb] | min }}"></progress>{% endif %}</td>
+<td class="small">{{ r.mcps if r.mcps is not none else "?" }}{% if t.limits.max_mcps %} / {{ t.limits.max_mcps }}{% endif %}</td>
+<td class="small">{{ r.calls_24h if r.calls_24h is not none else "?" }}</td>
+<td class="small mono">{{ t.version or "?" }}</td>
+<td>
+<div class="acts">
+{% if t.status == "ready" %}
+<form method="post" action="/tenants/{{ t.name }}"><input type="hidden" name="csrf" value="{{ s.csrf }}"><input type="hidden" name="action" value="suspend"><button class="ghost small">Suspend</button></form>
+{% if not t.setup_done %}<form method="post" action="/tenants/{{ t.name }}"><input type="hidden" name="csrf" value="{{ s.csrf }}"><input type="hidden" name="action" value="setup_link"><button class="ghost small">New setup link</button></form>{% endif %}
+{% elif t.status == "suspended" %}
+<form method="post" action="/tenants/{{ t.name }}"><input type="hidden" name="csrf" value="{{ s.csrf }}"><input type="hidden" name="action" value="resume"><button class="ghost small">Resume</button></form>
+{% elif t.status == "failed" %}
+<form method="post" action="/tenants/{{ t.name }}"><input type="hidden" name="csrf" value="{{ s.csrf }}"><input type="hidden" name="action" value="retry"><button class="ghost small">Retry</button></form>
+{% endif %}
+</div>
+{% if not t.adopted %}
+<details><summary>Quota and delete</summary>
+<form method="post" action="/tenants/{{ t.name }}"><input type="hidden" name="csrf" value="{{ s.csrf }}"><input type="hidden" name="action" value="limits">
+<div class="lim">
+<label>App MB<input type="number" name="app_mb" value="{{ t.limits.app_mb }}"></label>
+<label>Worker MB<input type="number" name="worker_mb" value="{{ t.limits.worker_mb }}"></label>
+<label>Postgres MB<input type="number" name="postgres_mb" value="{{ t.limits.postgres_mb }}"></label>
+<label>Orchestrator MB<input type="number" name="orchestrator_mb" value="{{ t.limits.orchestrator_mb }}"></label>
+<label>CPUs each<input name="cpus" value="{{ t.limits.cpus }}"></label>
+<label>Disk MB<input type="number" name="disk_mb" value="{{ t.limits.disk_mb }}"></label>
+<label>Max MCPs<input type="number" name="max_mcps" value="{{ t.limits.max_mcps }}"></label>
+</div>
+<button class="small">Save and restart</button></form>
+<form method="post" action="/tenants/{{ t.name }}" class="row" data-confirm="Stop {{ t.name }} and archive its data to the trash?"><input type="hidden" name="csrf" value="{{ s.csrf }}"><input type="hidden" name="action" value="delete">
+<p class="small muted">Delete = stop + archive every volume to the host's trash. Nothing is removed until you purge the trash entry.</p>
+<input name="confirm" placeholder="type {{ t.name }}" aria-label="Type the name to confirm"><button class="danger small">Delete to trash</button></form>
+</details>
+{% endif %}
+{% if r.events %}<details><summary>Log</summary><ul class="small muted">{% for e in r.events %}<li>{{ e.ts | age }}: {{ e.step }} {{ e.state }} {{ e.message[:160] }}</li>{% endfor %}</ul></details>{% endif %}
+</td>
+</tr>
+{% else %}<tr><td colspan="11" class="muted">No tenants yet.</td></tr>{% endfor %}
+</table>
+</div>
+
+<div class="section-head" id="invites"><h2>Invites</h2></div>
+{% if new_code %}<div class="note ok">New invite code (shown once): <span class="mono" id="new-code">{{ new_code }}</span> <button class="ghost small" data-copy="new-code" type="button">Copy</button><br><span class="small">Send it with the link {{ site_url }}</span></div>{% endif %}
+<div class="card">
+<form method="post" action="/invites" class="row"><input type="hidden" name="csrf" value="{{ s.csrf }}">
+<input name="note" placeholder="Note, e.g. for Max" aria-label="Note" maxlength="120">
+<input type="number" name="uses" value="1" min="1" max="100" aria-label="Uses" title="How many sign-ups">
+<input type="number" name="days" value="14" min="0" max="365" aria-label="Days valid" title="Days valid (0 = no expiry)">
+<button type="submit">Create invite</button></form>
+<p class="small muted">Uses: how many people can sign up with it. Days: when it expires (0 = never). Only a hash is stored; the code is shown once.</p>
+<table>
+<tr><th>#</th><th>Code ends</th><th>Note</th><th>Used</th><th>Expires</th><th>State</th><th></th></tr>
+{% for i in invites %}
+<tr><td class="small">{{ i.id }}</td><td class="mono small">…{{ i.hint }}</td><td class="small">{{ i.note }}</td><td class="small">{{ i.uses }} / {{ i.max_uses }}</td>
+<td class="small">{{ i.expires_at | date if i.expires_at else "never" }}</td>
+<td class="small">{{ "usable" if i.usable(now) else ("revoked" if i.revoked else "used up or expired") }}</td>
+<td>{% if i.usable(now) %}<form method="post" action="/invites/revoke"><input type="hidden" name="csrf" value="{{ s.csrf }}"><input type="hidden" name="id" value="{{ i.id }}"><button class="ghost small">Revoke</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="7" class="muted small">No invites yet.</td></tr>{% endfor %}
+</table>
+</div>
+
+<div class="section-head" id="release"><h2>Release</h2></div>
+<div class="card">
+{% if release.error %}<div class="note warn">{{ release.error }}</div>{% else %}
+<dl class="kv">{% for k, v in release.items() %}<dt>{{ k }}</dt><dd class="mono">{{ v }}</dd>{% endfor %}</dl>{% endif %}
+<p class="small muted">Every tenant follows this release. A roll-out updates one server at a time (testers first, yours last), waits for its health check and rolls it back if it does not come up; it stops at the first failure.</p>
+<form method="post" action="/rollout" data-confirm="Roll this release out to every tenant now?"><input type="hidden" name="csrf" value="{{ s.csrf }}"><button {% if rollout.state == "running" %}disabled{% endif %}>Roll out to all</button></form>
+{% if rollout.log %}<h3>Last roll-out: {{ rollout.state }}</h3><ul class="small">{% for l in rollout.log %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+</div>
+
+<div class="section-head" id="trash"><h2>Trash</h2></div>
+<div class="card">
+<table><tr><th>Entry</th><th>Tenant</th><th>Size</th><th>Deleted</th><th></th></tr>
+{% for e in trash %}
+<tr><td class="mono small">{{ e.id }}</td><td class="small">{{ e.tenant }}</td><td class="small">{{ (e.bytes / 1048576) | round(1) }} MB</td><td class="small">{{ e.deleted_at | age }}</td>
+<td><form method="post" action="/trash/purge" class="row" data-confirm="Purge {{ e.id }} for good? This cannot be undone."><input type="hidden" name="csrf" value="{{ s.csrf }}"><input type="hidden" name="id" value="{{ e.id }}"><input name="confirm" placeholder="type {{ e.id }}" aria-label="Type the entry to confirm"><button class="danger small">Purge</button></form></td></tr>
+{% else %}<tr><td colspan="5" class="muted small">Empty.</td></tr>{% endfor %}
+</table>
+</div>
+
+<div class="section-head"><h2>Recent actions</h2></div>
+<div class="card"><ul class="small muted">{% for a in audits %}<li>{{ a.ts | age }}: {{ a.actor }} {{ a.action }} {{ a.detail[:120] }}</li>{% endfor %}</ul></div>
+</main>
+{% endblock %}

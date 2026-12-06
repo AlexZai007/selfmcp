@@ -75,6 +75,15 @@ def needs_runtime(source_kind: object) -> bool:
     return str(source_kind or "") != "remote"
 
 
+def _max_instances() -> int:
+    import os
+
+    try:
+        return max(0, int(os.environ.get("SELFMCP_CONNECTORS_MAX_INSTANCES", "0") or 0))
+    except ValueError:
+        return 0
+
+
 class NoRuntime(ConnectorError):
     """A package source on a server without the connector runtime (ADR 0095)."""
 
@@ -210,6 +219,9 @@ class ConnectorService:
                  server_hosts: tuple[str, ...] = (),
                  runtime_required: bool = False) -> None:
         self.store = store
+        # SelfMCP Cloud quota (ADR 0104): at most this many live MCPs; 0 = no limit. The
+        # host sets SELFMCP_CONNECTORS_MAX_INSTANCES for a tester's stack only.
+        self.max_instances = _max_instances()
         # True in the server wiring: without an orchestrator, package sources are refused
         # up front instead of being installed as instances that can never run (ADR 0095).
         # Off by default so unit tests can install package manifests over fakes.
@@ -328,6 +340,9 @@ class ConnectorService:
                                      "with --ns")
             raise ConnectorError(f"namespace {namespace} is taken")
         everything = [i for i in await self.store.instances() if i.state != "removed"]
+        if self.max_instances and not revive and len(everything) >= self.max_instances:
+            raise QuotaExceeded(f"this server allows {self.max_instances} MCP servers; "
+                                "remove one in the panel (MCP servers) to add another")
         if sum(1 for i in everything if i.state == "installing") >= INSTALL_QUEUE_MAX:
             raise QuotaExceeded(f"install queue is full ({INSTALL_QUEUE_MAX} installs "
                                 "running); try again when one finishes")

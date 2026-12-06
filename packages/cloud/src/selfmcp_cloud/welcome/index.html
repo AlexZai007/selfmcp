@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Set up your SelfMCP</title>
+<link rel="stylesheet" href="/_cloud/welcome/welcome.css">
+<link rel="icon" href="/_cloud/welcome/icon.svg" type="image/svg+xml">
+<script src="/_cloud/welcome/welcome.js" defer></script>
+</head>
+<body>
+<header class="top"><span class="brand"><img src="/_cloud/welcome/icon.svg" alt="">SelfMCP<span class="tag">Setup</span></span></header>
+<main class="wrap"><section class="hero">
+<h1 id="title">Set up your SelfMCP</h1>
+<p class="lead" id="lead">This page runs on your own server. What you type here goes only to it.</p>
+<div id="err" class="note err" role="alert" hidden></div>
+
+<div id="s-loading" class="card"><p class="muted">Checking your setup link…</p></div>
+
+<form id="s-password" class="card" hidden autocomplete="off">
+<h2>1. Your password</h2>
+<p class="small muted">It signs you in to your panel and unlocks your vault. At least 12 characters. Nobody, including the host, can reset it for you: you get a recovery phrase next.</p>
+<p><input type="password" id="pw1" placeholder="New password" aria-label="New password" minlength="12" required autocomplete="new-password"></p>
+<p><input type="password" id="pw2" placeholder="Repeat it" aria-label="Repeat the password" minlength="12" required autocomplete="new-password"></p>
+<button type="submit">Create my owner account</button>
+</form>
+
+<div id="s-phrase" class="card" hidden>
+<h2>2. Your recovery phrase</h2>
+<p class="small">Write it down on paper or save it in your password manager. With it you can get back in if you forget the password. It is shown only now.</p>
+<pre class="cmd" id="phrase"></pre>
+<p><label class="small"><input type="checkbox" id="phrase-ok"> I saved my recovery phrase</label></p>
+<button type="button" id="phrase-next" disabled>Next</button>
+</div>
+
+<form id="s-totp" class="card" hidden autocomplete="off">
+<h2>3. Your authenticator app</h2>
+<p class="small">In Google Authenticator, 1Password, Authy or similar choose “Enter a setup key” and paste this key (or, on the phone with the app, tap the link):</p>
+<div class="copy-row"><pre class="cmd" id="totp-key"></pre><button class="ghost small" type="button" id="copy-key">Copy</button></div>
+<p class="small"><a id="totp-link" href="#">Open in the authenticator app</a></p>
+<p><input id="totp-code" placeholder="The 6-digit code it shows" aria-label="Authenticator code" inputmode="numeric" required autocomplete="one-time-code"></p>
+<button type="submit">Confirm</button>
+</form>
+
+<div id="s-codes" class="card" hidden>
+<h2>Backup codes</h2>
+<p class="small">Each works once instead of an authenticator code. Keep them with the recovery phrase.</p>
+<pre class="cmd" id="codes"></pre>
+<button type="button" id="codes-next">Next</button>
+</div>
+
+<form id="s-stats" class="card" hidden>
+<h2>4. Anonymous statistics</h2>
+<p class="small">Counts only (how many tools, calls and errors, which client families); never names, content or addresses. It helps the project see what works. You can change it later in your panel.</p>
+<p><label><input type="checkbox" id="stats-on" checked> Send anonymous statistics</label></p>
+<p class="small muted">Backups: this beta makes none for you yet. You can add a backup target later in your panel (Settings, Backups).</p>
+<button type="submit">Finish</button>
+</form>
+
+<div id="s-done" class="card" hidden>
+<h2>Done. Connect your AI</h2>
+<p><a class="btn" id="panel-link" href="/panel">Open my panel</a></p>
+<h3>Claude Code (terminal)</h3>
+<div class="copy-row"><pre class="cmd" id="l-cc"></pre><button class="ghost small" type="button" data-c="l-cc">Copy</button></div>
+<p class="small muted">Then type <code>/mcp</code>, choose <b>self</b> and approve in the browser.</p>
+<h3>claude.ai, Claude Desktop, Claude mobile</h3>
+<div class="copy-row"><pre class="cmd" id="l-ai"></pre><button class="ghost small" type="button" data-c="l-ai">Copy</button></div>
+<p class="small muted">Settings, Connectors, Add custom connector: paste the address, name it self, click Connect.</p>
+<h3>Codex</h3>
+<div class="copy-row"><pre class="cmd" id="l-cx"></pre><button class="ghost small" type="button" data-c="l-cx">Copy</button></div>
+<p class="small muted">Then run <code>codex mcp login self</code> and approve in the browser.</p>
+<p class="small">Check it: in a new chat ask “Call the self status tool.”</p>
+</div>
+
+<div id="s-used" class="card" hidden>
+<h2>This setup link is used up or expired</h2>
+<p class="small">If you already finished the setup, sign in to <a href="/panel">your panel</a>. Otherwise go back to the sign-up page and ask for a new setup link.</p>
+</div>
+</section></main>
+</body>
+</html>

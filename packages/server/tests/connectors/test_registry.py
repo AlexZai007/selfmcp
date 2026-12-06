@@ -149,6 +149,20 @@ async def test_install_queue_limit(tmp_path: Any, key: Any, clock: Any) -> None:
         await mod.registry.add_instance("q", namespace="q_9")
 
 
+async def test_cloud_max_instances_quota(tmp_path: Any, key: Any, clock: Any,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """SelfMCP Cloud (ADR 0104): a tester's stack allows at most N live MCPs."""
+    from selfmcp_connectors_test_support import make_module
+
+    monkeypatch.setenv("SELFMCP_CONNECTORS_MAX_INSTANCES", "2")
+    mod = make_module(tmp_path, key, clock, None)
+    await mod.registry.install(manifest("q", instances="multiple"), origin=PASTE,
+                               namespace="q_0")
+    await mod.registry.add_instance("q", namespace="q_1")
+    with pytest.raises(QuotaExceeded, match="allows 2 MCP servers"):
+        await mod.registry.add_instance("q", namespace="q_2")
+
+
 async def test_service_instance_starts_after_setup(mod: ConnectorModule,
                                                    orch: FakeOrchestrator) -> None:
     inst = await mod.registry.install(manifest("svc", run={"mode": "service"}), origin=PASTE)

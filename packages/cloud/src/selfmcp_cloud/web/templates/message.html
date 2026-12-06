@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="wrap"><section class="hero">
+<h1>{{ title }}</h1>
+<p class="lead">{{ text }}</p>
+{% if code %}<div class="copy-row"><pre class="cmd" id="msg-code">{{ code }}</pre><button class="ghost small" data-copy="msg-code" type="button">Copy</button></div>{% endif %}
+{% if back %}<p><a class="btn ghost" href="{{ back }}">Back</a></p>{% endif %}
+</section></main>
+{% endblock %}

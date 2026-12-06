@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="wrap">
+<section class="hero">
+<h1>Pick your name</h1>
+<p class="lead">It becomes your address: <span class="mono">name.{{ domain }}</span>. Lowercase letters, digits and dashes, 3 to 24 characters. It cannot be changed later.</p>
+{% if error %}<div class="note err" role="alert">{{ error }}</div>{% endif %}
+{% if cap and not cap.ok %}<div class="note warn">{{ cap.reason }}</div>{% endif %}
+<form class="row" method="post" action="/join/name" autocomplete="off">
+<input name="name" value="{{ name }}" placeholder="yourname" aria-label="Name" required minlength="3" maxlength="24" pattern="[a-z][a-z0-9-]{1,22}[a-z0-9]" autofocus>
+<button type="submit">Create my SelfMCP</button>
+</form>
+<p class="small muted">Creating it takes about two minutes. Keep this tab open; you can also come back to it later.</p>
+</section>
+</main>
+{% endblock %}

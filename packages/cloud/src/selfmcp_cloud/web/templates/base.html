@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>{% block title %}SelfMCP Cloud{% endblock %}</title>
+<link rel="stylesheet" href="/static/cloud.css">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<script src="/static/cloud.js" defer></script>
+</head>
+<body>
+<header class="top">
+<a class="brand" href="/"><img src="/static/icon.svg" alt="">SelfMCP<span class="tag">{% block tag %}Cloud beta{% endblock %}</span></a>
+{% block topright %}{% endblock %}
+</header>
+{% block body %}{% endblock %}
+<footer>SelfMCP is open source (AGPL-3.0). One MCP for every AI you use.</footer>
+</body>
+</html>

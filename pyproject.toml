@@ -17,6 +17,7 @@ dependencies = [
     "selfmcp-embedder",
     "selfmcp-updater",
     "selfmcp-telemetry-relay",
+    "selfmcp-cloud",
 ]
 
 [tool.uv]
@@ -29,6 +30,7 @@ members = [
     "packages/connector-sdk", "packages/orchestrator", "packages/bridge",
     "packages/egress-proxy", "packages/vaultd", "packages/embedder",
     "packages/device-helper", "packages/updater", "packages/telemetry-relay",
+    "packages/cloud",
 ]
 # Connectors carry their own pyproject + uv.lock (manifest `source.lock`, ARCH §4.4) and are
 # built in the install container, so they are not workspace members.
@@ -48,6 +50,7 @@ selfmcp-embedder = { workspace = true }
 selfmcp-device-helper = { workspace = true }
 selfmcp-updater = { workspace = true }
 selfmcp-telemetry-relay = { workspace = true }
+selfmcp-cloud = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -89,7 +92,7 @@ ignore = ["S101", "RUF001", "RUF002", "RUF003"]
 known-first-party = ["selfmcp_core", "selfmcp_server", "selfmcp_installer", "selfmcp_eval",
                      "selfmcp_connector_sdk", "selfmcp_orchestrator", "selfmcp_bridge",
                      "selfmcp_egress_proxy", "selfmcp_vaultd", "selfmcp_embedder",
-                     "selfmcp_updater", "selfmcp_telemetry_relay"]
+                     "selfmcp_updater", "selfmcp_telemetry_relay", "selfmcp_cloud"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
@@ -108,6 +111,7 @@ mypy_path = [
     "packages/device-helper/src",
     "packages/updater/src",
     "packages/telemetry-relay/src",
+    "packages/cloud/src",
 ]
 explicit_package_bases = true
 exclude = ['/tests/', '/migrations/versions/']

@@ -12,7 +12,7 @@ mkdir -p "$DIR"
 chmod 0755 "$DIR"
 last=""
 while :; do
-  cur="$(cat "$DIR"/*.rules 2>/dev/null | sha256sum)"
+  cur="$(cat "$DIR"/*.rules "$DIR"/*/*.rules 2>/dev/null | sha256sum)"
   if [ "$cur" != "$last" ] \
       || ! iptables -w -C DOCKER-USER -j SELFMCP-ALLOW 2>/dev/null \
       || ! iptables -w -C INPUT -j SELFMCP-INPUT 2>/dev/null; then
