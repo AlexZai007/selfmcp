@@ -45,7 +45,7 @@ SERVER_STATE_PATH = "/opt/selfmcp/install-state.json"
 PhaseStatus = Literal["pending", "running", "needs_user", "done", "skipped", "failed"]
 FINISHED: frozenset[PhaseStatus] = frozenset({"done", "skipped"})
 BackupKind = Literal["s3", "b2", "r2", "sftp", "none"]
-CleanupChoice = Literal["keep", "trash"]
+CleanupChoice = Literal["keep", "trash", "memory"]  # memory: instructions rewritten
 
 _MAX_TEXT = 2000
 # Free text a phase may store (NEEDS_USER instructions, failure reasons): plain, one line.

@@ -43,7 +43,7 @@ from selfmcp_installer.paths.tables import (
     resolve,
     sync_root_of,
 )
-from selfmcp_installer.scan.options import MEMORY_OFF, ScanOptions
+from selfmcp_installer.scan.options import MEMORY_OFF, OWNER_SKIP, ScanOptions
 from selfmcp_installer.scan.reader import HostReader, TooLarge
 
 NOTE_EXT = frozenset({".md", ".canvas"})
@@ -171,6 +171,13 @@ class _Ctx:
             self.add("excluded", path, {"reason": spec.source})
         return True
 
+    def owner_skipped(self, path: Path, rel: str) -> bool:
+        """The owner unticked ``rel`` (or a folder above it): reported, never read."""
+        if not self.options.skipped(rel):
+            return False
+        self.add("excluded", path, {"reason": OWNER_SKIP})
+        return True
+
     def denied_here(self, path: Path) -> None:
         if _key(path) in self.denied:
             return
@@ -275,6 +282,8 @@ def _scan_vault(ctx: _Ctx, root: Path) -> None:
     ctx.vault_rel[_key(root)] = rel
     files = notes = size = 0
     for p in ctx.walk(root):
+        if ctx.owner_skipped(p, ctx.rel(p)):
+            continue
         files += 1
         if ctx.reader.is_placeholder(p):
             ctx.add("cloud_placeholder", p, {"rel": ctx.rel(p)})
@@ -376,6 +385,8 @@ def _content(ctx: _Ctx, r: Resolved) -> None:
         if kind == "claude_memory" and not ctx.options.include_memory:
             ctx.add("excluded", p, {"reason": MEMORY_OFF})  # the owner's choice: not read
             continue
+        if ctx.reader.exists(p) and ctx.owner_skipped(p, ctx.rel(p)):
+            continue
         app: dict[str, Any] = {"app": r.spec.client or "claude_code"}
         if ctx.reader.exists(p):
             flag = _upload_only(ctx, p)
@@ -387,7 +398,8 @@ def _content(ctx: _Ctx, r: Resolved) -> None:
             if not ctx.reader.is_dir(p):
                 continue
             files = [f for f in ctx.walk(p) if f.suffix.lower() in TEXT_EXT
-                     and not ctx.reader.is_placeholder(f)]
+                     and not ctx.reader.is_placeholder(f)
+                     and not ctx.owner_skipped(f, ctx.rel(f))]
             ctx.add(kind, p, {**app, "name": p.name, "rel": ctx.rel(p),
                               "files": [ctx.rel(f) for f in files],
                               "paths": [str(f) for f in files]}, "may_contain_secrets")

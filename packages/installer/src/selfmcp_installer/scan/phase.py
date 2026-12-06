@@ -12,7 +12,8 @@ from pathlib import Path
 from selfmcp_installer.clients.system import CommandRunner, SubprocessRunner
 from selfmcp_installer.contracts.state import InstallState
 from selfmcp_installer.contracts.types import OsName, PhaseId
-from selfmcp_installer.contracts.ui import Choice, Form, FormField, WizardBridge
+from selfmcp_installer.contracts.ui import Choice, Form, FormField, Item, WizardBridge
+from selfmcp_installer.scan import tree
 from selfmcp_installer.scan.cloud import hydrate
 from selfmcp_installer.scan.options import (
     MEMORY_OFF,
@@ -22,9 +23,14 @@ from selfmcp_installer.scan.options import (
 )
 from selfmcp_installer.scan.reader import HostReader
 from selfmcp_installer.scan.scanner import FINDINGS_FILE, ScanResult, scan
+from selfmcp_installer.scan.tree import human_size
 
 DENIED_FORM = "scan.denied"
 CHOICES_FORM = "scan.choices"
+CHECK_FORM = "scan.check"
+TREE_FIELD = "files"
+APP_NAMES = {"claude_code": "Claude Code", "claude_desktop": "Claude Desktop",
+             "cursor": "Cursor", "codex": "Codex", "opencode": "OpenCode"}
 
 
 def write_own_file(path: Path, text: str) -> None:
@@ -71,7 +77,20 @@ def memory_files(result: ScanResult) -> int:
         + len(result.of("claude_memory"))
 
 
-def choices_form(result: ScanResult) -> Form:
+def _mcp_items(result: ScanResult) -> tuple[Item, ...]:
+    out: dict[str, set[str]] = {}
+    for f in result.of("mcp_entry"):
+        name = str(f.payload.get("name", ""))
+        if name and name != "self":
+            out.setdefault(name, set()).add(APP_NAMES.get(str(f.payload.get("client")),
+                                                          str(f.payload.get("client"))))
+    return tuple(Item(label=n[:200], detail=", ".join(sorted(apps)))
+                 for n, apps in sorted(out.items(), key=lambda kv: kv[0].lower()))
+
+
+def choices_form(result: ScanResult, nodes: list[tree.Node] | None = None) -> Form:
+    """The short summary and two questions on top; "Show details" folds open the whole
+    list: size per top folder, every folder and file with a box, the MCP servers."""
     fields: list[FormField] = []
     memory = memory_files(result)
     if memory:
@@ -95,10 +114,56 @@ def choices_form(result: ScanResult) -> Form:
             default="download", choices=(
                 Choice(value="download", label="Download them first, then move them"),
                 Choice(value="skip", label="Skip them (they stay where they are)"))))
+    nodes = nodes or []
+    group = None
+    if nodes:
+        files = sum(n.files for n in nodes)
+        size = sum(n.bytes for n in nodes)
+        group = f"Show details: all {files} files ({human_size(size)}) and MCP servers"
+        fields.append(FormField(
+            name="sizes", kind="info", label="Size by folder", view="bars", group=group,
+            items=tuple(Item(label=n.label[:200], weight=n.bytes,
+                             detail=f"{n.files} files, {human_size(n.bytes)}")
+                        for n in sorted(nodes, key=lambda n: -n.bytes))))
+        choices = tree.choices(nodes)
+        fields.append(FormField(
+            name=TREE_FIELD, kind="multi_choice", required=False, view="tree",
+            group=group, label="Files that move",
+            help="Everything is ticked. Untick a folder to leave all of it on this "
+                 "computer, or open it and untick single files. Unticked files are not "
+                 "read, uploaded or moved to the Trash.",
+            choices=choices, default=tuple(c.value for c in choices)))
+    mcps = _mcp_items(result)
+    if mcps:
+        fields.append(FormField(
+            name="mcps", kind="info", view="status", label="MCP servers in your AI apps",
+            group=group,
+            help="You choose where each one runs a few steps later (your server or this "
+                 "computer).", items=mcps))
+    ask = "Two choices:" if memory and cloud else (
+        "One choice:" if memory or cloud else "Check the list if you like.")
     return Form(id=CHOICES_FORM, phase="scan", title="What moves to your server",
                 intro=found_lines(result) + " Notes, skills, instructions and MCP "
-                      "settings move; chat transcripts never do. Two choices:",
+                      f"settings move; chat transcripts never do. {ask}",
                 fields=tuple(fields), submit="Continue")
+
+
+def check_form(nodes: list[tree.Node], skip: tuple[str, ...]) -> Form:
+    """Shown only when the owner unticked something: the result in plain numbers."""
+    mv, mb, lv, lb = tree.counts(nodes, skip)
+    names = ", ".join(s.rsplit("/", 1)[-1] for s in skip[:6])
+    more = f" and {len(skip) - 6} more" if len(skip) > 6 else ""
+    moves = "moves" if mv == 1 else "move"
+    stays = "stays" if lv == 1 else "stay"
+    return Form(id=CHECK_FORM, phase="scan", title="Check your choice",
+                intro=f"{_n(mv, 'file')} ({human_size(mb)}) {moves} to your server.\n"
+                      f"{_n(lv, 'file')} ({human_size(lb)}) {stays} only on this "
+                      f"computer: {names}{more}.",
+                fields=(FormField(name="next", kind="choice", label="Is this right?",
+                                  default="ok", required=False, choices=(
+                                      Choice(value="ok", label="Yes, continue"),
+                                      Choice(value="change", label="No, let me change it"))),),
+                submit="Continue")
 
 
 @dataclass
@@ -135,7 +200,7 @@ class ScanPhase:
                 break
         assert result is not None
         if saved is None:
-            opts = await self._choose(result, ui)
+            opts = await self._choose(result, ui, state.os)
             save_options(self.selfmcp_dir, opts)
             if opts.cloud == "download" and result.of("cloud_placeholder"):
                 await self._download(state.os, result, ui)
@@ -148,17 +213,34 @@ class ScanPhase:
                       "\n".join(result.public_lines()) + "\n")
         return state.touch(scan=result.summary(FINDINGS_FILE))
 
-    async def _choose(self, result: ScanResult, ui: WizardBridge) -> ScanOptions:
-        form = choices_form(result)
+    async def _choose(self, result: ScanResult, ui: WizardBridge,
+                      os_name: OsName) -> ScanOptions:
+        rd = self.reader(os_name)
+        nodes = tree.build_tree(result, rd.size)
+        form = choices_form(result, nodes)
         if not form.fields:
             return ScanOptions()
-        ans = await ui.ask(form)
-        memory = (ans.picked("memory") or ("keep",))[0] if any(
-            f.name == "memory" for f in form.fields) else "keep"
-        cloud = (ans.picked("cloud") or ("download",))[0] if any(
-            f.name == "cloud" for f in form.fields) else "skip"
-        return ScanOptions(include_memory=memory == "move",
-                           cloud="download" if cloud == "download" else "skip")
+        names = {f.name for f in form.fields}
+        while True:
+            ans = await ui.ask(form)
+            memory = (ans.picked("memory") or ("keep",))[0] if "memory" in names else "keep"
+            cloud = (ans.picked("cloud") or ("download",))[0] if "cloud" in names \
+                else "skip"
+            skip: tuple[str, ...] = ()
+            if TREE_FIELD in names and ans.values.get(TREE_FIELD) is not None:
+                skip = tree.skips(nodes, set(ans.picked(TREE_FIELD)))
+            if skip:
+                ui.progress(f"Leaving {len(skip)} folder(s) or file(s) on this computer")
+                check = await ui.ask(check_form(nodes, skip))
+                if (check.picked("next") or ("ok",))[0] == "change":
+                    form = form.model_copy(update={"fields": tuple(
+                        f.model_copy(update={"default": ans.values.get(f.name, f.default)})
+                        if f.kind in ("choice", "multi_choice") else f
+                        for f in form.fields)})
+                    continue
+            return ScanOptions(include_memory=memory == "move",
+                               cloud="download" if cloud == "download" else "skip",
+                               skip=skip)
 
     async def _download(self, os_name: OsName, result: ScanResult,
                         ui: WizardBridge) -> None:

@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from selfmcp_core.brand import BRAND_CSS, FAVICON_LINK, brand_html
 from selfmcp_installer.contracts.ui import Answers, AnswerValue, Form, FormField
+from selfmcp_installer.wizard import views
 
 CSS = """
 :root{--bg:#fff;--card:#fff;--soft:#f4f4f2;--ink:#1c1c1e;--muted:#6e6e73;--line:#e8e8e6;
@@ -111,7 +112,8 @@ def page(title: str, body: str, *, nonce: str, refresh: int | None = None) -> st
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             f"{meta}<title>{escape(title)} - SelfMCP installer</title>"
-            f"{FAVICON_LINK}<style nonce=\"{escape(nonce)}\">{CSS}{BRAND_CSS}</style></head>"
+            f"{FAVICON_LINK}<style nonce=\"{escape(nonce)}\">{CSS}{views.CSS}{BRAND_CSS}"
+            "</style></head>"
             f"<body><main>{brand_html()}{body}</main></body></html>")
 
 
@@ -223,7 +225,9 @@ def render_form(form: Form, *, csrf: str, error: str | None = None,
                 keep: Mapping[str, AnswerValue] | None = None) -> str:
     intro = f'<p class="help">{escape(form.intro)}</p>' if form.intro else ""
     err = f'<p class="error" role="alert">{escape(error)}</p>' if error else ""
-    if form.layout == "rows":
+    if any(f.view or f.group for f in form.fields):  # screen-specific views
+        fields = views.render_fields(form, keep=keep, slots=_conditions(form))
+    elif form.layout == "rows":
         fields = ("<div class=\"rows\">" + "".join(render_row(f, keep=keep)
                                                    for f in form.fields) + "</div>")
     else:
@@ -394,8 +398,11 @@ def render_summary(lines: Iterable[str]) -> str:
     return out
 
 
-def render_done(lines: Iterable[str]) -> str:
-    """The last screen: a clear title, the summary, where it is saved."""
+def render_done(lines: Iterable[str], finale: views.Finale | None = None) -> str:
+    """The last screen: with a ``Finale`` the big ending (``views.render_finale``),
+    otherwise a clear title, the summary, where it is saved."""
+    if finale is not None:
+        return views.render_finale(finale, list(lines))
     return (f'<h1 class="ready">{icon("check")}SelfMCP is ready</h1>'
             '<p class="muted">Also saved in <code>~/.selfmcp/summary.md</code>. You can '
             f"close this window.</p>{render_summary(lines)}")

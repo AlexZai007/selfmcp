@@ -97,7 +97,7 @@ class World:
     def wizard(self, **extra):
         answers = {}
         for c in CLIENT_IDS:
-            answers[f"clients.{c}.login"] = {"done": True}
+            answers[f"clients.{c}.login"] = {"signin": "signed_in"}
             answers[f"clients.{c}.verify"] = self._verify
             answers[f"clients.{c}.retry"] = {"next": "skip"}
             answers[f"clients.{c}.close"] = self._close
@@ -501,9 +501,10 @@ async def test_records_hold_every_config_file_of_a_client(world):
 
 # ------------------------------------------------- first real install (2026-12-06)
 
-async def test_cli_sign_in_runs_off_the_loop_and_a_timeout_means_sign_in_later(tmp_path):
-    """`opencode mcp auth self` waits for the browser: it must not freeze the wizard,
-    and if it does not finish the client is "sign in later" and the install goes on."""
+async def test_cli_sign_in_runs_off_the_loop_and_skip_means_sign_in_later(tmp_path):
+    """`opencode mcp auth self` waits for the browser: it runs beside the screen (never in
+    the event loop, which froze the wizard), the owner answers on the screen, and "skip"
+    makes the client "sign in later" with the exact command; the install goes on."""
     import asyncio
     import threading
     import time
@@ -531,11 +532,12 @@ async def test_cli_sign_in_runs_off_the_loop_and_a_timeout_means_sign_in_later(t
             ticks += 1
 
     t = asyncio.create_task(ticker())
-    ui = w.wizard()
+    ui = w.wizard(**{"clients.opencode.login": {"signin": "later"}})
     state = await rewrite_all(w.state, ui, w.ctx())
+    await asyncio.sleep(0.4)
     t.cancel()
     assert seen["thread"] is True and ticks >= 5  # the loop kept running meanwhile
-    assert not any(f.id == "clients.opencode.login" for f in ui.asked)
+    assert any(f.id == "clients.opencode.login" for f in ui.asked)  # explicit answer
     (item, _, fix), = [p for p in ui.problems if p[0].startswith("OpenCode")]
     assert "sign in later" in item and "opencode mcp auth self" in fix
     oc = next(c for c in state.clients if c.client == "opencode")

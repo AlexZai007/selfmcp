@@ -43,6 +43,24 @@ class Choice(BaseModel):
     label: str = Field(min_length=1, max_length=200)
     hint: str | None = Field(None, max_length=400)
     disabled: bool = False  # e.g. cleanup "Trash" while its gates do not hold
+    # view "tree": the value of the folder choice this one sits in (None = top level)
+    parent: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9_.:-]{0,63}$")
+    weight: int | None = Field(None, ge=0)  # bytes (tree sizes and bars)
+
+
+ItemState = Literal["ok", "now", "next", "later", "issue"]
+
+
+class Item(BaseModel):
+    """One read-only line of a ``view`` (an app's status, a number card, a bar, a prompt
+    to try). Presentation only; never a value the owner must keep secret."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str = Field(min_length=1, max_length=200)
+    detail: str | None = Field(None, max_length=400)
+    state: ItemState | None = None
+    weight: int | None = Field(None, ge=0)
 
 
 class FormField(BaseModel):
@@ -60,6 +78,14 @@ class FormField(BaseModel):
     # only; validate_answers does not look at it)
     show_when: str | None = Field(
         None, pattern=r"^[a-z][a-z0-9_]{0,47}=[a-z0-9][a-z0-9_.:-]{0,63}$")
+    # presentation only (``wizard/views.py``): "tree" = a multi_choice whose choices nest
+    # by ``Choice.parent``; "status" / "bars" = ``items`` as a list; "preview" = the
+    # info text as a block of text; "pick" = a choice row (name, what, why, toggle);
+    # "file" = the label as a small file heading in a list
+    view: Literal["tree", "status", "bars", "preview", "pick", "file"] | None = None
+    items: tuple[Item, ...] = ()
+    # fields with the same ``group`` are shown together, folded under this title
+    group: str | None = Field(None, max_length=200)
 
     @model_validator(mode="after")
     def _shape(self) -> FormField:

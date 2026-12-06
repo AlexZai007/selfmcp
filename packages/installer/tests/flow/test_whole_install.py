@@ -98,7 +98,7 @@ class World:
                     "connectors.review": {"done": True},
                     "clients.helper": {"helper": "no"}}
         for c in CLIENTS:
-            answers[f"clients.{c}.login"] = {"done": True}
+            answers[f"clients.{c}.login"] = {"signin": "signed_in"}
             answers[f"clients.{c}.verify"] = self._verify
             answers[f"clients.{c}.retry"] = {"next": "skip"}
         wiz = _Defaults(answers=answers)

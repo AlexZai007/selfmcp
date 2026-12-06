@@ -13,12 +13,15 @@ from pathlib import Path
 from typing import Any
 
 from selfmcp_installer.contracts.state import InstallState
+from selfmcp_installer.contracts.ui import Item
 from selfmcp_installer.migrate.ledger import LANDED, LEDGER_NAME
 from selfmcp_installer.migrate.placement import CLIENT_NAMES
+from selfmcp_installer.wizard.views import Finale
 
 SUMMARY_NAME = "summary.md"
 UNDO = ("selfmcp-install rollback-clients", "puts every MCP entry back into your AI apps "
-        "and removes `self` (uses the backups above; your server is not touched)")
+        "and removes `self`; it also restores CLAUDE.md or AGENTS.md if the installer "
+        "rewrote them (uses the backups above; your server is not touched)")
 
 
 def _ledger(selfmcp_dir: Path) -> Mapping[str, Any]:
@@ -98,9 +101,75 @@ def on_server_lines(state: InstallState) -> list[str]:
             "also holds the installer's key for the `selfmcp` admin user.", ""]
 
 
+PROMPTS = ("What do you know about me? Use self.",
+           "Search my notes in self for what I am working on now and sum it up in 5 "
+           "lines.",
+           "Which tools do I have through self? Group them by what they do.")
+
+
+class SummaryLines(list[str]):
+    """``summary.md`` lines plus the ``Finale`` the last screen is drawn from."""
+
+    finale: Finale | None = None
+
+
+def finale(state: InstallState, selfmcp_dir: Path) -> Finale:
+    """The last screen: the one link, the key numbers, prompts to try, what still
+    needs the owner (calm, with the exact next step) and how to undo."""
+    from selfmcp_installer.clients.rewrite import TITLES, applies, later_command
+
+    url = state.target.canonical_url
+    panel = f"{url.removesuffix('/mcp')}/panel" if url else None
+    keys = "Ctrl+C" if state.os == "windows" else "Cmd+C"
+    if state.target.on_server:
+        return Finale(server_url=url, panel_url=panel, copy_keys=keys,
+                      lead="SelfMCP runs on this server. Run the installer on your own "
+                           "computer next to move your notes and connect your AI apps.")
+    led = _ledger(selfmcp_dir)
+    got = led.get("connected")
+    conn: Mapping[str, Any] = got if isinstance(got, dict) else {}
+    running = [r for r in conn.values()
+               if isinstance(r, dict) and r.get("status") in ("connected", "installed")]
+    attention: list[Item] = []
+    for r in sorted((r for r in conn.values() if isinstance(r, dict)
+                     and r.get("status") in ("setup", "review", "failed")),
+                    key=lambda r: str(r.get("name"))):
+        what = {"setup": "needs a sign-in or a value", "review": "waits for your OK",
+                "failed": "did not start"}[str(r.get("status"))]
+        attention.append(Item(label=f"{r.get('name')} {what}"[:200], state="later",
+                              detail=f"Finish it in your panel: {r.get('link') or panel}"
+                              if (r.get("link") or panel) else None))
+    recs = [c for c in state.clients if applies(c.client, state.target.mode)]
+    for c in recs:
+        if not c.verified:
+            attention.append(Item(
+                label=f"{TITLES[c.client]} is not connected yet", state="later",
+                detail=f"Its old settings stay as they were. To connect it, "
+                       f"{later_command(c.client, url or '')}."[:400]))
+    if state.owner.backup in (None, "none"):
+        attention.append(Item(label="No off-site backup yet", state="later",
+                              detail="Your server keeps your data, but a copy elsewhere "
+                                     "protects it if the server is lost. Set one up in "
+                                     "your panel."))
+    up = state.upload
+    nums = [(up.files if up else 0, "files moved (notes, skills, instructions)"),
+            (up.vault_items if up else 0, "passwords and keys in your vault"),
+            (len(running), "AI tools running on your server"),
+            (sum(c.verified for c in recs), f"of {len(recs)} AI apps connected")]
+    return Finale(server_url=url, panel_url=panel, numbers=tuple(nums), prompts=PROMPTS,
+                  attention=tuple(attention), copy_keys=keys,
+                  undo=(UNDO[0], "puts every MCP entry back into your AI apps, restores "
+                                 "your old CLAUDE.md and removes self. Your server and "
+                                 "its data are not touched."))
+
+
 def write_summary(state: InstallState, selfmcp_dir: Path) -> list[str]:
     from selfmcp_installer.scan.phase import write_own_file
 
-    lines = summary_lines(state, selfmcp_dir)
+    lines = SummaryLines(summary_lines(state, selfmcp_dir))
     write_own_file(selfmcp_dir / SUMMARY_NAME, "\n".join(lines) + "\n")
+    try:
+        lines.finale = finale(state, selfmcp_dir)
+    except Exception:  # the plain summary still shows; a finished install never fails
+        lines.finale = None
     return lines

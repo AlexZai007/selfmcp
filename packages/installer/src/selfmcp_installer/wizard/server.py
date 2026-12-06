@@ -183,6 +183,7 @@ class WebWizard:
     def show_summary(self, lines: list[str]) -> None:
         """What the done page shows (``summary.summary_lines``: names and counts)."""
         self._summary = list(lines)
+        self._finale = getattr(lines, "finale", None)  # summary.SummaryLines: last screen
 
     async def finish(self, *, grace: float = 0.0) -> None:
         self._done = True
@@ -325,7 +326,8 @@ class WebWizard:
         lines = list(self._lines)[-40:]
         problems = self._safe(self.problems, [])
         if self._summary or (self._done and not self._needs):
-            return self._html("Ready", render_done(self._summary)
+            fin = getattr(self, "_finale", None)
+            return self._html("Ready", render_done(self._summary, fin)
                               + render_problems(problems) + render_details(lines))
         state = self._safe(self.state, None)
         views = stages(state) if state is not None else []
