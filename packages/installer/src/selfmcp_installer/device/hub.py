@@ -32,6 +32,12 @@ class HubError(RuntimeError):
     """The server refused or failed; ``str(e)`` is plain text for the wizard."""
 
 
+class HubUnavailable(HubError):
+    """The server cannot be reached, does not offer the API, or the sign-in is gone: the
+    next item would fail the same way, so a loop over items stops here (the install
+    pauses with Retry / Skip) instead of recording one problem per item."""
+
+
 @dataclass(frozen=True)
 class OwnerSession:
     """Proof the wizard holds an owner session (opaque to everything but ``HubApi``)."""

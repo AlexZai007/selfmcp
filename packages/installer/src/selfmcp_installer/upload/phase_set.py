@@ -38,6 +38,7 @@ from selfmcp_installer.migrate.placement import (
 from selfmcp_installer.migrate.plan import plan_migration
 from selfmcp_installer.migrate.upload import MigrationContext, migrate_and_register
 from selfmcp_installer.redaction.build import FileChanged, RedactionBundle, build
+from selfmcp_installer.scan.options import load_options
 from selfmcp_installer.trash.gates import MANIFEST_OK, RESTIC_VERIFIED
 from selfmcp_installer.trash.groups import load_upload_manifest
 from selfmcp_installer.upload.content import (
@@ -89,11 +90,14 @@ class UploadPhase:
             try:
                 bundle = self._bundle(rt, state)
                 ui.progress("Saving found passwords and documents to your vault")
-                await store_vault_items(bundle, api, owner, ledger,
-                                                rt.reader(state.os), save)
-                ui.progress("Uploading notes, skills and memory (passwords replaced)")
-                files, refused = await upload_files(result, bundle, api, owner,
-                                                    rt.reader(state.os), ui)
+                vault = await store_vault_items(bundle, api, owner, ledger,
+                                                rt.reader(state.os), save, ui)
+                ui.progress("Uploading notes, skills and instructions (passwords "
+                            "replaced)")
+                opts = load_options(rt.selfmcp_dir)
+                files, refused = await upload_files(
+                    result, bundle, api, owner, rt.reader(state.os), ui,
+                    held=vault.held, include_memory=bool(opts and opts.include_memory))
                 break
             except FileChanged as e:
                 if attempt == 2 or self.review is None:

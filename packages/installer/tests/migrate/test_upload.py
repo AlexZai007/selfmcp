@@ -85,8 +85,10 @@ async def test_resume_creates_nothing_twice(setup):
     fx, findings, plan, hub, state, ctx, ui = setup
     hub.fail.add("create_draft")
     res = await step(_Phase(plan, findings, ctx), state, ui)
-    assert res.phases["upload"].status == "failed"
-    assert "connector draft" in res.phases["upload"].message
+    # one refused draft never stops the install: recorded, listed at the end
+    assert res.phases["upload"].status == "done"
+    assert ui.problems and all("no draft made" in r for _, r, _ in ui.problems)
+    res = res.with_phase("upload", status="pending")  # resume --retry-problems
     n_vault = len(hub.vault)
     assert n_vault and not hub.drafts
     hub.fail.clear()
@@ -130,9 +132,25 @@ async def test_windows_ledger_gets_an_owner_only_acl(tmp_path):
     assert call[0] == "icacls" and "/inheritance:r" in call and call[-1].endswith(":F")
 
 
-async def test_vault_failure_is_a_plain_phase_failure(setup):
+async def test_a_refused_vault_value_is_a_problem_not_a_stop(setup):
     _, findings, plan, hub, state, ctx, ui = setup
     hub.fail.add("put_secret")
+    res = await step(_Phase(plan, findings, ctx), state, ui)
+    assert res.phases["upload"].status == "done"
+    assert ui.problems and all("not saved to the vault" in r for _, r, _ in ui.problems)
+    # a draft never points at a value the vault does not hold
+    assert all(not d["secret_refs"] for d in hub.drafts.values())
+
+
+async def test_an_unreachable_server_pauses_the_phase(setup):
+    from selfmcp_installer.device.hub import HubUnavailable
+
+    _, findings, plan, hub, state, ctx, ui = setup
+
+    async def down(*a, **k):
+        raise HubUnavailable("your server did not answer (ConnectError)")
+
+    hub.put_secret = down
     res = await step(_Phase(plan, findings, ctx), state, ui)
     assert res.phases["upload"].status == "failed"
     assert "vault" in res.phases["upload"].message

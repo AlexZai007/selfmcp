@@ -25,11 +25,12 @@ from selfmcp_installer.contracts.phase import PhaseFailed
 from selfmcp_installer.contracts.state import InstallState, UploadSummary
 from selfmcp_installer.contracts.ui import Form, FormField, WizardBridge
 from selfmcp_installer.device.facts import collect_facts
-from selfmcp_installer.device.hub import HubApi, HubError, OwnerSession
+from selfmcp_installer.device.hub import HubApi, HubError, HubUnavailable, OwnerSession
 from selfmcp_installer.migrate.ledger import LANDED, LEDGER_NAME, Ledger
 from selfmcp_installer.migrate.placement import CLIENT_NAMES, local_entries
 from selfmcp_installer.migrate.plan import DraftPlan, MigrationPlan, PlannedSecret, item_key
 from selfmcp_installer.migrate.unwrap import unwrap_cmd
+from selfmcp_installer.progress import RETRY_LATER, report_problem
 
 _NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$")
 CONFIG_EXT = (".json", ".toml", ".yaml", ".yml", ".ini", ".env", ".conf", ".cfg")
@@ -134,6 +135,8 @@ async def connect_plan(plan: MigrationPlan, findings: Sequence[Finding],
             try:
                 res = await connect(ctx.owner, entry=text, files=files,
                                     origin=f"{client} ({d.name})")
+            except HubUnavailable as e:
+                raise PhaseFailed(f"moving MCP {d.name} failed: {e}") from None
             except HubError as e:  # unknown whether it landed: kept, retried on resume
                 res = {"status": "error", "message": str(e)[:300]}
             done = {"fp": fp, "name": d.name, **{k: str(v)[:400] for k, v in res.items()
@@ -149,6 +152,11 @@ async def connect_plan(plan: MigrationPlan, findings: Sequence[Finding],
         landed += st in LANDED
         ui.progress(f"MCP {d.name}: {CONNECT_TEXT.get(st, st)}"
                     + (f" ({done['message']})" if done.get("message") else ""))
+        if st not in LANDED and st not in ("setup", "review"):
+            report_problem(ui, item=f"MCP {d.name}",
+                           reason=f"not moved to the server ({done.get('message') or st})",
+                           fix="It still works from your AI apps on this computer. Run: "
+                               f"{RETRY_LATER}")
     return len(led.vault_refs), landed
 
 
@@ -164,9 +172,19 @@ async def _store(s: PlannedSecret, ctx: MigrationContext, state: InstallState,
         led.stored(s.title, value,
                    await ctx.hub.put_secret(ctx.owner, title=s.title, value=s.value,
                                             kind="connector"))
-    except HubError as e:
+    except HubUnavailable as e:
         raise PhaseFailed(f"saving a migrated secret to the vault failed: {e}") from None
+    except HubError as e:
+        _secret_problem(ui, s.title, e)
+        return
     led.save(state.os, ctx.runner)
+
+
+def _secret_problem(ui: WizardBridge, title: str, e: HubError) -> None:
+    """One MCP value the vault refused: recorded; its MCP keeps that entry in the AI apps
+    (the client step never removes an entry whose value the vault does not hold)."""
+    report_problem(ui, item=f"MCP value {title}", reason=f"not saved to the vault ({e})",
+                   fix=f"Its MCP stays in your AI apps. Run: {RETRY_LATER}")
 
 
 async def push_plan(plan: MigrationPlan, ctx: MigrationContext, state: InstallState,
@@ -185,20 +203,30 @@ async def push_plan(plan: MigrationPlan, ctx: MigrationContext, state: InstallSt
             led.stored(s.title, value,
                        await ctx.hub.put_secret(ctx.owner, title=s.title, value=s.value,
                                                 kind="connector"))
-        except HubError as e:
+        except HubUnavailable as e:
             raise PhaseFailed(f"saving a migrated secret to the vault failed: {e}") from None
+        except HubError as e:
+            _secret_problem(ui, s.title, e)
+            continue
         led.save(state.os, ctx.runner)
     ui.progress(f"migration: {len(led.vault_refs)} secrets in the vault")
     for d in plan.drafts:
         if d.draft_id in led.drafts:
             continue
+        if any(s.title not in led.vault_refs for s in d.secrets):
+            continue  # a value of it missed the vault (recorded above); retried later
         refs = {s.slot: led.vault_refs[s.title] for s in d.secrets}
         try:
             led.drafts[d.draft_id] = await ctx.hub.create_draft(
                 ctx.owner, manifest=d.manifest, secret_refs=refs, origin=d.origin)
-        except HubError as e:
+        except HubUnavailable as e:
             raise PhaseFailed(f"creating the connector draft {d.draft_id} failed: {e}") \
                 from None
+        except HubError as e:
+            report_problem(ui, item=f"MCP {d.name}",
+                           reason=f"no draft made in the panel ({e})",
+                           fix=f"It stays in your AI apps. Run: {RETRY_LATER}")
+            continue
         led.save(state.os, ctx.runner)
     ui.progress(f"migration: {len(plan.drafts)} connector drafts for review")
     return len(led.vault_refs), len(led.drafts)

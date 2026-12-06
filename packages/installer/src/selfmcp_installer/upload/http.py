@@ -38,6 +38,7 @@ from selfmcp_installer.device.hub import (
     ConnectionInfo,
     FactValues,
     HubError,
+    HubUnavailable,
     IssuedToken,
     OwnerSession,
     RegisteredDevice,
@@ -52,7 +53,7 @@ ClientFactory = Callable[[], httpx.AsyncClient]
 Reauth = Callable[[], Awaitable[OwnerSession]]
 
 
-class SessionExpired(HubError):
+class SessionExpired(HubUnavailable):
     """The server wants a new sign-in and there was no way to get one."""
 
 
@@ -124,7 +125,7 @@ class HttpInstallerApi:
                                            content=content, params=params, headers=headers,
                                            **extra)
         except httpx.HTTPError as e:
-            raise HubError(f"your server did not answer ({type(e).__name__}); check that it "
+            raise HubUnavailable(f"your server did not answer ({type(e).__name__}); check that it "
                            "is running and press Retry") from None
 
     @staticmethod
@@ -150,7 +151,7 @@ class HttpInstallerApi:
                 self._renewed[sess.session_id] = await self.reauth()
                 continue
             if r.status_code == 404 and "error" not in data:
-                raise HubError(NO_ROUTES)
+                raise HubUnavailable(NO_ROUTES)
             if r.status_code >= 400:
                 raise HubError(str(data.get("error") or f"server refused (HTTP "
                                                          f"{r.status_code})"))
@@ -168,7 +169,7 @@ class HttpInstallerApi:
         r = await self._send("POST", "/session", bearer=None, json=body)
         data = self._data(r)
         if r.status_code == 404 and "error" not in data:
-            raise HubError(NO_ROUTES)
+            raise HubUnavailable(NO_ROUTES)
         if r.status_code >= 400 or not data.get("session"):
             raise HubError(str(data.get("error") or f"sign-in refused (HTTP "
                                                      f"{r.status_code})"))

@@ -7,14 +7,21 @@ commands, memory and Codex AGENTS.md. Never: client configs (their entries are m
 not copied), ``client_env``, project ``.mcp.json``, hard excludes, cloud placeholders. A
 file goes up only through the ``RedactionBundle`` gate (``redacted`` / ``image_allowed``):
 a file the filter never read, or one that changed since the review, is refused.
+
+Owner rule (2026-12-06): one file or value the server refuses is recorded as a problem
+(``progress.report_problem``) and the upload goes on. Only a server that cannot be
+reached (``HubUnavailable``), or many refusals in a row (the server is broken, not the
+file), stop the phase so the wizard offers Retry / Skip. Both loops drive a live
+``progress.Meter``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import SecretStr
@@ -22,8 +29,9 @@ from pydantic import SecretStr
 from selfmcp_installer.contracts.findings import FindingKind
 from selfmcp_installer.contracts.redaction import REDACTION_MAP_REF
 from selfmcp_installer.contracts.ui import WizardBridge
-from selfmcp_installer.device.hub import HubError, OwnerSession
+from selfmcp_installer.device.hub import HubError, HubUnavailable, OwnerSession
 from selfmcp_installer.migrate.ledger import Ledger
+from selfmcp_installer.progress import RETRY_LATER, report_problem, start_meter
 from selfmcp_installer.redaction.build import RedactionBundle
 from selfmcp_installer.scan.phase import write_own_file
 from selfmcp_installer.scan.reader import HostReader
@@ -111,80 +119,191 @@ def write_manifest(selfmcp_dir: Path, files: Iterable[UploadedFile]) -> str:
     return sha256(text.encode("utf-8"))
 
 
+MAX_REFUSED_IN_A_ROW = 10
+
+
+class _Streak:
+    """Refusals in a row: past the limit it is the server, not the item."""
+
+    def __init__(self) -> None:
+        self.n = 0
+
+    def ok(self) -> None:
+        self.n = 0
+
+    def refused(self, why: str) -> None:
+        self.n += 1
+        if self.n >= MAX_REFUSED_IN_A_ROW:
+            raise UploadRefused(f"your server refused the last {self.n} items in a row "
+                                f"(last reason: {why}); check the server, then press Retry")
+
+
+@dataclass
+class VaultReport:
+    """What ``store_vault_items`` did: how many vault items the content needs, and the
+    files that must not go up because a value of theirs did not reach the vault."""
+
+    items: int = 0
+    held: set[str] = field(default_factory=set)
+
+
+def _why(e: BaseException) -> str:
+    return " ".join(str(e).split())[:300] or type(e).__name__
+
+
 async def store_vault_items(bundle: RedactionBundle, api: InstallerApi,
                             owner: OwnerSession, ledger: Ledger, reader: HostReader,
-                            save: Callable[[], None]) -> int:
+                            save: Callable[[], None],
+                            ui: WizardBridge | None = None) -> VaultReport:
     """Each moved value / document once (ledger fingerprints make it resumable), then the
-    redaction map. Returns how many vault items this content needs."""
-    n = 0
+    redaction map. A value the server refuses is recorded as a problem and every file
+    that refers to it is held back: its text would point at a vault item that does not
+    exist, and the local copy must stay the only one."""
+    total = len(bundle.items) + (1 if bundle.map_ref is not None else 0)
+    meter = start_meter(ui, "Saving passwords and documents to your vault", total=total,
+                        unit="items")
+    rep = VaultReport()
+    streak = _Streak()
+
+    def refused(item: str, why: str, sources: Iterable[str]) -> None:
+        meter.step(ok=False)
+        report_problem(ui, item=item, reason=f"not saved to the vault ({why})",
+                       fix="It is still in the file on this computer, which was not "
+                           f"uploaded. Run: {RETRY_LATER}")
+        rep.held.update(sources)
+        streak.refused(why)
+
     try:
         for it in bundle.items:
-            if it.kind == "secret":
-                if not ledger.holds(it.ref, it.value):
-                    ref = await api.put_secret(owner, title=it.ref,
-                                               value=SecretStr(it.value))
-                    ledger.stored(it.ref, it.value, ref)
-                    save()
-            else:
-                assert it.file is not None
-                data = reader.read_bytes(Path(it.file))
-                fp = sha256(data)
-                if not ledger.holds(it.ref, fp):
-                    ref = await api.put_document(owner, title=it.ref,
-                                                 filename=Path(it.file).name, data=data)
-                    ledger.stored(it.ref, fp, ref)
-                    save()
-            n += 1
+            meter.begin(it.ref)
+            try:
+                if it.kind == "secret":
+                    if not ledger.holds(it.ref, it.value):
+                        ref = await api.put_secret(owner, title=it.ref,
+                                                   value=SecretStr(it.value))
+                        ledger.stored(it.ref, it.value, ref)
+                        save()
+                else:
+                    assert it.file is not None
+                    data = reader.read_bytes(Path(it.file))
+                    fp = sha256(data)
+                    if not ledger.holds(it.ref, fp):
+                        ref = await api.put_document(owner, title=it.ref,
+                                                     filename=Path(it.file).name, data=data)
+                        ledger.stored(it.ref, fp, ref)
+                        save()
+            except HubUnavailable as e:
+                raise UploadRefused(f"saving a value to the vault failed: {e}") from None
+            except (HubError, OSError) as e:
+                refused(f"Vault item {it.ref}", _why(e), it.sources)
+                continue
+            rep.items += 1
+            meter.step()
+            streak.ok()
         if bundle.map_ref is not None:
+            meter.begin(REDACTION_MAP_REF)
             raw = bundle.map.to_vault_json()
-            if not ledger.holds(REDACTION_MAP_REF, raw):
-                ref = await api.put_secret(owner, title=REDACTION_MAP_REF,
-                                           value=SecretStr(raw))
-                ledger.stored(REDACTION_MAP_REF, raw, ref)
-                save()
-            n += 1
-    except HubError as e:
-        raise UploadRefused(f"saving a value to the vault failed: {e}") from None
-    return n
+            try:
+                if not ledger.holds(REDACTION_MAP_REF, raw):
+                    ref = await api.put_secret(owner, title=REDACTION_MAP_REF,
+                                               value=SecretStr(raw))
+                    ledger.stored(REDACTION_MAP_REF, raw, ref)
+                    save()
+                rep.items += 1
+                meter.step()
+            except HubUnavailable as e:
+                raise UploadRefused(f"saving a value to the vault failed: {e}") from None
+            except HubError as e:  # without the map the originals cannot be restored
+                refused("The list of replaced passwords", _why(e),
+                        {r.path for r in bundle.map.redactions})
+    finally:
+        meter.close()
+    return rep
 
 
 async def upload_files(result: ScanResult, bundle: RedactionBundle, api: ContentApi,
-                       owner: OwnerSession, reader: HostReader,
-                       ui: WizardBridge) -> tuple[list[UploadedFile], list[tuple[str, str]]]:
+                       owner: OwnerSession, reader: HostReader, ui: WizardBridge, *,
+                       held: Iterable[str] = (), include_memory: bool = True,
+                       ) -> tuple[list[UploadedFile], list[tuple[str, str]]]:
     """Redacted texts and kept images. Raises ``FileChanged`` (from the bundle) when a
-    reviewed file changed; the caller re-runs the review."""
+    reviewed file changed; the caller re-runs the review. A file the server refuses is
+    recorded as a problem (and in ``refused``) and the upload goes on; ``held`` files (a
+    value of theirs missed the vault) are not sent. ``include_memory`` False keeps Claude
+    Code's memory files home even if a scan listed them (the owner's choice wins)."""
     files: list[UploadedFile] = []
     refused: list[tuple[str, str]] = []
     linked = upload_only_rels(result)
-    for rel, path in content_files(result):
-        if not bundle.allowed(rel):
-            refused.append((rel, "not checked for passwords (skipped by the filter)"))
-            continue
-        raw = reader.read_bytes(path)
-        text = reader.read_text(path)
-        out = bundle.redacted(rel, text).encode("utf-8")
-        dest = server_rel(rel)
-        try:
-            got = await api.put_file(owner, server_path=dest, data=out)
-        except HubError as e:
-            raise UploadRefused(f"uploading {rel} failed: {e}") from None
-        files.append(UploadedFile(path, dest, sha256(raw), sha256(out), None,
-                                  rel in linked))
-        if got != sha256(out):
-            ui.progress(f"the server stored a different copy of {rel}; phase 9 will "
-                        "report it")
+    hold = set(held)
+    memory = set() if include_memory else _memory_rels(result)
     moved = set(bundle.documents)
-    for rel, path in content_images(result):
-        if rel in moved:
-            continue  # went to the vault as a document
-        data = reader.read_bytes(path)
-        if not bundle.image_allowed(rel, data):
-            refused.append((rel, "image not checked, or changed since the review"))
-            continue
-        dest = server_rel(rel)
-        try:
-            await api.put_file(owner, server_path=dest, data=data)
-        except HubError as e:
-            raise UploadRefused(f"uploading {rel} failed: {e}") from None
-        files.append(UploadedFile(path, dest, sha256(data), sha256(data), None))
+    todo: list[tuple[str, Path, bool]] = [(r, p, False) for r, p in content_files(result)]
+    todo += [(r, p, True) for r, p in content_images(result) if r not in moved]
+    sizes = {r: _size(reader, p) for r, p, _ in todo}
+    meter = start_meter(ui, "Uploading your notes, skills and instructions",
+                        total=len(todo), total_bytes=sum(sizes.values()))
+    streak = _Streak()
+    try:
+        for rel, path, image in todo:
+            meter.begin(rel)
+            why = _not_sent(rel, image, bundle, hold, memory)
+            if why is not None:
+                refused.append((rel, why))
+                meter.step(sizes[rel])
+                continue
+            dest = server_rel(rel)
+            try:
+                if image:
+                    raw = out = reader.read_bytes(path)
+                    if not bundle.image_allowed(rel, raw):
+                        refused.append((rel, "image not checked, or changed since the "
+                                             "review"))
+                        meter.step(sizes[rel])
+                        continue
+                else:
+                    raw = reader.read_bytes(path)
+                    out = bundle.redacted(rel, reader.read_text(path)).encode("utf-8")
+                got = await api.put_file(owner, server_path=dest, data=out)
+            except HubUnavailable as e:
+                raise UploadRefused(f"uploading {rel} failed: {e}") from None
+            except (HubError, OSError, UnicodeError) as e:
+                why = _why(e)
+                refused.append((rel, f"upload failed: {why}"))
+                meter.step(sizes[rel], ok=False)
+                report_problem(ui, item=rel, reason=f"not uploaded ({why})",
+                               fix=f"It stays on this computer. Run: {RETRY_LATER}")
+                streak.refused(why)
+                continue
+            files.append(UploadedFile(path, dest, sha256(raw), sha256(out), None,
+                                      (rel in linked) and not image))
+            meter.step(sizes[rel])
+            streak.ok()
+            if got != sha256(out):
+                ui.progress(f"the server stored a different copy of {rel}; phase 9 will "
+                            "report it")
+            await asyncio.sleep(0)  # let signals and the wizard run between files
+    finally:
+        meter.close()
     return files, refused
+
+
+def _not_sent(rel: str, image: bool, bundle: RedactionBundle, hold: set[str],
+              memory: set[str]) -> str | None:
+    if rel in memory:
+        return "Claude Code memory file (you chose to leave these on this computer)"
+    if rel in hold:
+        return "a password in it did not reach the vault; it stays on this computer"
+    if not image and not bundle.allowed(rel):
+        return "not checked for passwords (skipped by the filter)"
+    return None
+
+
+def _memory_rels(result: ScanResult) -> set[str]:
+    return {str(f.payload["rel"]) for f in result.of("claude_memory")}
+
+
+def _size(reader: HostReader, path: Path) -> int:
+    try:
+        return int(reader.size(path))
+    except (OSError, ValueError):
+        return 0
+
