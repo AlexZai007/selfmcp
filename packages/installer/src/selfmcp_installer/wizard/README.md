@@ -7,6 +7,9 @@ Interface:
 - `WebWizard`: the real `WizardBridge` + `DownloadSink`. `127.0.0.1` only, `Host`/`Origin`
   checks, one-time `/<token>` link swapped for an HttpOnly SameSite=Strict cookie, CSRF on
   every POST, CSP without script, `no-store`; `mint_url()`, `finish()`.
+- `render.py`: forms to HTML in the panel style (ADR 0099), no script: `Form.layout="rows"`
+  = one row and a segmented control per choice; `FormField.show_when` hides a field via
+  CSS `:has()` until that choice is picked; `render_done` = the last screen.
 - `OwnerPhase`: password (simple/advanced) + vault, recovery phrase shown once and 3 words
   re-typed, passkeys (links to the server's origin; Local: its `localhost` alias), TOTP,
   statistics disclosure (`statistics.py`, default on), backup target or the "no backups"

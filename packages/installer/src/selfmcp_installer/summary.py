@@ -44,8 +44,16 @@ def summary_lines(state: InstallState, selfmcp_dir: Path) -> list[str]:
                     if isinstance(r, dict) and r.get("status") not in LANDED)
     up = state.upload
     out = ["# SelfMCP install summary", ""]
-    if state.target.canonical_url:
-        out += [f"Server: {state.target.canonical_url}", ""]
+    url = state.target.canonical_url
+    if url:
+        out += ["## Next steps", "", f"- Open your panel: {url.removesuffix('/mcp')}/panel"]
+        if state.target.mode == "cloud":
+            out.append(("- On your phone: open the Claude app; `self` is already there"
+                        if any(c.client == "claude_desktop" and c.verified
+                                for c in state.clients) else
+                        "- Connect your phone: in claude.ai open Settings > Connectors > "
+                        f"Add custom connector and paste {url}") + ".")
+        out.append("")
     out += ["## Moved to your server", ""]
     if up is not None:
         out.append(f"- {up.files} file(s): notes, CLAUDE.md, skills and other content")
@@ -66,7 +74,7 @@ def summary_lines(state: InstallState, selfmcp_dir: Path) -> list[str]:
     out += ["", "## Backups", ""]
     out += [f"- AI app configs before the change: {f}" for f in folders] or ["- none"]
     out.append("  (`*.orig` = each file exactly as it was; owner-only)")
-    out += ["", "## Undo", "", f"- `{UNDO[0]}`: {UNDO[1]}",
+    out += ["", "## How to undo", "", f"- `{UNDO[0]}`: {UNDO[1]}",
             "- To go back by hand: copy a `*.orig` file over the config it names in "
             "`*.full.json` (`config_path`).", ""]
     return out

@@ -34,8 +34,8 @@ CHOICES_FILE = "placement.json"
 FORM_ID = "upload.placement"
 CLIENT_NAMES = {"claude_code": "Claude Code", "claude_desktop": "Claude Desktop",
                 "cursor": "Cursor", "codex": "Codex", "opencode": "OpenCode"}
-KEEP = "Keep on this computer"
-MOVE = "Move to the server"
+KEEP = "This computer"
+MOVE = "Server"
 
 
 # ------------------------------------------------------------------ choices file
@@ -85,28 +85,23 @@ def placement_form(plan: MigrationPlan, skip: Collection[str] = ()) -> Form | No
         return None
     fields = []
     for i, it in enumerate(items):
-        default = it.default_placement
         why = _reason(it)
-        move_hint = None if it.movable else f"cannot run on a server: {why}"[:400]
+        stuck = f"Cannot run on a server: {why}" if why else "Cannot run on a server"
         fields.append(FormField(
-            name=f"e{i}", kind="choice", required=False, default=default,
+            name=f"e{i}", kind="choice", required=False, default=it.default_placement,
             label=f"{it.name[:120]} ({CLIENT_NAMES.get(it.client, it.client)})",
-            help=(("Suggested: keep on this computer. " if default == "device"
-                   else "Suggested: move to the server. ") + (f"Why: {why}" if why else ""))
-            [:1000],
+            help=(why[:1].upper() + why[1:] if it.movable else stuck)[:1000] or None,
             choices=(Choice(value="device", label=KEEP,
-                            hint="stays in this AI app next to self; AI apps on your "
-                                 "other devices are told it is only here"),
+                            hint="stays in this AI app next to self"),
                      Choice(value="server", label=MOVE, disabled=not it.movable,
-                            hint=move_hint or "runs on your SelfMCP server for every AI "
-                                              "app; its keys go to your vault"))))
+                            hint=None if it.movable else stuck.lower()[:400]))))
     return Form(id=FORM_ID, phase="upload", title="Where should each AI tool run?",
                 intro="Tools that drive this computer (its browser with your sign-ins, "
                       "desktop apps like Blender or Figma, AppleScript, your files) only "
                       "work here, so they stay in the AI app next to self. Everything "
-                      "else can move to your server and work from every device. The "
-                      "suggestion and its reason are shown for each; change any of them.",
-                fields=tuple(fields), submit="Save choices")
+                      "else can move to your server, with its keys in your vault, and "
+                      "work from every device. Each row starts at the suggestion.",
+                fields=tuple(fields), submit="Save choices", layout="rows")
 
 
 def read_choices(form: Form, answers: Answers, plan: MigrationPlan,

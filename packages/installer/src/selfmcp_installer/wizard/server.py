@@ -37,9 +37,9 @@ from selfmcp_installer.contracts.ui import Answers, AnswersInvalid, Form, valida
 from selfmcp_installer.wizard.render import (
     answers_from_post,
     page,
+    render_done,
     render_form,
     render_log,
-    render_summary,
 )
 
 COOKIE = "selfmcp_wizard"
@@ -266,9 +266,7 @@ class WebWizard:
         csrf = self._sessions[got]
         log = render_log(list(self._lines)[-12:])
         if self._done or self._summary:
-            return self._html("Done", "<h1>All done</h1><p>SelfMCP is installed. This is "
-                              "also saved in ~/.selfmcp/summary.md. You can close this "
-                              f"window.</p>{render_summary(self._summary)}{log}")
+            return self._html("Ready", render_done(self._summary) + log)
         p = self._pending
         if p is not None and not p.future.done():
             return self._html(p.form.title, render_form(p.form, csrf=csrf, error=p.error)

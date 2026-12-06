@@ -194,7 +194,7 @@ async def test_done_page_after_finish() -> None:
     w = WebWizard(port=PORT)
     c = await signed_in(w)
     await w.finish()
-    assert "All done" in (await c.get("/")).text
+    assert "SelfMCP is ready" in (await c.get("/")).text
 
 
 async def test_real_server_binds_loopback_only() -> None:

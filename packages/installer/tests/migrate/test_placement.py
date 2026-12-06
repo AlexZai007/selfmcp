@@ -63,7 +63,7 @@ def _field(form, plan, key):
 
 def test_every_user_mcp_gets_a_choice_with_default_and_reason(plan):
     form = placement_form(plan)
-    assert form is not None and form.id == FORM_ID
+    assert form is not None and form.id == FORM_ID and form.layout == "rows"
     keys = {it.key for it in choosable(plan)}
     assert "claude_code/browser" in keys and "claude_code/blender" in keys
     assert "claude_code/memory" in keys

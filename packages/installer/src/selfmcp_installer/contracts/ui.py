@@ -33,6 +33,7 @@ FieldKind = Literal[
 AnswerValue = str | bool | tuple[str, ...]
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 MAX_LINE = 400
+MAX_CONDITIONS = 4  # distinct show_when per form (the wizard CSS has that many slots)
 
 
 class Choice(BaseModel):
@@ -55,6 +56,10 @@ class FormField(BaseModel):
     choices: tuple[Choice, ...] = ()
     default: AnswerValue | None = None
     positions: tuple[int, ...] = ()  # retype_words: 1-based word numbers
+    # "<choice field>=<value>": shown only while that choice is picked (presentation
+    # only; validate_answers does not look at it)
+    show_when: str | None = Field(
+        None, pattern=r"^[a-z][a-z0-9_]{0,47}=[a-z0-9][a-z0-9_.:-]{0,63}$")
 
     @model_validator(mode="after")
     def _shape(self) -> FormField:
@@ -80,12 +85,25 @@ class Form(BaseModel):
     intro: str | None = Field(None, max_length=4000)
     fields: tuple[FormField, ...] = ()
     submit: str = Field("Continue", min_length=1, max_length=60)
+    # "rows": choice fields as one compact row each (name, segmented control, one line)
+    layout: Literal["stack", "rows"] = "stack"
 
     @model_validator(mode="after")
     def _unique(self) -> Form:
         names = [f.name for f in self.fields]
         if len(names) != len(set(names)):
             raise ValueError("duplicate field names")
+        known = {f.name: f for f in self.fields}
+        for f in self.fields:
+            if f.show_when is None:
+                continue
+            name, value = f.show_when.split("=", 1)
+            ctl = known.get(name)
+            if ctl is None or ctl.kind != "choice" or value not in {c.value for c in
+                                                                     ctl.choices}:
+                raise ValueError(f"{f.name}: show_when names no choice of this form")
+        if len({f.show_when for f in self.fields if f.show_when}) > MAX_CONDITIONS:
+            raise ValueError("too many show_when conditions")
         return self
 
     def field(self, name: str) -> FormField:

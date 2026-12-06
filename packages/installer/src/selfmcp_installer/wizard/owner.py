@@ -317,9 +317,9 @@ def password_form(error: str | None = None) -> Form:
                       help=f"At least {MIN_PASSWORD} characters."),
             FormField(name="password_repeat", kind="secret", label="Password again"),
             FormField(name="vault_password", kind="secret", required=False,
-                      label="Vault password (Advanced only)"),
+                      label="Vault password", show_when="password_kind=advanced"),
             FormField(name="vault_password_repeat", kind="secret", required=False,
-                      label="Vault password again (Advanced only)"),
+                      label="Vault password again", show_when="password_kind=advanced"),
         ), submit="Create")
 
 
