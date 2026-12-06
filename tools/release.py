@@ -12,12 +12,15 @@
             min_from may not pass its seq. --digests are ReleaseDigests tables (what the
             app image ships: first-party connectors, curated catalog pins).
     sign    --release release.json --seed-file F --out release.json.minisig
-            Test and dry-run signer (throwaway Ed25519 seed, minisign "ED" format). The
-            real key is offline and hardware-backed (B8): sign with
-            `minisign -S -s <key> -m release.json -t "seq:<N>"` on the offline machine.
+            Signs with an Ed25519 seed (minisign "ED" format): the release workflow with
+            the SELFMCP_RELEASE_KEY secret (ADR 0106), tests with a throwaway key.
     verify  --release release.json --signature release.json.minisig --key key.pub
             What the updater checks: signature over the exact bytes, then the schema.
-    keygen  --out-dir DIR   throwaway test key (seed 0600 + public key); never for releases.
+    keygen  --out-dir DIR [--release]   a key: seed 0600 + public key. Without --release a
+            throwaway test key; with it the release key (ADR 0106), made once by the owner.
+    resign  --release release.json --out FILE   same release, fresh expires_at (weekly).
+    notes   --tag vX.Y.Z --out FILE   that version's section of CHANGELOG.md.
+    tag-info vX.Y.Z[-beta.N]   the PEP 440 version and the channel a tag publishes to.
     mirror-plan --third-party deploy/release-images.json --owner OWNER
             The GHCR copies of third-party images, by digest, for the release workflow.
 """
@@ -27,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import sys
 from datetime import UTC, datetime, timedelta
@@ -83,8 +87,12 @@ def build(args: argparse.Namespace) -> int:
         if args.min_from > prev.seq:
             return _fail(f"min_from {args.min_from} would strand installs of the previous "
                          f"release (seq {prev.seq})")
-    if seq is None or previous_head is None:
-        return _fail("give --previous, or --seq and --previous-head for the first release")
+    if args.first:
+        if args.previous:
+            return _fail("--first and --previous exclude each other")
+        seq = 1 if seq is None else seq
+    elif seq is None or previous_head is None:
+        return _fail("give --previous, or --seq and --previous-head, or --first")
     digests: dict[str, dict[str, str]] = {"connectors": {}, "catalog": {},
                                           "catalog_manifests": {}}
     for path in args.digests or []:
@@ -95,9 +103,6 @@ def build(args: argparse.Namespace) -> int:
                 if digests[name].get(k, v) != v:
                     return _fail(f"digests.{name}.{k} differs between --digests files")
                 digests[name][k] = v
-    found = expand_only.check_after(previous_head)
-    if found:
-        return _fail(f"migrations after {previous_head} are not expand-only: {found[0]}")
     if args.migration_head:
         head = args.migration_head
     else:
@@ -105,6 +110,11 @@ def build(args: argparse.Namespace) -> int:
         if len(found_heads) != 1:
             return _fail(f"the migrations have {len(found_heads)} heads; merge them first")
         head = found_heads[0]
+    if previous_head is None:  # --first: no install predates it, nothing migrates from
+        previous_head = head
+    found = expand_only.check_after(previous_head)
+    if found:
+        return _fail(f"migrations after {previous_head} are not expand-only: {found[0]}")
     published = (datetime.fromisoformat(args.published_at) if args.published_at
                  else datetime.now(UTC)).astimezone(UTC).replace(microsecond=0)
     validity = timedelta(days=args.valid_days)
@@ -126,6 +136,29 @@ def build(args: argparse.Namespace) -> int:
     _out({"release": str(args.out), "seq": rel.seq, "version": rel.version,
           "expires_at": rel.expires_at.isoformat(), "migration_head": head,
           "digests": {k: len(v) for k, v in rel.digests.items()}})
+    return 0
+
+
+def resign(args: argparse.Namespace) -> int:
+    """The same release (same seq, images, head) with a fresh ``expires_at``: servers
+    that installed it move their expiry forward instead of freezing (ADR 0081 #5).
+    ``published_at`` stays unless the 30-day limit forces it later."""
+    from dataclasses import replace
+
+    from selfmcp_core.contracts.releases import MAX_VALIDITY, parse_release
+
+    rel = parse_release(args.release.read_bytes())
+    now = datetime.now(UTC).replace(microsecond=0)
+    expires = now + timedelta(days=args.valid_days)
+    if expires - now > MAX_VALIDITY:
+        return _fail("validity is at most 30 days")
+    published = max(rel.published_at, expires - MAX_VALIDITY)
+    new = replace(rel, published_at=published, expires_at=expires)
+    raw = new.to_bytes()
+    parse_release(raw)
+    args.out.write_bytes(raw)
+    _out({"release": str(args.out), "seq": new.seq, "version": new.version,
+          "expires_at": expires.isoformat()})
     return 0
 
 
@@ -179,15 +212,49 @@ def keygen(args: argparse.Namespace) -> int:
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     seed, key_id = secrets.token_bytes(32), secrets.token_bytes(8)
-    seed_path = args.out_dir / "test-release.seed"
+    stem, comment = (("release", "selfmcp release key") if args.release
+                     else ("test-release", "selfmcp TEST release key"))
+    seed_path = args.out_dir / f"{stem}.seed"
     fd = os.open(seed_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         os.write(fd, f"{seed.hex()} {key_id.hex()}\n".encode())
     finally:
         os.close(fd)
-    pub = public_key_of(SigningKey(seed), key_id).to_text("selfmcp TEST release key")
-    (args.out_dir / "test-release.pub").write_text(pub, "utf-8")
-    _out({"seed": str(seed_path), "public": str(args.out_dir / "test-release.pub")})
+    pub = public_key_of(SigningKey(seed), key_id).to_text(comment)
+    (args.out_dir / f"{stem}.pub").write_text(pub, "utf-8")
+    _out({"seed": str(seed_path), "public": str(args.out_dir / f"{stem}.pub")})
+    return 0
+
+
+TAG_RE = re.compile(r"^v(?P<base>[0-9]+\.[0-9]+\.[0-9]+)"
+                    r"(?:-(?P<pre>alpha|beta|rc)\.?(?P<n>[0-9]+))?$")
+PRE = {"alpha": "a", "beta": "b", "rc": "rc"}
+
+
+def tag_info(args: argparse.Namespace) -> int:
+    """``v0.1.0-beta.1`` -> version ``0.1.0b1`` (PEP 440, what ``release.json`` and the
+    packages carry), channel ``alpha`` (every pre-release); ``v0.1.0`` -> ``stable``."""
+    m = TAG_RE.fullmatch(args.tag)
+    if not m:
+        return _fail(f"tag {args.tag!r} is not vX.Y.Z or vX.Y.Z-alpha|beta|rc.N")
+    pre = f"{PRE[m['pre']]}{m['n']}" if m["pre"] else ""
+    _out({"version": m["base"] + pre, "channel": "alpha" if pre else "stable",
+          "prerelease": bool(pre)})
+    return 0
+
+
+def notes(args: argparse.Namespace) -> int:
+    """The ``## <tag>`` section of CHANGELOG.md (up to the next ``## ``): the GitHub
+    Release notes and ``release.json``'s changelog (at most 4,000 characters)."""
+    text = args.changelog.read_text("utf-8")
+    m = re.search(rf"^## {re.escape(args.tag)}\b[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not m or not m.group(1).strip():
+        return _fail(f"{args.changelog.name} has no section for {args.tag}")
+    body = m.group(1).strip() + "\n"
+    if len(body) > 4000:
+        return _fail(f"the {args.tag} section is {len(body)} characters; keep it under 4000")
+    args.out.write_text(body, "utf-8")
+    _out({"notes": str(args.out), "chars": len(body)})
     return 0
 
 
@@ -221,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--min-from", required=True, type=int)
     b.add_argument("--previous-head")
     b.add_argument("--previous", type=Path, help="the last published release.json")
+    b.add_argument("--first", action="store_true",
+                   help="the very first release: seq 1 unless given, no earlier head")
     b.add_argument("--digests", type=Path, action="append",
                    help="ReleaseDigests JSON (repeatable; tables are merged)")
     b.add_argument("--migration-head")
@@ -239,13 +308,27 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--key", required=True, type=Path)
     k = sub.add_parser("keygen")
     k.add_argument("--out-dir", required=True, type=Path)
+    k.add_argument("--release", action="store_true",
+                   help="the project's release key (release.seed/.pub): its seed goes to "
+                        "the SELFMCP_RELEASE_KEY Actions secret and nowhere else (ADR 0106)")
     m = sub.add_parser("mirror-plan")
     m.add_argument("--third-party", required=True, type=Path)
     m.add_argument("--owner", required=True)
+    r = sub.add_parser("resign")
+    r.add_argument("--release", required=True, type=Path)
+    r.add_argument("--valid-days", type=int, default=DEFAULT_VALIDITY.days)
+    r.add_argument("--out", required=True, type=Path)
+    n = sub.add_parser("notes")
+    n.add_argument("--tag", required=True)
+    n.add_argument("--changelog", type=Path, default=ROOT / "CHANGELOG.md")
+    n.add_argument("--out", required=True, type=Path)
+    t = sub.add_parser("tag-info")
+    t.add_argument("tag")
     args = p.parse_args(argv)
     try:
         return int({"build": build, "sign": sign, "verify": verify, "keygen": keygen,
-                    "mirror-plan": mirror_plan}[args.cmd](args))
+                    "mirror-plan": mirror_plan, "tag-info": tag_info,
+                    "notes": notes, "resign": resign}[args.cmd](args))
     except (ValueError, OSError) as exc:
         return _fail(str(exc))
 

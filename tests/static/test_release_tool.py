@@ -126,23 +126,75 @@ def test_mirror_plan_keeps_digests(tmp_path: Path, capsys: pytest.CaptureFixture
     assert code == 1 and "digest" in out["error"]
 
 
-def test_release_workflow_never_signs_and_attests() -> None:
+def test_release_workflow_signs_only_in_ci_with_the_secret() -> None:
+    """ADR 0106: the workflow signs with the SELFMCP_RELEASE_KEY secret, which only the
+    signing step sees; the seed file is removed and the signature is checked against
+    the committed public key before anything is published."""
     wf = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-    assert "attest-build-provenance" in wf  # SLSA provenance per image
+    assert "attest-build-provenance" in wf  # SLSA provenance per image (public repo)
     assert "mirror-plan" in wf and "crane copy" in wf  # GHCR mirroring
-    assert "release.py build" in wf
-    assert not re.search(r"release\.py sign|minisign -S|secrets\.[A-Z_]*(KEY|SEED)", wf)
-    assert "SELFMCP_RELEASE_ENABLED" in wf  # off until B8
+    assert "release.py build" in wf and "release.py sign" in wf
+    assert wf.count("secrets.SELFMCP_RELEASE_KEY") == 1
+    sign = wf[wf.index("Sign with the release key"):wf.index("Feed image")]
+    assert "secrets.SELFMCP_RELEASE_KEY" in sign and "umask 077" in sign
+    assert "release.py verify" in sign and "deploy/release-keys/release.pub" in sign
+    assert re.search(r"(shred -u|rm -f) \"\$RUNNER_TEMP/release.seed\"", sign)
+    assert wf.index("Sign with the release key") < wf.index("Feed image") \
+        < wf.index("- name: GitHub Release")
+    for name in ("resign.yml",):
+        other = (ROOT / ".github" / "workflows" / name).read_text()
+        assert other.count("secrets.SELFMCP_RELEASE_KEY") == 1 and "release.py verify" in other
+    for name in ("ci.yml", "publish.yml"):
+        assert "SELFMCP_RELEASE_KEY" not in (ROOT / ".github" / "workflows" / name).read_text()
+
+
+def test_the_committed_public_key_is_a_release_key() -> None:
+    from selfmcp_core.contracts.releases import parse_public_key
+
+    text = (ROOT / "deploy" / "release-keys" / "release.pub").read_text("utf-8")
+    assert "TEST" not in text
+    parse_public_key(text)
+
+
+def test_tag_info_and_notes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["tag-info", "v0.1.0-beta.1"], capsys)[1] == {
+        "version": "0.1.0b1", "channel": "alpha", "prerelease": True}
+    assert run(["tag-info", "v1.0.0"], capsys)[1]["channel"] == "stable"
+    assert run(["tag-info", "1.0.0"], capsys)[0] == 1
+    log = tmp_path / "CHANGELOG.md"
+    log.write_text("# Changelog\n\n## v0.2.0\n\n- b\n\n## v0.1.0\n\n- a\n")
+    code, _ = run(["notes", "--tag", "v0.2.0", "--changelog", str(log),
+                     "--out", str(tmp_path / "n.md")], capsys)
+    assert code == 0 and (tmp_path / "n.md").read_text() == "- b\n"
+    assert run(["notes", "--tag", "v0.3.0", "--changelog", str(log),
+                "--out", str(tmp_path / "n.md")], capsys)[0] == 1
+
+
+def test_first_release_and_resign(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    base = build_args(tmp_path)
+    for flag in ("--seq", "--previous-head"):
+        i = base.index(flag)
+        del base[i:i + 2]
+    code, out = run([*base, "--first"], capsys)
+    assert code == 0 and out["seq"] == 1, out
+    rel = json.loads((tmp_path / "release.json").read_text())
+    code, out = run(["resign", "--release", str(tmp_path / "release.json"), "--out",
+                     str(tmp_path / "again.json")], capsys)
+    assert code == 0, out
+    again = json.loads((tmp_path / "again.json").read_text())
+    assert again["seq"] == rel["seq"] and again["images"] == rel["images"]
+    assert again["expires_at"] >= rel["expires_at"]
 
 
 def test_no_signing_key_is_committed() -> None:
     folder = ROOT / "deploy" / "release-keys"
     names = sorted(p.name for p in folder.iterdir())
-    assert "README.md" in names
+    assert "README.md" in names and "release.pub" in names
     for p in folder.iterdir():
         text = p.read_text(errors="replace")
         assert "secret key" not in text.lower() or p.name == "README.md"
         assert not re.search(r"^RWQ", text, re.M), p.name  # minisign secret key prefix
+        assert not re.search(r"^[0-9a-f]{64} [0-9a-f]{16}$", text, re.M), p.name  # a seed
 
 
 def test_build_fills_digests_and_they_verify(tmp_path: Path,

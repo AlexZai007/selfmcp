@@ -1,0 +1,77 @@
+name: resign
+
+# Release metadata expires 14 days after signing (ADR 0074 #1: a stale mirror or a
+# freeze attack cannot hold a server on an old release). Every Monday this re-signs the
+# release each channel's feed carries, same seq and images, with a fresh expires_at, so
+# servers that are up to date stay "up to date" instead of "frozen" (ADR 0081 #5, 0106).
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  UV_LOCKED: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  resign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: "3.12"
+      - uses: imjasonh/setup-crane@31b88efe9de28ae0ffa220711af4b60be9435f6e # v0.4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: uv sync --frozen --all-packages
+      - name: Re-sign each channel's release
+        env:
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_KEY: ${{ secrets.SELFMCP_RELEASE_KEY }}
+          REPO: ${{ github.repository }}
+        run: |
+          test -n "$RELEASE_KEY" || { echo "SELFMCP_RELEASE_KEY is not set"; exit 1; }
+          feed="ghcr.io/${OWNER,,}/selfmcp-feed"
+          echo "$GH_TOKEN" | crane auth login ghcr.io -u "$ACTOR" --password-stdin
+          umask 077
+          printf '%s\n' "$RELEASE_KEY" > "$RUNNER_TEMP/release.seed"
+          trap 'rm -f "$RUNNER_TEMP/release.seed"' EXIT
+          for ch in alpha stable; do
+            if ! crane manifest "$feed:$ch" >/dev/null 2>&1; then
+              echo "$ch: nothing published"; continue
+            fi
+            rm -rf "f-$ch" && mkdir "f-$ch"
+            crane export "$feed:$ch" - | tar -x -C "f-$ch" release.json
+            uv run python tools/release.py resign --release "f-$ch/release.json" \
+              --out "f-$ch/new.json"
+            mv "f-$ch/new.json" "f-$ch/release.json"
+            uv run python tools/release.py sign --release "f-$ch/release.json" \
+              --seed-file "$RUNNER_TEMP/release.seed" --out "f-$ch/release.json.minisig"
+            uv run python tools/release.py verify --release "f-$ch/release.json" \
+              --signature "f-$ch/release.json.minisig" --key deploy/release-keys/release.pub
+            printf 'FROM scratch\nCOPY release.json release.json.minisig /\n' > "f-$ch/Dockerfile"
+            docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --push \
+              --label "org.opencontainers.image.source=https://github.com/$REPO" \
+              -t "$feed:$ch" "f-$ch"
+          done

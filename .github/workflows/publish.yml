@@ -1,14 +1,17 @@
 name: publish
 
 # PyPI Trusted Publishing for what `uvx selfmcp-install` needs (ARCH §13.1, ADR 0070):
-# selfmcp-core, selfmcp-device-helper, selfmcp-installer. Written, never run: it needs the
-# PyPI project names, a trusted publisher on PyPI for this repository and the `pypi`
-# environment with required reviewers (PLAN B8). No token is stored anywhere: PyPI trusts
-# the OIDC identity of this workflow; the action adds PEP 740 attestations.
+# selfmcp-core, selfmcp-device-helper, selfmcp-installer. Off until the owner registers
+# a pending trusted publisher for each project on PyPI and sets the repository variable
+# SELFMCP_PYPI_ENABLED=true (docs/RELEASING.md "PyPI"); until then a tag skips it. No
+# token is stored anywhere: PyPI trusts the OIDC identity of this workflow; the action
+# adds PEP 740 attestations. The package versions must equal the tag (PEP 440 form:
+# v0.1.0-beta.1 -> 0.1.0b1).
 
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,6 +26,7 @@ env:
 
 jobs:
   build:
+    if: vars.SELFMCP_PYPI_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -37,8 +41,13 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           python3 - <<'EOF'
-          import os, sys, tomllib
-          want = os.environ["TAG"].removeprefix("v")
+          import json, os, subprocess, sys, tomllib
+          info = json.loads(subprocess.run(
+              [sys.executable, "tools/release.py", "tag-info", os.environ["TAG"]],
+              capture_output=True, text=True, check=False).stdout)
+          if "error" in info:
+              sys.exit(info["error"])
+          want = info["version"]
           bad = []
           for pkg in ("core", "device-helper", "installer"):
               with open(f"packages/{pkg}/pyproject.toml", "rb") as fh:
