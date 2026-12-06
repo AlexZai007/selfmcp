@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_skill_help.html" import skill_help %}
+{% block main %}
+<a class="back" href="/panel/skills">{{ icon("chevron", "flip") }}{{ t("skills.back") }}</a>
+<h1>{{ t("skills.new_heading") }}</h1>
+<p class="muted sk-lead">{{ t("skills.new_lead") }}</p>
+{% if error %}<div class="card problem" role="alert"><p class="err">{{ icon("warn") }} {{ t("skills.not_created") }}</p><div class="sk-error" data-v>{{ error }}</div></div>{% endif %}
+<div class="sk-new">
+<form method="post" action="/panel/skills/+new" data-guard class="card sk-form">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="sk-field">
+<label for="f-name">{{ t("skills.f_name") }}</label>
+<input id="f-name" name="name" value="{{ name }}" maxlength="64" required pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" class="mono" placeholder="{{ t('skills.f_name_ph') }}" autocomplete="off" spellcheck="false" autofocus>
+<p class="hint">{{ t("skills.f_name_hint_new") }}</p>
+</div>
+<div class="sk-field">
+<label for="f-desc">{{ t("skills.f_desc") }} <span class="tag sk-key">{{ t("skills.f_desc_key") }}</span></label>
+<textarea data-v id="f-desc" name="description" rows="3" maxlength="1024" required data-count="desc-count" placeholder="{{ t('skills.f_desc_ph') }}">{{ description }}</textarea>
+<p class="hint">{{ t("skills.f_desc_hint") }} <span class="faint sk-count" id="desc-count" data-max="1024"></span></p>
+</div>
+<div class="sk-field">
+<div class="sk-md-head"><label for="f-body">{{ t("skills.f_body") }}</label>
+<div class="seg-links js-flex" data-md-tabs="md-body"><button type="button" data-md-tab="write" aria-current="true">{{ t("skills.write") }}</button><button type="button" data-md-tab="preview">{{ t("skills.preview") }}</button></div></div>
+<div class="sk-md" id="md-body">
+<textarea data-v id="f-body" name="body" class="sk-body mono" spellcheck="false" data-md-src>{{ body }}</textarea>
+<div class="sk-preview md" data-md-out data-empty="{{ t('skills.preview_empty') }}" data-failed="{{ t('skills.preview_failed') }}" hidden></div>
+</div>
+<p class="hint">{{ t("skills.f_body_hint") }}</p>
+</div>
+<div class="sk-savebar"><button class="primary">{{ icon("plus") }}<span>{{ t("skills.create") }}</span></button><a class="button" href="/panel/skills">{{ t("common.cancel") }}</a></div>
+</form>
+<aside>{{ skill_help(open=True) }}
+<div class="card sk-tips"><h2>{{ t("skills.tips_title") }}</h2>
+<ul><li>{{ t("skills.tip1") }}</li><li>{{ t("skills.tip2") }}</li><li>{{ t("skills.tip3") }}</li></ul></div>
+</aside>
+</div>
+{% endblock %}

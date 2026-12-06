@@ -262,7 +262,8 @@ class Panel:
             return None, ""
         return await self.d.sessions.get(value), value
 
-    async def _enter(self, request: Request, *, unsafe: bool, public: bool) -> Rq | Response:
+    async def _enter(self, request: Request, *, unsafe: bool, public: bool,
+                     max_bytes: int = MAX_FORM_BYTES) -> Rq | Response:
         rq = Rq(request, None, ip=self.client_ip(request))
         if unsafe and not self.same_origin(request):
             return self.message(rq, "error.cross_origin", 403)
@@ -275,8 +276,8 @@ class Panel:
             try:
                 size = int(request.headers.get("content-length", "0"))
             except ValueError:
-                size = MAX_FORM_BYTES + 1
-            if size > MAX_FORM_BYTES:
+                size = max_bytes + 1
+            if size > max_bytes:
                 return self.message(rq, "error.too_large", 413)
             ctype = request.headers.get("content-type", "")
             if ctype.startswith("application/json"):
@@ -296,10 +297,12 @@ class Panel:
                     return self.message(rq, "error.csrf", 403)
         return rq
 
-    def _route(self, method: str, path: str, public: bool) -> Callable[[Handler], Handler]:
+    def _route(self, method: str, path: str, public: bool,
+               max_bytes: int = MAX_FORM_BYTES) -> Callable[[Handler], Handler]:
         def deco(fn: Handler) -> Handler:
             async def handler(request: Request) -> Response:
-                rq = await self._enter(request, unsafe=method == "POST", public=public)
+                rq = await self._enter(request, unsafe=method == "POST", public=public,
+                                       max_bytes=max_bytes)
                 return rq if isinstance(rq, Response) else await fn(rq)
 
             self.router.add_api_route(path, handler, methods=[method],
@@ -311,8 +314,10 @@ class Panel:
     def get(self, path: str, *, public: bool = False) -> Callable[[Handler], Handler]:
         return self._route("GET", path, public)
 
-    def post(self, path: str, *, public: bool = False) -> Callable[[Handler], Handler]:
-        return self._route("POST", path, public)
+    def post(self, path: str, *, public: bool = False,
+             max_bytes: int = MAX_FORM_BYTES) -> Callable[[Handler], Handler]:
+        """``max_bytes``: a larger body for an upload form (Skills import)."""
+        return self._route("POST", path, public, max_bytes)
 
     # ---- session cookie
     def set_cookie(self, resp: Response, value: str) -> None:

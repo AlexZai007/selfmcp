@@ -37,6 +37,11 @@ from selfmcp_core.contracts.skills import (
 log = logging.getLogger(__name__)
 
 SKILL_FILE = "SKILL.md"
+# Owner state next to the skills, never served and never part of a skill (dot folder):
+# which skills are switched off, where each came from, and how often AI opened each.
+STATE_DIR = ".selfmcp"
+STATE_FILE = "skills.json"
+USAGE_FILE = "usage.json"
 FRONT_MATTER_MAX = 16 * 1024
 MAX_SKILLS = 500
 _FM = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
@@ -69,6 +74,43 @@ class _State:
     signature: tuple[tuple[str, int, int], ...] = ()
     skills: dict[str, LoadedSkill] = field(default_factory=dict)
     problems: dict[str, str] = field(default_factory=dict)
+    disabled: dict[str, LoadedSkill] = field(default_factory=dict)  # valid, switched off
+
+
+def read_state(root: Path) -> dict[str, Any]:
+    """``<root>/.selfmcp/skills.json``: ``{"disabled": [...], "origin": {name: {...}}}``.
+    A missing or broken file is an empty state (every skill on)."""
+    import json
+
+    try:
+        data = json.loads((root / STATE_DIR / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_json(path: Path, data: Any) -> None:
+    import json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True, default=str), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_usage(root: Path) -> dict[str, Any]:
+    import json
+
+    try:
+        data = json.loads((root / STATE_DIR / USAGE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def disabled_of(state: Mapping[str, Any]) -> set[str]:
+    raw = state.get("disabled")
+    return {x for x in raw if isinstance(x, str)} if isinstance(raw, list) else set()
 
 
 def split_front_matter(text: str) -> tuple[dict[str, Any], str]:
@@ -177,6 +219,11 @@ class DiskSkillStore:
                 out.append((os.path.relpath(full, self.root), st.st_mtime_ns, st.st_size))
                 if len(out) > MAX_SKILLS * (SKILL_FILES_MAX + 1):
                     return tuple(out)
+        try:  # switching a skill on or off is a change too
+            st = os.stat(self.root / STATE_DIR / STATE_FILE)
+            out.append((f"{STATE_DIR}/{STATE_FILE}", st.st_mtime_ns, st.st_size))
+        except OSError:
+            pass
         return tuple(out)
 
     def _load_one(self, folder: Path, names: Mapping[str, str]) -> LoadedSkill:
@@ -227,6 +274,7 @@ class DiskSkillStore:
         state = _State()
         if not self.root.is_dir():
             return state
+        off = disabled_of(read_state(self.root))
         for entry in sorted(self.root.iterdir()):
             if entry.name.startswith(".") or not entry.is_dir():
                 continue
@@ -242,7 +290,10 @@ class DiskSkillStore:
                 state.problems[entry.name] = str(exc)[:200] if isinstance(
                     exc, SkillInvalid) else type(exc).__name__
                 continue
-            state.skills[entry.name] = loaded
+            if entry.name in off:
+                state.disabled[entry.name] = loaded
+            else:
+                state.skills[entry.name] = loaded
         return state
 
     async def refresh(self, *, force: bool = False) -> bool:
@@ -314,6 +365,37 @@ class DiskSkillStore:
     def problems(self) -> Mapping[str, str]:
         return dict(self._state.problems)
 
+    def disabled(self) -> Mapping[str, LoadedSkill]:
+        """Valid skills the owner switched off: no client sees or reads them."""
+        return dict(self._state.disabled)
+
+    def owner_view(self, name: str) -> LoadedSkill | None:
+        """A skill for the owner's panel: on or off (never for clients)."""
+        return self._state.skills.get(name) or self._state.disabled.get(name)
+
+    async def note_use(self, name: str) -> None:
+        """Count that an AI client opened a skill (``get_skill``, a prompt, the Skills
+        extension). The call log never stores arguments, so this is the only per-skill
+        count; it lives in ``.selfmcp/usage.json`` next to the skills."""
+        if name not in self._state.skills:
+            return
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+
+        def _bump() -> None:
+            path = self.root / STATE_DIR / USAGE_FILE
+            data = read_usage(self.root)
+            row = data.get(name) if isinstance(data.get(name), dict) else None
+            row = dict(row or {"n": 0, "since": now})
+            row["n"] = int(row.get("n", 0)) + 1
+            row["last"] = now
+            data[name] = row
+            write_json(path, data)
+
+        try:
+            await asyncio.to_thread(_bump)
+        except OSError:
+            log.warning("skill usage count not saved")
+
     async def write(self, name: str, text: str) -> Skill:
         """Create or replace ``SKILL.md`` (panel or CLI, owner only). Checked before it is
         written; an invalid text never reaches the disk."""
@@ -332,7 +414,7 @@ class DiskSkillStore:
 
         await asyncio.to_thread(_write)
         await self.refresh(force=True)
-        loaded = self._state.skills.get(name)
+        loaded = self.owner_view(name)
         if loaded is None:
             raise SkillInvalid(self._state.problems.get(name, "skill could not be loaded"))
         return loaded.skill

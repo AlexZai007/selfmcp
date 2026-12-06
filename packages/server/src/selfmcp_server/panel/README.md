@@ -14,7 +14,7 @@ Interface:
   (`market.py`), Vault, Notes, Skills, Sharing, Settings with a left sub-nav
   (`core.nav_state`). Charts: `charts.py` + `_chart.html`, server-side SVG. MCP list/detail/Add -> Review/Setup (ADR 0096,
   0098); Devices list and device page with per-device and per-client MCP access
-  (`access_ui`, rules in `modules/permissions/access`); Skills read-only. Sign-in
+  (`access_ui`, rules in `modules/permissions/access`); Skills manager (ADR 0108). Sign-in
   `/panel/login` = password + authenticator code (unlocks a locked vault with the same
   password, ADR 0098); passkey sign-in is `/i/login`. One stylesheet, light and dark.
 - `core.Panel`: session lookup, CSRF + `Origin` + `Sec-Fetch-Site` on every POST, strict

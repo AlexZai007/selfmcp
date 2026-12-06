@@ -212,10 +212,88 @@
       if (!box.dataset || !box.dataset.filter) return;
       var q = box.value.trim().toLowerCase();
       var scope = box.closest("section") || document;
-      scope.querySelectorAll("tr." + box.dataset.filter).forEach(function (row) {
+      var shown = 0;
+      scope.querySelectorAll("." + box.dataset.filter).forEach(function (row) {
         row.hidden = q !== "" && row.textContent.toLowerCase().indexOf(q) < 0;
+        if (!row.hidden) shown++;
       });
       scope.querySelectorAll("details.more").forEach(function (d) { d.open = q !== ""; });
+      scope.querySelectorAll("[data-nomatch-for]").forEach(function (el) {
+        el.hidden = shown > 0 || q === "";
+      });
+    });
+    document.querySelectorAll("input[data-filter]").forEach(function (box) {
+      if (box.value) box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  // ---- Skills editor (ADR 0108): unsaved-changes guard, Ctrl/Cmd+S, a live character
+  // count, and a Write / Preview switch whose HTML the server renders and sanitizes
+  function skillEditor() {
+    var dirty = null;
+    document.querySelectorAll("form[data-guard]").forEach(function (form) {
+      var note = form.querySelector("[data-dirty]");
+      form.addEventListener("input", function () {
+        dirty = form;
+        if (note) note.hidden = false;
+      });
+      form.addEventListener("submit", function () { dirty = null; });
+    });
+    window.addEventListener("beforeunload", function (ev) {
+      if (!dirty) return;
+      ev.preventDefault();
+      ev.returnValue = "";
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.key !== "s") return;
+      var form = document.activeElement && document.activeElement.form;
+      if (!form || !form.hasAttribute("data-guard")) return;
+      ev.preventDefault();
+      if (form.reportValidity()) { dirty = null; form.submit(); }
+    });
+    document.querySelectorAll("[data-count]").forEach(function (box) {
+      var out = document.getElementById(box.dataset.count);
+      if (!out) return;
+      function show() { out.textContent = box.value.length + " / " + (out.dataset.max || ""); }
+      box.addEventListener("input", show);
+      show();
+    });
+    document.querySelectorAll("[data-md-tabs]").forEach(function (tabs) {
+      var wrap = document.getElementById(tabs.dataset.mdTabs);
+      if (!wrap) return;
+      var src = wrap.querySelector("[data-md-src]");
+      var out = wrap.querySelector("[data-md-out]");
+      tabs.addEventListener("click", function (ev) {
+        var b = ev.target.closest ? ev.target.closest("[data-md-tab]") : null;
+        if (!b) return;
+        var preview = b.dataset.mdTab === "preview";
+        tabs.querySelectorAll("[data-md-tab]").forEach(function (x) {
+          x.setAttribute("aria-current", x === b ? "true" : "false");
+        });
+        if (!preview) {
+          out.hidden = true;
+          src.hidden = false;
+          src.focus();
+          return;
+        }
+        out.style.height = src.offsetHeight ? src.offsetHeight + "px" : "";
+        src.hidden = true;
+        out.hidden = false;
+        var body = new URLSearchParams();
+        body.set("text", src.value);
+        fetch("/panel/skills/+preview", {
+          method: "POST", credentials: "same-origin",
+          headers: { "X-CSRF-Token": document.body.dataset.csrf || "" },
+          body: body
+        }).then(function (resp) {
+          if (!resp.ok) throw new Error("refused");
+          return resp.text();
+        }).then(function (html) {
+          out.innerHTML = html;  // sanitized by the server (nh3, no raw HTML)
+        }).catch(function () {
+          out.textContent = out.dataset.failed;
+        });
+      });
     });
   }
 
@@ -362,6 +440,7 @@
   }
 
   function init() {
+    skillEditor();
     vaultCopy();
     charts();
     uploads();
