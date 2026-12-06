@@ -279,7 +279,8 @@ async def test_unknown_tokens_rate_limited_and_same_404(gstack: GuestStack) -> N
     assert base, "the test server did not start"
     async with httpx.AsyncClient() as http:
         bodies = set()
-        for bad in ("x" * 43, other_token, "short", token[:-1] + "A"):
+        near = token[:-1] + ("A" if token[-1] != "A" else "B")  # never the real token
+        for bad in ("x" * 43, other_token, "short", near):
             r = await http.post(f"{base}/s/{bad}", json={})
             assert r.status_code in (404, 429)
             bodies.add((r.status_code, r.text))

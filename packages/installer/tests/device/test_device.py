@@ -123,7 +123,7 @@ async def test_install_helper_macos(tmp_path):
     ours = groups[-1]["hooks"][0]
     assert ours["type"] == "command" and ours["timeout"] == 10 and MARKER in ours["command"]
     assert ours["command"].startswith('"/opt/uv/bin/uv" run --no-project')
-    assert str(folder / "helper.py") in ours["command"]
+    assert (folder / "helper.py").as_posix() in ours["command"]
     assert tok.token.get_secret_value() not in json.dumps(settings)
     assert hook_installed(home)
 
