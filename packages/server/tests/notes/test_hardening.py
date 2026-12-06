@@ -211,3 +211,17 @@ def test_atomic_write_takes_names_near_the_limit(tmp_path):
     NotesService._atomic_write(tmp_path / name, "text")
     assert (tmp_path / name).read_text() == "text"
     assert [p.name for p in tmp_path.iterdir()] == [name]
+
+
+async def test_import_that_the_disk_refuses_is_a_plain_reason(svc, notes_root, monkeypatch):
+    import errno
+    import os
+
+    def full_disk(src, dst):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", full_disk)
+    err = await expect("invalid_path", svc.import_file("In/a.md", b"x", author="A <a@b.c>",
+                                                       message="m"))
+    assert "disk is full" in err.message
+    assert not [p for p in notes_root.rglob("*") if ".selfmcp-" in p.name]  # temp removed

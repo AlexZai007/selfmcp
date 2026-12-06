@@ -155,6 +155,9 @@ class VaultdClient:
         return dict(await self.call("change_password", old=old, new=new,
                                     drop_wraps=drop_wraps))
 
+    async def rotate_recovery(self, password: str) -> str:
+        return str((await self.call("rotate_recovery", password=password))["recovery_phrase"])
+
     # ---- owner factors
     async def passkey_pin(self, credential_id: str, public_key: bytes, sign_count: int,
                           label: str, *, password: str | None = None,

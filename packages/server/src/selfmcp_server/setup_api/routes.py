@@ -144,8 +144,10 @@ def build_router(svc: SetupService) -> APIRouter:
 
     async def rotate(rq: Request) -> Any:
         b = await _body(rq)
-        return {"recovery_phrase": await svc.rotate_recovery(str(b.get("password") or ""),
-                                                             _ip(rq))}
+        vp = b.get("vault_password")
+        return {"recovery_phrase": await svc.rotate_recovery(
+            str(b.get("password") or ""), _ip(rq),
+            vp if isinstance(vp, str) and vp else None)}
 
     async def backup_password(rq: Request) -> Any:
         b = await _body(rq)

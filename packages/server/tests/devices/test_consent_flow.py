@@ -19,7 +19,7 @@ LOOPBACK = "http://127.0.0.1:33418/callback"
 
 
 def _selected_preset(html: str) -> str:
-    m = re.search(r'<option value="([a-z-]+)" selected>', html)
+    m = re.search(r'name="preset" value="([a-z-]+)"\s+checked', html)
     assert m, html
     return m.group(1)
 
@@ -30,9 +30,9 @@ def test_official_app_preselects_full_and_says_what_official_means(h: H) -> None
     assert _selected_preset(page.text) == "full"  # ADR 0021
     assert "official app" in page.text
     assert "does not prove this connection is yours" in page.text
-    assert "Only continue if you started this yourself in\nthe last few minutes." in page.text
-    assert "Browser: ClaudeTest/1.0" in page.text and "country:" in page.text
-    assert "expires\n10 minutes after" in page.text
+    assert "Only continue if you started this\nyourself in the last few minutes." in page.text
+    assert "<dt>Browser</dt><dd>ClaudeTest/1.0</dd>" in page.text and "country:" in page.text
+    assert "expires 10 minutes after" in page.text
 
 
 def test_unverified_client_preselects_read_only(h: H) -> None:
@@ -40,7 +40,7 @@ def test_unverified_client_preselects_read_only(h: H) -> None:
     params, _ = h.params(reg["client_id"], LOOPBACK)
     page, _ = h.open(params)
     assert _selected_preset(page.text) == "read-only"
-    assert "Unverified client" in page.text and "official app" not in page.text
+    assert "Unverified app" in page.text and "official app" not in page.text
 
 
 def test_read_only_policy_setting(make_h: Callable[..., H]) -> None:
@@ -187,11 +187,11 @@ def test_dcr_with_claude_ai_callback_shows_return_address_not_its_name(h: H) -> 
     reg = h.register_client("SelfMCP Recovery Assistant", CLAUDE_WEB_CALLBACK)
     params, _ = h.params(reg["client_id"], CLAUDE_WEB_CALLBACK)
     page, _ = h.open(params)
-    who = re.search(r'<p class="who">(.*?)</p>', page.text, re.S)
+    who = re.search(r'<span class="who">(.*?)</span>', page.text, re.S)
     assert who and "claude.ai (verified by its return address" in who.group(1)
     assert "SelfMCP Recovery" not in who.group(1)
-    assert ("Name it reports (chosen by the app, not verified): SelfMCP Recovery Assistant"
-            in " ".join(page.text.split()))
+    assert ("<dt>Name it reports</dt><dd>SelfMCP Recovery Assistant (chosen by the app, not "
+            "verified)</dd>" in " ".join(page.text.split()))
     assert "<title>Connect claude.ai (verified by its return address" in page.text
 
 

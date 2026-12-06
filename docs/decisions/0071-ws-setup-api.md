@@ -53,6 +53,7 @@ grant that to itself.
    map). HTTPS is required except for localhost.
 8. **Not wired yet (409 with a plain reason):** passkey links (server registration page),
    recovery-phrase rotation (vaultd has no rotate call), TOTP recovery-code sign-in.
+   *Update:* passkey links and rotation are built in ADR 0108.
    Without vaultd owner creation answers 503 (Local mode needs vaultd, ADR 0070).
 
 ## Why

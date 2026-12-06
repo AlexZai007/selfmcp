@@ -7,6 +7,7 @@ after that they go back to the client with ``error`` + ``state`` + ``iss`` (RFC 
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import secrets
 from typing import Any
@@ -89,10 +90,11 @@ def _with_params(uri: str, params: dict[str, str]) -> str:
 
 
 def _html(body: str, status: int = 200, *, form_target: str | None = None,
-          https: bool = False) -> HTMLResponse:
+          https: bool = False, nonce: str | None = None) -> HTMLResponse:
     form_action = "'self'" + (f" {origin_of(form_target)}" if form_target else "")
+    script = f"script-src 'nonce-{nonce}'; " if nonce else ""
     csp = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
-           "frame-ancestors 'none'; "
+           f"{script}frame-ancestors 'none'; "
            f"base-uri 'none'; form-action {form_action}")
     headers = {**NO_STORE, "Content-Security-Policy": csp, "X-Frame-Options": "DENY",
                "Referrer-Policy": CONSENT_REFERRER_POLICY, "X-Content-Type-Options": "nosniff"}
@@ -112,8 +114,54 @@ def build_router(svc: AuthService) -> APIRouter:
         return resolve_client_ip(request.client.host if request.client else None,
                                  request.headers.get("x-forwarded-for"), trusted)
 
-    def html(body: str, status: int = 200, *, form_target: str | None = None) -> HTMLResponse:
-        return _html(body, status, form_target=form_target, https=https)
+    def html(body: str, status: int = 200, *, form_target: str | None = None,
+             nonce: str | None = None) -> HTMLResponse:
+        return _html(body, status, form_target=form_target, https=https, nonce=nonce)
+
+    async def passkey_offer() -> dict[str, str] | None:
+        """Sign-in options for the owner's passkeys, or None (no approvals module, no
+        owner, no passkey yet, or anything failing: the password form always works)."""
+        pk = svc.passkeys
+        if pk is None:
+            return None
+        try:
+            owner = await svc.store.get_owner()
+            if owner is None or not await pk.list(owner.id):
+                return None
+            opts, state = await pk.login_options(owner.id)
+        except Exception as exc:
+            log.info("passkey sign-in not offered on consent",
+                     extra={"fields": {"error": type(exc).__name__}})
+            return None
+        from selfmcp_server.modules.approvals.page import embed_json
+
+        return {"data": embed_json({"publicKey": opts, "state": state}),
+                "nonce": secrets.token_urlsafe(16)}
+
+    async def passkey_owner(field: dict[str, str]) -> Any:
+        """The owner when the form carries a valid passkey assertion; None otherwise."""
+        from selfmcp_server.auth.passkeys import PasskeyError
+
+        pk = svc.passkeys
+        if pk is None:
+            return None
+        try:
+            cred = json.loads(field.get("pk_credential") or "null")
+            if not isinstance(cred, dict):
+                return None
+            got = await pk.verify_login(cred, field.get("pk_state", ""))
+        except (ValueError, PasskeyError):
+            return None
+        owner = await svc.store.get_owner()
+        if owner is None or got.passkey.owner_id != owner.id:
+            return None
+        from selfmcp_server.modules.approvals.login import login_pinned
+
+        vault_of = getattr(pk, "_vault", None)
+        vault = vault_of() if callable(vault_of) else None
+        if await login_pinned(vault, got) is False:  # a row vaultd never pinned
+            return None
+        return owner
 
     # ------------------------------------------------------------------ metadata
     def as_metadata() -> dict[str, Any]:
@@ -193,23 +241,25 @@ def build_router(svc: AuthService) -> APIRouter:
     def ttl_s() -> int:
         return min(svc.config.txn_ttl_s, CONSENT_PAGE_MAX_TTL_S)
 
-    def render(client: ClientInfo, redirect: str, txn: str, *, preset: str, mode: str,
-               label: str, error: str | None = None, status: int = 200,
-               request: Request | None = None,
-               picked: frozenset[str] = frozenset(),
-               upstreams: str = "") -> HTMLResponse:
+    async def render(client: ClientInfo, redirect: str, txn: str, *, preset: str, mode: str,
+                     label: str, error: str | None = None, status: int = 200,
+                     request: Request | None = None,
+                     picked: frozenset[str] = frozenset(),
+                     upstreams: str = "", error_pw: bool = False) -> HTMLResponse:
         dev = consent_devices(svc)
         req = None
         if request is not None:
             req = request_info(_ip(request), request.headers.get("user-agent"),
                                dev.country_lookup if dev is not None else None)
+        offer = await passkey_offer()
         page = consent_page(client=client, redirect_host=urlsplit(redirect).netloc, txn=txn,
                             preset=preset, mode=mode, label=label, error=error,
                             choices=sc.CUSTOM_CHOICES, picked=picked, upstreams=upstreams,
                             official=is_official_app(client, consent_settings()),
                             devices=dev is not None, req=req,
-                            ttl_min=max(1, ttl_s() // 60))
-        return html(page, status, form_target=redirect)
+                            ttl_min=max(1, ttl_s() // 60), passkey=offer, error_pw=error_pw)
+        return html(page, status, form_target=redirect,
+                    nonce=offer["nonce"] if offer else None)
 
     async def render_picker(client: ClientInfo, redirect: str, txn: str, auth: str, *,
                             preset: str, error: str | None = None,
@@ -255,8 +305,9 @@ def build_router(svc: AuthService) -> APIRouter:
             "exp": int(svc.clock.now().timestamp()) + ttl_s()})
         # ADR 0021: Full assistant only for official apps with a strong owner login.
         preset = default_preset(client, CONSENT_FACTOR, consent_settings())
-        resp = render(client, redirect, txn, preset=preset, mode=default_mode(client.family),
-                      label=client.name, request=request)
+        resp = await render(client, redirect, txn, preset=preset,
+                            mode=default_mode(client.family), label=client.name,
+                            request=request)
         resp.set_cookie(csrf_cookie, nonce, httponly=True, secure=https, samesite="strict",
                         path="/", max_age=ttl_s())
         return resp
@@ -311,35 +362,52 @@ def build_router(svc: AuthService) -> APIRouter:
             return await finish_with_device(client, redirect, state, txn, txn_raw, step2,
                                             field, request)
 
-        def again(msg: str, status: int) -> HTMLResponse:
-            return render(client, redirect, txn_raw, preset=preset, mode=mode, label=label,
-                          error=msg, status=status, request=request, picked=picked,
-                          upstreams=upstreams_raw)
+        async def again(msg: str, status: int, *, error_pw: bool = False) -> HTMLResponse:
+            return await render(client, redirect, txn_raw, preset=preset, mode=mode,
+                                label=label, error=msg, status=status, request=request,
+                                picked=picked, upstreams=upstreams_raw, error_pw=error_pw)
 
         try:
             allowed = sc.consent_scopes(preset, picked)
             upstream_allow = sc.parse_upstream_allow(upstreams_raw)
         except sc.ScopeError as exc:
-            return again(str(exc), 400)
+            return await again(str(exc), 400)
         ip = _ip(request)
         wait = max(svc.limits.lockout.retry_after(ip), svc.limits.login.retry_after(ip))
         if wait > 0 or not svc.limits.login.hit(ip):
             await svc.store.log_event("login_throttled", ok=False, ip=ip,
                                       client_id=client.client_id)
-            resp = again(f"Too many attempts. Try again in {int(wait) + 1} s.", 429)
+            resp = await again(f"Too many attempts. Wait {int(wait) + 1} seconds and try "
+                               "again.", 429)
             resp.headers["Retry-After"] = str(int(wait) + 1)
             return resp
-        owner = await svc.store.get_owner()
-        async with svc.limits.login_slots:
-            pw_ok = await svc.owner.verify_password(owner, field.get("password", ""))
-        ok = (pw_ok and owner is not None
-              and await svc.owner.verify_totp(owner, field.get("totp", "")))
-        if not ok or owner is None:
-            svc.limits.lockout.failure(ip)
-            await svc.store.log_event("login", ok=False, ip=ip, client_id=client.client_id)
-            return again("Wrong password or authenticator code.", 401)
+        factor: LoginFactor = CONSENT_FACTOR
+        if field.get("pk_credential"):
+            owner = await passkey_owner(field)
+            if owner is None:
+                svc.limits.lockout.failure(ip)
+                await svc.store.log_event("login", ok=False, ip=ip,
+                                          client_id=client.client_id, detail="passkey")
+                return await again("That passkey did not work here. Try again, or use your "
+                                   "password and authenticator code.", 401)
+            factor = "passkey"
+        else:
+            owner = await svc.store.get_owner()
+            async with svc.limits.login_slots:
+                pw_ok = await svc.owner.verify_password(owner, field.get("password", ""))
+            code = "".join(field.get("totp", "").split())
+            ok = (pw_ok and owner is not None
+                  and await svc.owner.verify_totp(owner, code))
+            if not ok or owner is None:
+                svc.limits.lockout.failure(ip)
+                await svc.store.log_event("login", ok=False, ip=ip,
+                                          client_id=client.client_id)
+                return await again("The password or the authenticator code is wrong. A code "
+                                   "works once: wait for the next one and try again.", 401,
+                                   error_pw=True)
         svc.limits.lockout.success(ip)
-        await svc.store.log_event("login", ok=True, ip=ip, client_id=client.client_id)
+        await svc.store.log_event("login", ok=True, ip=ip, client_id=client.client_id,
+                                  detail="passkey" if factor == "passkey" else None)
         try:
             granted = sc.grant(allowed, sc.parse(txn.get("sc")))
         except sc.ScopeError as exc:
@@ -348,7 +416,7 @@ def build_router(svc: AuthService) -> APIRouter:
             # Owner authenticated: now (and only now) show the device picker (step 2).
             auth = svc.key.sign({"typ": "consent_device", "txn": token_hash(txn_raw).hex(),
                                  "owner": str(owner.id), "nonce": secrets.token_urlsafe(12),
-                                 "factor": CONSENT_FACTOR, "preset": preset, "mode": mode,
+                                 "factor": factor, "preset": preset, "mode": mode,
                                  "scopes": sorted(picked), "allow": upstream_allow or [],
                                  "label": label, "exp": now_ts + PICKER_TTL_S})
             return await render_picker(client, redirect, txn_raw, auth, preset=preset)
@@ -382,7 +450,9 @@ def build_router(svc: AuthService) -> APIRouter:
             return html(error_page("This consent was already used. Start the connection "
                                    "again."), 400)
         try:
-            device = await resolve_choice(dev.registry, choice, approved_by="totp")
+            device = await resolve_choice(
+                dev.registry, choice,
+                approved_by="passkey" if step2.get("factor") == "passkey" else "totp")
         except ChoiceError as exc:
             fresh = svc.key.sign({**step2, "nonce": secrets.token_urlsafe(12)})
             return await render_picker(client, redirect, txn_raw, fresh,

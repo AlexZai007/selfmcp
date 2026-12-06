@@ -14,8 +14,8 @@ import asyncio
 import contextlib
 import logging
 import os
-import secrets
 import re
+import secrets
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -52,6 +52,21 @@ class NotesError(Exception):
 
     def __str__(self) -> str:
         return self.message
+
+
+def _write_problem(rel: str, exc: OSError) -> str:
+    """A plain reason why the file system refused ``rel`` (what to change, not a trace)."""
+    import errno
+
+    if exc.errno in (errno.ENOTDIR, errno.EEXIST):
+        return f"'{rel}': a file already has the name of one of its folders; rename one"
+    if exc.errno == errno.ENAMETOOLONG:
+        return f"'{rel}': a file or folder name is too long for the server; shorten it"
+    if exc.errno == errno.ENOSPC:
+        return f"'{rel}': the server's disk is full"
+    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return f"'{rel}': the server may not write there (permissions)"
+    return f"'{rel}': the server could not write this file ({exc.strerror or 'I/O error'})"
 
 
 def author_for(principal: Principal, device: DeviceView | None = None) -> str:
@@ -298,11 +313,16 @@ class NotesService:
         # Cyrillic note names (2 bytes a letter) and the write failed with ENAMETOOLONG
         tmp = full.with_name(f".selfmcp-{secrets.token_hex(8)}.tmp")
         raw = data.encode("utf-8") if isinstance(data, str) else data
-        with open(tmp, "wb") as fh:
-            fh.write(raw)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, full)
+        try:
+            with open(tmp, "wb") as fh:
+                fh.write(raw)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, full)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)  # never leave a half-written temp file behind
+            raise
 
     async def _commit(self, paths: list[str], ctx: CallContext, message: str,
                       undo: Callable[[], None]) -> str | None:
@@ -505,7 +525,10 @@ class NotesService:
                     else:
                         self._atomic_write(full, before)
 
-                self._atomic_write(full, data)
+                try:
+                    self._atomic_write(full, data)
+                except OSError as exc:  # one bad file is a plain refusal, never a 500
+                    raise NotesError("invalid_path", _write_problem(rel, exc)) from exc
                 try:
                     sha = await self.git.commit_paths([rel], author=author, message=message)
                 except GitError as exc:

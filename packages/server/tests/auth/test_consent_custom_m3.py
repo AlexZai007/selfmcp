@@ -38,12 +38,12 @@ def test_consent_page_offers_the_three_presets(make_harness):
     h.bootstrap_owner()
     client_id, _ = setup_client(h, FLOWS[0])
     page, _, _ = _consent(h, client_id, FLOWS[0].redirect_uri)
-    assert re.findall(r'<option value="([a-z-]+)"', page.text)[:3] == ["full", "read-only",
-                                                                      "custom"]
+    assert re.findall(r'name="preset" value="([a-z-]+)"', page.text) == ["full", "read-only",
+                                                                         "custom"]
     ticks = re.findall(r'name="scope"\s+value="([^"]+)"', page.text)
     assert ticks == [s for s, _ in sc.CUSTOM_CHOICES]
     assert "admin" not in ticks and "mcp" not in ticks and "device:facts" not in ticks
-    assert "checked" not in page.text  # nothing pre-ticked
+    assert not re.search(r'name="scope"\s+value="[^"]+"\s+checked', page.text)  # none ticked
 
 
 def test_custom_preset_grants_exactly_what_was_ticked(make_harness):
@@ -86,7 +86,7 @@ def test_custom_with_nothing_or_forbidden_scopes_issues_no_code(make_harness, pi
     _, txn, _ = _consent(h, client_id, flow.redirect_uri)
     r = _post(h, txn, preset="custom", scope=picked)
     assert r.status_code == 400 and "location" not in r.headers
-    assert 'value="custom" selected' in r.text
+    assert re.search(r'name="preset" value="custom"\s+checked', r.text)
     assert h.call(h.svc.store.list_connections) == []
 
 

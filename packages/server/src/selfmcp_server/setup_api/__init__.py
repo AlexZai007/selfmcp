@@ -36,3 +36,6 @@ def register(ctx: AppContext) -> None:
                        sessions=InstallerSessions(ctx.clock), clock=ctx.clock)
     _services[ctx] = svc
     ctx.include_router(build_router(svc))
+    from selfmcp_server.setup_api.passkey_page import build_page_router
+
+    ctx.include_router(build_page_router(svc))

@@ -8,8 +8,9 @@ Interface (`/setup/api`, JSON, `Cache-Control: no-store`, errors `{error, reauth
   `<secrets>/setup-token.json`): `status`, `owner`, `totp`, `totp/confirm`, `statistics`,
   `backup` (each step once; a set backup target is never replaced). The token is used up
   when the last step is done; a later token answers `status` and the password-checked
-  `backup/password`, `totp/recovery-codes`, `recovery/rotate` only. `passkey-link` and
-  `recovery/rotate` answer 409 until their server parts exist.
+  `backup/password`, `totp/recovery-codes`, `recovery/rotate` only. `passkey-link` gives
+  a one-time link to `/setup/passkey/<token>` (`passkey_page.py`, ADR 0108);
+  `recovery/rotate` makes a new 24-word phrase in vaultd, the old one stops working.
 - `POST session`: owner password + fresh authenticator code -> installer session
   (memory only, 8 h; unlocks the vault); `DELETE session` signs out.
 - Session: `devices`, `devices/{id}/tokens`, `vault/items/read` need a sign-in under 1 h

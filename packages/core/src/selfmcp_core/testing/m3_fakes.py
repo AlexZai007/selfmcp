@@ -523,6 +523,15 @@ class FakeVault:
             s.recovery = None
         return {"prf_passkeys": len(s.prf), "recovery": s.recovery is not None}
 
+    @_rpc
+    async def rotate_recovery(self, password: str) -> str:
+        s = self.state
+        if password != s.password:
+            raise VaultBadCredentials("bad credentials")
+        s.recovery = " ".join(f"r{secrets.token_hex(2)}" for _ in range(24))
+        self._scrub(s.recovery)
+        return s.recovery
+
     # ---- owner factors
     @_rpc
     async def passkey_pin(self, credential_id: str, public_key: bytes, sign_count: int,

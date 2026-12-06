@@ -217,3 +217,20 @@ def test_first_passkey_needs_the_password(unlocked, password):
     with pytest.raises(VaultInvalidParams):
         app(unlocked, "passkey_pin", credential_id="c", public_key=b64url(b"not cose"),
             sign_count=0, label="x", password=password)
+
+
+def test_rotate_recovery_replaces_the_phrase_and_keeps_the_vault(engine, password):
+    old = app(engine, "init", password=password)["recovery_phrase"]
+    item = app(engine, "add_item", type="note", cls="personal", title="n",
+               fields={"text": "kept"})
+    app(engine, "lock", reason="manual")
+    with pytest.raises(VaultBadCredentials):
+        app(engine, "rotate_recovery", password=password + "-wrong")
+    new = app(engine, "rotate_recovery", password=password)["recovery_phrase"]  # locked: ok
+    assert len(new.split()) == 24 and new != old
+    with pytest.raises(VaultBadCredentials):
+        app(engine, "unlock", recovery_phrase=old)
+    app(engine, "unlock", recovery_phrase=new)
+    assert engine._fields(engine.store.get_item(item["id"])) == {"text": "kept"}
+    with pytest.raises(VaultForbidden):
+        engine.handle("worker", "rotate_recovery", {"password": password})

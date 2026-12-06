@@ -67,10 +67,10 @@ def test_replayed_flow(make_harness, flow: Flow):
               "code_challenge": challenge, "code_challenge_method": "S256", "state": "s1",
               "resource": f"{BASE}/mcp", "scope": "mcp"}
     page, _ = h.open_consent(params)
-    assert ("Verified client" in page.text) is flow.verified
-    assert ("Unverified client" in page.text) is (not flow.verified)
+    assert ("Verified app" in page.text) is flow.verified
+    assert ("Unverified app" in page.text) is (not flow.verified)
     want_preset = "full" if flow.verified else "read-only"
-    assert re.search(rf'value="{want_preset}" selected', page.text)
+    assert re.search(rf'name="preset" value="{want_preset}"\s+checked', page.text)
     assert re.search(rf'value="{flow.default_mode}" selected', page.text)
     if flow.kind == "cimd":
         assert "claude.ai" in page.text

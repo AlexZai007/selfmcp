@@ -26,6 +26,7 @@ fails when they differ. Decisions: [ADR 0040](../decisions/0040-ws-m3-foundation
 | `touch` | app | none | — | `VaultStatus` | — |
 | `set_policy` | app | unlocked | `relock_after_s?`, `max_unlock_s?`, `reveal_open?`, `password?`, `approval?` | `VaultStatus` | vault.policy |
 | `change_password` | app | unlocked | `old`, `new`, `drop_wraps?` | `{prf_passkeys,recovery}` | — |
+| `rotate_recovery` | app | initialized | `password` | `{recovery_phrase}` | — |
 | `passkey_pin` | app | initialized | `credential_id`, `public_key`, `sign_count`, `label`, `password?`, `approval?` | `{pinned}` | passkey.add |
 | `passkey_unpin` | app | unlocked | `credential_id`, `password?`, `approval?` | `{pinned}` | passkey.remove |
 | `passkey_list` | app | none | — | `{passkeys:[{credential_id,label,prf}]}` | — |
@@ -81,7 +82,9 @@ items (every connector slot and secret output, ADR 0002 Q1) work while locked.
    `totp_set` (`totp.set`, target id `totp`; plus `code`, a current code of the new secret).
    With neither it is `bad_credentials`. `change_password` reports the other wraps of the
    vault key that still open it (`prf_passkeys`, `recovery`) and removes them with
-   `drop_wraps`. Rows of the `passkey` table are labels for the app; changing them never
+   `drop_wraps`. `rotate_recovery` (vault password) wraps the same vault key under a new
+   24-word phrase and replaces the old wrap, so the old phrase stops working (ADR 0108).
+   Rows of the `passkey` table are labels for the app; changing them never
    adds a verification key.
 4. **Slots.** `declare_slots` records the approved manifest's input and output slots.
    `bind_slot` binds an owner item to an **input** slot only; for a `personal` item it needs

@@ -71,6 +71,9 @@ class AuthService:
         self.key = ServerKey(config.server_key_file or settings.secrets_dir / "server.key")
         self.clients = ClientRegistry(store, fetcher or CimdFetcher(config), config, clock)
         self.owner = OwnerAuth(store, self.key, config, clock)
+        # ``auth.passkeys.Passkeys``, set by the approvals module when it is on: the MCP
+        # sign-in page then offers the owner's passkey first (ADR 0108)
+        self.passkeys: Any = None
         self.limits = Limits(
             dcr_per_hour=config.dcr_per_ip_per_hour, login_max=config.login_per_ip_max,
             login_window_s=config.login_window_s, lockout_after=config.lockout_after,
