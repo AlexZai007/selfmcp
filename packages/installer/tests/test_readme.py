@@ -49,9 +49,15 @@ def test_three_labelled_blocks_with_uv_by_absolute_path() -> None:
 
 
 def test_named_options_exist() -> None:
+    # rich colours the help on CI (GITHUB_ACTIONS forces a terminal): compare plain text
     runner = CliRunner()
-    start = runner.invoke(app, ["start", "--help"], terminal_width=200).output
+
+    def plain(*args: str) -> str:
+        out = runner.invoke(app, [*args, "--help"], terminal_width=200).output
+        return re.sub(r"\x1b\[[0-9;]*m", "", out)
+
+    start = plain("start")
     for opt in ("--host", "--user", "--password-stdin", "--local"):
         assert opt in start
-    assert "--wait" in runner.invoke(app, ["status", "--help"], terminal_width=200).output
+    assert "--wait" in plain("status")
     assert "--password-stdin" in TEXT and "NEEDS_USER" in TEXT and "DONE" in TEXT

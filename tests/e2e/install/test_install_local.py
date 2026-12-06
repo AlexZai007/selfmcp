@@ -142,7 +142,7 @@ def test_local_install_reaches_done_against_the_real_server(tmp_path: Path) -> N
         # the owner and approvals came from the real server: one device, every local
         # client token bound to it, claude.ai left alone
         assert out.upload is not None and out.upload.device_id is not None
-        assert sorted(calls) == ["claude_code", "codex", "cursor"]
+        assert sorted(calls) == ["claude_code", "codex", "cursor", "opencode"]
         rewritten = {c.client for c in out.clients}
         assert "claude_desktop" not in rewritten
         assert all(c.verified for c in out.clients)

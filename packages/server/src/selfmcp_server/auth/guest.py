@@ -33,6 +33,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from email.message import EmailMessage
+from email.utils import parseaddr
 from typing import Any, Protocol
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
@@ -457,9 +458,13 @@ class SmtpLoginMailer:
         msg["Auto-Submitted"] = "auto-generated"
         msg.set_content(body)
         ctx = ssl.create_default_context()
-        smtp: smtplib.SMTP = (smtplib.SMTP_SSL(st.host, st.port, timeout=st.timeout_s,
-                                               context=ctx) if st.ssl
-                              else smtplib.SMTP(st.host, st.port, timeout=st.timeout_s))
+        # EHLO names the sender's domain: smtplib's default asks socket.getfqdn(), which
+        # can block for tens of seconds on a host without reverse DNS (macOS runners)
+        helo = parseaddr(st.sender)[1].rpartition("@")[2] or "localhost"
+        smtp: smtplib.SMTP = (smtplib.SMTP_SSL(st.host, st.port, local_hostname=helo,
+                                               timeout=st.timeout_s, context=ctx) if st.ssl
+                              else smtplib.SMTP(st.host, st.port, local_hostname=helo,
+                                                timeout=st.timeout_s))
         with smtp:
             if st.starttls and not st.ssl:
                 smtp.starttls(context=ctx)

@@ -10,6 +10,9 @@ import time
 
 import pytest
 
+if sys.platform == "win32":  # vaultd hardens a Linux process (rlimits, cgroups)
+    pytest.skip("vaultd runs in a Linux container only", allow_module_level=True)
+
 from selfmcp_vaultd.hardening import cgroup_memory
 from selfmcp_vaultd.settings import Settings, SettingsError, load_server_key, relying_party
 

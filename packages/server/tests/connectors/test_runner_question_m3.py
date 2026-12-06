@@ -18,6 +18,9 @@ from typing import Any
 
 import pytest
 
+if sys.platform == "win32":  # the bridge is a Unix-socket daemon (Linux containers only)
+    pytest.skip("Unix sockets: the bridge never runs on Windows", allow_module_level=True)
+
 from selfmcp_bridge import Bridge, Config
 from selfmcp_core.clock import FrozenClock
 from selfmcp_core.testing.fakes import call_context, principal
