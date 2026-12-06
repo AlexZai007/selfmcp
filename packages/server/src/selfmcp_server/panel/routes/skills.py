@@ -1,4 +1,4 @@
-"""Skills (ADR 0099, ADR 0108): the owner's skills (``<data>/skills/<name>/SKILL.md``,
+"""Skills (ADR 0099, ADR 0111): the owner's skills (``<data>/skills/<name>/SKILL.md``,
 ARCH §9) as a manager a non-technical owner understands at once: a searchable list,
 a skill page with a file tree and an editor (SKILL.md as fields + Markdown with preview),
 history with restore, on/off, duplicate, delete to a restorable trash, export and import.

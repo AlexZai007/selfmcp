@@ -9,7 +9,7 @@ Interface:
 - `configs`: `config_files`, `read_entries`, `entry_findings` (one reader for all clients),
   `edit` (atomic, refuses concurrent writes), `add_self_json`/`add_self_toml`,
   `remove_entries` (never removes `self`).
-- `instructions`: "Make SelfMCP your AI's memory" (ADR 0108): back up CLAUDE.md / AGENTS.md,
+- `instructions`: "Make SelfMCP your AI's memory" (ADR 0110): back up CLAUDE.md / AGENTS.md,
   write one marked block; `restore_all` runs in `rollback-clients`.
 - `rewrite.rewrite_all(state, ui, ClientsContext)` and `phase.ClientsPhase` (also offers
   the device helper); `complete(state, plan)`.

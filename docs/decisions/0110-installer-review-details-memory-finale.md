@@ -1,4 +1,4 @@
-# 0108 — Installer screens: full details, sign-in confirmation, "SelfMCP as memory", the ending
+# 0110 — Installer screens: full details, sign-in confirmation, "SelfMCP as memory", the ending
 
 Date: 2026-12-06. Status: accepted. Touches ARCH §13.3, §13.6, §13.7, §13.8; package
 `installer` (`contracts/ui`, `scan`, `filter/phase`, `migrate/placement`, new

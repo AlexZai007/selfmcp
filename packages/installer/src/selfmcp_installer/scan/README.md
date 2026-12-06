@@ -6,7 +6,7 @@ Codex AGENTS.md/skills and MCP entries of Claude Code (user + project scope), Cl
 Desktop (classic + MSIX), Cursor, Codex and OpenCode. Emits `Finding`s (contracts).
 Choices (ADR 0103, `options.py`, `~/.selfmcp/scan-choices.json`): memory off by default;
 cloud placeholders downloaded first (`cloud.hydrate`, bounded) or skipped; `skip` = paths
-the owner unticked in the file tree (`tree.py`, ADR 0108), reported `excluded` and never read.
+the owner unticked in the file tree (`tree.py`, ADR 0110), reported `excluded` and never read.
 
 Rules: hard excludes (transcripts `.jsonl`, Codex sessions/history, `~/.selfmcp`) are
 reported as `excluded` and never opened; a project `.mcp.json` is read for names only

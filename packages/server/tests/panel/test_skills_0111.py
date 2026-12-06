@@ -1,4 +1,4 @@
-"""ADR 0108: the Skills screen as a manager. List with search data, on/off, the skill page
+"""ADR 0111: the Skills screen as a manager. List with search data, on/off, the skill page
 (file tree, SKILL.md as fields, other files as text), save errors keep the owner's text,
 history + restore, delete to Recently deleted and back, duplicate, export, import, and
 every screen made of table strings plus marked data."""

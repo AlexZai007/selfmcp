@@ -227,7 +227,7 @@
     });
   }
 
-  // ---- Skills editor (ADR 0108): unsaved-changes guard, Ctrl/Cmd+S, a live character
+  // ---- Skills editor (ADR 0111): unsaved-changes guard, Ctrl/Cmd+S, a live character
   // count, and a Write / Preview switch whose HTML the server renders and sanitizes
   function skillEditor() {
     var dirty = null;

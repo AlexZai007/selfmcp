@@ -1,4 +1,4 @@
-"""``SkillAdmin`` (ADR 0108): the owner's Skills screen on disk. On/off hides a skill from
+"""``SkillAdmin`` (ADR 0111): the owner's Skills screen on disk. On/off hides a skill from
 every client, every change is a commit, deletes go to ``.trash/`` and come back, imports
 make names valid, the editor keeps the front matter it did not change."""
 

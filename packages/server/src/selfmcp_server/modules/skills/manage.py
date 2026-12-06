@@ -1,4 +1,4 @@
-"""``SkillAdmin``: what the owner's Skills screen does to the skills folder (ADR 0108).
+"""``SkillAdmin``: what the owner's Skills screen does to the skills folder (ADR 0111).
 
 Everything here is the owner's own action from the panel. The clients' view of the skills
 stays in ``store.py`` / ``surfaces.py``; this file adds:

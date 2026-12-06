@@ -1,4 +1,4 @@
-# 0108 — Skills screen as a manager: edit, on/off, history, trash, import/export
+# 0111 — Skills screen as a manager: edit, on/off, history, trash, import/export
 
 Date: 2026-12-06. Status: accepted. Touches ARCH §9; `modules/skills` (`store`,
 `surfaces`, new `manage`), `panel` (`routes/skills`, `core`, templates `skills`, `skill*`,

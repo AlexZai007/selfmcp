@@ -1,4 +1,4 @@
-# 0108: The installer finishes no matter what
+# 0109: The installer finishes no matter what
 
 Date: 2026-12-06. Status: accepted.
 

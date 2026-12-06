@@ -553,7 +553,7 @@ border:1px solid var(--line);color:var(--muted)}
 .m-item.big{padding:14px}
 .m-grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
 .m-more{margin:12px 0 0;text-align:center}
-/* ---- Skills (ADR 0108): list, skill page with file tree + editor, import */
+/* ---- Skills (ADR 0111): list, skill page with file tree + editor, import */
 .sk-head{align-items:flex-start}
 .sk-lead{margin:4px 0 0;max-width:640px}
 .hint{color:var(--muted);font-size:12.5px;margin:5px 0 0}

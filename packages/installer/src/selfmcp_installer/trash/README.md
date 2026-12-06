@@ -2,7 +2,7 @@
 
 Purpose: phase 11, gated local cleanup: move uploaded files to the macOS Trash or the
 Windows Recycle Bin per group, default Keep, never a permanent delete (ARCH §13.7, ADR 0065).
-CLAUDE.md / AGENTS.md get a third choice, the default: "Make SelfMCP your AI's memory" (ADR 0108).
+CLAUDE.md / AGENTS.md get a third choice, the default: "Make SelfMCP your AI's memory" (ADR 0110).
 
 Interface:
 - `groups.build_groups(uploaded, os, env, vaults)` from `UploadedFile` records

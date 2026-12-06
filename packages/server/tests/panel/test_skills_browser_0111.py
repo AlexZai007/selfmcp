@@ -1,4 +1,4 @@
-"""ADR 0108 in a real browser: the Skills screen under the panel's CSP. Search filters
+"""ADR 0111 in a real browser: the Skills screen under the panel's CSP. Search filters
 rows, the on/off switch saves on click, Preview shows server-rendered Markdown, the
 description counter counts, an edit marks the form unsaved. ``SELFMCP_PANEL_SHOTS=<dir>``
 keeps screenshots (desktop light and dark, phone)."""

@@ -8,11 +8,11 @@ Interface:
   checks, one-time `/<token>` link swapped for an HttpOnly SameSite=Strict cookie, CSRF on
   every POST, CSP without script, `no-store`; `mint_url()`, `finish()`. Serves from its own
   thread (a busy install loop never freezes it); stepper (`stages.py`), live meter, Retry /
-  Skip, problems on the last screen (ADR 0108).
+  Skip, problems on the last screen (ADR 0109).
 - `render.py`: forms to HTML in the panel style (ADR 0099), no script: `Form.layout="rows"`
   = one row and a segmented control per choice; `FormField.show_when` hides a field via
   CSS `:has()` until that choice is picked; `render_done` = the last screen.
-- `views.py` (ADR 0108): `FormField.view` / `group` (tree, status, bars, preview, pick,
+- `views.py` (ADR 0110): `FormField.view` / `group` (tree, status, bars, preview, pick,
   file; folded "Show details") and the last screen (`Finale`: link, numbers, prompts).
 - `OwnerPhase`: password (simple/advanced) + vault, recovery phrase shown once and 3 words
   re-typed, passkeys (links to the server's origin; Local: its `localhost` alias), TOTP,
