@@ -102,6 +102,7 @@ async def test_lost_phrase_is_rotated_after_password() -> None:
     sink = Sink()
     p = RecoveryKitPhase(lambda s: api, kit, lambda: sink)
     wiz = FakeWizard(answers={
+        "recovery_kit.phrase_source": {"next": "new"},
         "recovery_kit.recovery_rotate": [{"password": SecretStr("wrong-password-x")},
                                          {"password": SecretStr(GOOD_PASSWORD)}],
         "recovery_kit.phrase": mem.shown, "recovery_kit.recovery_check": mem.retype,
@@ -144,6 +145,7 @@ async def test_restart_refills_restic_and_codes_with_the_rotation_password() -> 
     kit, mem, sink = KitMemory(), PhraseMemory(), Sink()
     p = RecoveryKitPhase(lambda s: api, kit, lambda: sink)
     wiz = FakeWizard(answers={
+        "recovery_kit.phrase_source": {"next": "new"},
         "recovery_kit.recovery_rotate": {"password": SecretStr(GOOD_PASSWORD)},
         "recovery_kit.phrase": mem.shown, "recovery_kit.recovery_check": mem.retype,
         "recovery_kit.save": {"saved": True}})
@@ -179,6 +181,7 @@ async def test_server_without_refill_says_what_is_missing_not_no_backup() -> Non
     kit, mem, sink = KitMemory(), PhraseMemory(), Sink()
     p = RecoveryKitPhase(lambda s: api, kit, lambda: sink)
     wiz = FakeWizard(answers={
+        "recovery_kit.phrase_source": {"next": "new"},
         "recovery_kit.recovery_rotate": {"password": SecretStr(GOOD_PASSWORD)},
         "recovery_kit.phrase": mem.shown, "recovery_kit.recovery_check": mem.retype,
         "recovery_kit.save": {"saved": True}})
@@ -209,3 +212,20 @@ def test_cloud_kit_claims_password_ssh_off_only_when_recorded() -> None:
     assert not p.content(st).ssh_password_off
     st = st.with_phase("provision", detail={"password_auth_disabled": True})
     assert p.content(st).ssh_password_off
+
+
+async def test_restart_takes_the_phrase_the_owner_wrote_down() -> None:
+    # a server that cannot rotate the phrase left the kit with no way on (2026-12-06)
+    api = FakeOwnerApi(owner_exists=True, password=GOOD_PASSWORD)
+    kit = KitMemory()
+    sink = Sink()
+    p = RecoveryKitPhase(lambda s: api, kit, lambda: sink)
+    numbered = " ".join(f"{i}. {w}" for i, w in enumerate(WORDS, 1))
+    wiz = FakeWizard(answers={
+        "recovery_kit.phrase_source": [{"next": "typed", "phrase": SecretStr("too few")},
+                                       {"next": "typed", "phrase": SecretStr(numbered)}],
+        "recovery_kit.save": {"saved": True}})
+    st = await step(p, new_state(), wiz)
+    assert st.phases["recovery_kit"].status == "done"
+    assert WORDS[0] in pdf_text(next(iter(sink.offered.values())))
+    assert not [f for f in wiz.asked if f.id == "recovery_kit.recovery_rotate"]

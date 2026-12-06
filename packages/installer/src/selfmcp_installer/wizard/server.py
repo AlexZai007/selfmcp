@@ -189,7 +189,9 @@ class WebWizard:
                                         "img-src 'self' data:; form-action 'self'; "
                                         "frame-ancestors 'none'; base-uri 'none'"),
             "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
+            # not "no-referrer": with it browsers send "Origin: null" on form POSTs and
+            # _origin_ok refuses every step; same-origin still leaks nothing to other sites
+            "Referrer-Policy": "same-origin",
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
             "Cross-Origin-Opener-Policy": "same-origin",

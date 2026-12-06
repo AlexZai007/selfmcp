@@ -217,9 +217,24 @@ class RecoveryKitPhase:
                     return
                 error = str(e)
 
-    async def _new_phrase(self, state: InstallState, ui: WizardBridge) -> SecretStr:
+    async def _new_phrase(self, state: InstallState, ui: WizardBridge) -> SecretStr | None:
         import secrets
 
+        # The phrase lived only in the process that showed it; after a restart the owner
+        # still has it on paper, and a server that cannot rotate it left no way on
+        # (2026-12-06). Typing the written-down words comes first.
+        error: str | None = None
+        for _ in range(MAX_TRIES):
+            a = await ui.ask(phrase_source_form(error))
+            if a.picked("next")[0] != "typed":
+                break
+            typed = a.secrets.get("phrase")
+            words = (typed.get_secret_value() if typed else "").lower().split()
+            words = [w for w in words if not w.rstrip(".").isdigit()]  # "1. about 2. ..."
+            if len(words) == 24 and all(w.isalpha() for w in words):
+                self.kit.recovery_phrase = SecretStr(" ".join(words))
+                return None
+            error = "Type all 24 words in order, separated by spaces."
         api = self._api(state)
         try:
             phrase, password = await rotate_phrase_with_password(api, ui, "recovery_kit")
@@ -306,3 +321,19 @@ def save_form(link: str) -> Form:
 def kit_texts(content: KitContent) -> Sequence[str]:
     """Plain strings that must appear in the kit (for tests)."""
     return (content.server, *content.recovery_phrase.get_secret_value().split())
+
+
+def phrase_source_form(error: str | None = None) -> Form:
+    return Form(
+        id="recovery_kit.phrase_source", phase="recovery_kit",
+        title="Your recovery phrase for the kit",
+        intro=((error + "\n\n") if error else "") + (
+            "The installer was restarted, so the recovery phrase it showed before is no "
+            "longer on this computer. Type the 24 words you wrote down, or make a new "
+            "phrase with your owner password (the old one then stops working)."),
+        fields=(FormField(name="next", kind="choice", label="Recovery phrase",
+                          default="typed", choices=(
+                              Choice(value="typed", label="Type the phrase I wrote down"),
+                              Choice(value="new", label="Make a new phrase"))),
+                FormField(name="phrase", kind="secret", label="The 24 words",
+                          required=False)))

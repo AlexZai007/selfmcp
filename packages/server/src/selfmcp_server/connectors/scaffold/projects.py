@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import io
 import re
+import secrets
 import shutil
 import tarfile
 from dataclasses import dataclass
@@ -245,7 +246,7 @@ def pack_for_tests(src: Path) -> bytes:
 
 def _write_atomic(target: Path, data: bytes) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".selfmcp-tmp")
+    tmp = target.with_name(f".selfmcp-{secrets.token_hex(8)}.tmp")
     tmp.write_bytes(data)
     tmp.replace(target)
 

@@ -32,6 +32,10 @@ from selfmcp_installer.contracts.types import OsName
 BACKUP_SCHEMA = "selfmcp.client-backup/v1"
 FULL_SCHEMA = "selfmcp.client-backup-full/v1"
 REDACTED = "«redacted»"
+# A vault value this short is a flag or a number ("1", "true"), not a credential: matching
+# it as a substring would rewrite unrelated text ("us-central1") and trip the leak check on
+# the schema name ("client-backup/v1"). Such values stay as they are, like in the config.
+MIN_MATCH_LEN = 8
 _VAULT = re.compile(r"«moved to vault:(\d+)»")
 
 
@@ -77,7 +81,8 @@ def write_backup(folder: Path, n: int, cf: ConfigFile, vault_values: Mapping[str
                  os_name: OsName, runner: CommandRunner) -> Backup:
     """``vault_values``: secret value -> vault ref, for values that moved to the vault."""
     private_dir(folder, os_name, runner)
-    known = sorted(vault_values.items(), key=lambda kv: -len(kv[0]))
+    known = sorted(((v, r) for v, r in vault_values.items() if len(v) >= MIN_MATCH_LEN),
+                   key=lambda kv: -len(kv[0]))
     refs: dict[str, str] = {}
     entries = {e.name: _redact(dict(e.body), e.name, known, refs)
                for e in read_entries(cf) if e.project is None}

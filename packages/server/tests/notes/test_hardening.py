@@ -202,3 +202,12 @@ async def test_index_errors_do_not_log_note_text(notes_root, ctx, caplog):
     assert "pelican-body-text" not in text and "osprey-query-word" not in text
     assert "23505" in caplog.text
 
+
+
+def test_atomic_write_takes_names_near_the_limit(tmp_path):
+    # 248 bytes of Cyrillic: ".<name>.selfmcp-tmp" passed 255 and the import failed (2026-12-06)
+    name = "Идея" * 30 + ".md"
+    assert 240 < len(name.encode()) <= 255
+    NotesService._atomic_write(tmp_path / name, "text")
+    assert (tmp_path / name).read_text() == "text"
+    assert [p.name for p in tmp_path.iterdir()] == [name]

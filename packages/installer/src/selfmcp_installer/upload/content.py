@@ -45,6 +45,23 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# The server keeps note paths portable (no Windows-reserved characters, no trailing dot
+# or space). Local names may still have them (macOS allows "?" in a file name), so the
+# upload maps each one to its full-width look-alike instead of failing the whole phase.
+_PORTABLE = str.maketrans({c: chr(ord(c) + 0xFEE0) for c in '<>:"|?*\\'})
+
+
+def server_rel(rel: str) -> str:
+    """``rel`` as the server accepts it; the local file keeps its name."""
+    parts = []
+    for part in rel.split("/"):
+        part = part.translate(_PORTABLE)
+        if part.endswith((" ", ".")):
+            part = part[:-1] + ("\uff0e" if part[-1] == "." else "\u3000")
+        parts.append(part)
+    return "/".join(parts)
+
+
 def content_files(result: ScanResult) -> list[tuple[str, Path]]:
     """``(rel, path)`` of every text file that may be uploaded, de-duplicated."""
     out: dict[str, Path] = {}
@@ -146,11 +163,12 @@ async def upload_files(result: ScanResult, bundle: RedactionBundle, api: Content
         raw = reader.read_bytes(path)
         text = reader.read_text(path)
         out = bundle.redacted(rel, text).encode("utf-8")
+        dest = server_rel(rel)
         try:
-            got = await api.put_file(owner, server_path=rel, data=out)
+            got = await api.put_file(owner, server_path=dest, data=out)
         except HubError as e:
             raise UploadRefused(f"uploading {rel} failed: {e}") from None
-        files.append(UploadedFile(path, rel, sha256(raw), sha256(out), None,
+        files.append(UploadedFile(path, dest, sha256(raw), sha256(out), None,
                                   rel in linked))
         if got != sha256(out):
             ui.progress(f"the server stored a different copy of {rel}; phase 9 will "
@@ -163,9 +181,10 @@ async def upload_files(result: ScanResult, bundle: RedactionBundle, api: Content
         if not bundle.image_allowed(rel, data):
             refused.append((rel, "image not checked, or changed since the review"))
             continue
+        dest = server_rel(rel)
         try:
-            await api.put_file(owner, server_path=rel, data=data)
+            await api.put_file(owner, server_path=dest, data=data)
         except HubError as e:
             raise UploadRefused(f"uploading {rel} failed: {e}") from None
-        files.append(UploadedFile(path, rel, sha256(data), sha256(data), None))
+        files.append(UploadedFile(path, dest, sha256(data), sha256(data), None))
     return files, refused

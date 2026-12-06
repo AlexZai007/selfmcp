@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import secrets
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -293,7 +294,9 @@ class NotesService:
     @staticmethod
     def _atomic_write(full: Path, data: str | bytes) -> None:
         full.parent.mkdir(parents=True, exist_ok=True)
-        tmp = full.with_name(f".{full.name}.selfmcp-tmp")
+        # short fixed-size name: ".<name>.selfmcp-tmp" passed the 255-byte limit for long
+        # Cyrillic note names (2 bytes a letter) and the write failed with ENAMETOOLONG
+        tmp = full.with_name(f".selfmcp-{secrets.token_hex(8)}.tmp")
         raw = data.encode("utf-8") if isinstance(data, str) else data
         with open(tmp, "wb") as fh:
             fh.write(raw)

@@ -222,3 +222,13 @@ async def test_done_page_shows_the_summary() -> None:
     assert "<h2>Moved to your server</h2>" in page and "&lt;git&gt;" in page
     assert "<code>selfmcp-install rollback-clients</code>" in page
     assert 'http-equiv="refresh"' not in page
+
+
+async def test_referrer_policy_keeps_origin_on_form_posts() -> None:
+    # "no-referrer" makes Safari and Chrome send "Origin: null" on a same-origin form POST,
+    # which the Origin check refuses: every step of the real window failed (2026-12-06).
+    w = WebWizard(port=PORT)
+    c = await signed_in(w)
+    r = await c.get("/")
+    policy = r.headers["referrer-policy"]
+    assert policy in {"same-origin", "strict-origin", "strict-origin-when-cross-origin"}
