@@ -20,7 +20,7 @@ Wire API (server side is a shared change, see wizard/README.md), all JSON, beare
 ``{ok, recovery_codes}``
 ``POST /setup/api/statistics`` ``{enabled}`` → ``{}``
 ``POST /setup/api/backup`` ``{kind, settings, secrets}`` → ``{ok, message, restic_password}``
-``POST /setup/api/recovery/rotate`` ``{password}`` → ``{recovery_phrase}``
+``POST /setup/api/recovery/rotate`` ``{password, vault_password?}`` → ``{recovery_phrase}``
 ``POST /setup/api/backup/password`` ``{password}`` → ``{restic_password}`` (shown again
 for a new recovery kit; the owner password is re-checked)
 ``POST /setup/api/totp/recovery-codes`` ``{password}`` → ``{recovery_codes}`` (a new set;
@@ -93,7 +93,8 @@ class OwnerSetupApi(Protocol):
     async def set_statistics(self, enabled: bool) -> None: ...
     async def set_backup(self, kind: BackupTarget, settings: Mapping[str, str],
                          secrets: Mapping[str, SecretStr]) -> BackupResult: ...
-    async def rotate_recovery(self, password: SecretStr) -> RecoveryPhrase: ...
+    async def rotate_recovery(self, password: SecretStr,
+                              vault_password: SecretStr | None = None) -> RecoveryPhrase: ...
     async def backup_password(self, password: SecretStr) -> SecretStr: ...
     async def new_totp_codes(self, password: SecretStr) -> tuple[SecretStr, ...]: ...
 
@@ -198,9 +199,12 @@ class HttpOwnerSetup:
         return BackupResult(bool(d.get("ok")), d.get("message"),
                             SecretStr(str(pw)) if pw else None)
 
-    async def rotate_recovery(self, password: SecretStr) -> RecoveryPhrase:
-        d = await self._call("POST", "/setup/api/recovery/rotate",
-                             {"password": password.get_secret_value()})
+    async def rotate_recovery(self, password: SecretStr,
+                              vault_password: SecretStr | None = None) -> RecoveryPhrase:
+        body = {"password": password.get_secret_value()}
+        if vault_password is not None and vault_password.get_secret_value():
+            body["vault_password"] = vault_password.get_secret_value()
+        d = await self._call("POST", "/setup/api/recovery/rotate", body)
         return _phrase(d)
 
     async def backup_password(self, password: SecretStr) -> SecretStr:

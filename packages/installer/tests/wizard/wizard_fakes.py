@@ -108,7 +108,8 @@ class FakeOwnerApi:
         self.restic = None if kind == "none" else fake_secret("p", 32)
         return BackupResult(True, None, SecretStr(self.restic) if self.restic else None)
 
-    async def rotate_recovery(self, password: SecretStr) -> RecoveryPhrase:
+    async def rotate_recovery(self, password: SecretStr,
+                              vault_password: SecretStr | None = None) -> RecoveryPhrase:
         self._c("rotate_recovery")
         if password.get_secret_value() != self.password:
             raise OwnerSetupError("wrong password")

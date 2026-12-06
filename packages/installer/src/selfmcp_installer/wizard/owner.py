@@ -290,7 +290,7 @@ async def rotate_phrase_with_password(api: OwnerSetupApi, ui: WizardBridge, phas
         a = await ui.ask(rotate_form(phase, error))
         pw = a.secrets["password"]
         try:
-            return await api.rotate_recovery(pw), pw
+            return await api.rotate_recovery(pw, a.secrets.get("vault_password")), pw
         except OwnerSetupError as e:
             error = str(e)
     raise PhaseFailed("a new recovery phrase could not be issued")
@@ -348,7 +348,10 @@ def rotate_form(phase: PhaseId, error: str | None = None) -> Form:
         intro=_err(error, "The installer was restarted, so the recovery phrase it showed "
                    "before is no longer on this computer. Type your owner password to "
                    "make a new phrase; the old one stops working."),
-        fields=(FormField(name="password", kind="secret", label="Owner password"),),
+        fields=(FormField(name="password", kind="secret", label="Owner password"),
+                FormField(name="vault_password", kind="secret", required=False,
+                          label="Vault password",
+                          help="Only if you set a separate vault password (Advanced).")),
         submit="Make a new phrase")
 
 
