@@ -1,7 +1,7 @@
 [project]
 name = "selfmcp-telemetry-relay"
 version = "0.1.0.dev0"
-description = "SelfMCP statistics relay: stateless, strips IPs, forwards only the published payload shape."
+description = "SelfMCP statistics relay and collector: published payload shapes only, no IPs stored, owner dashboard."
 requires-python = ">=3.12,<3.14"
 license = "AGPL-3.0-only"
 # Imports only ``selfmcp_core.contracts.stats`` (stdlib-only) from core.
@@ -14,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 selfmcp-telemetry-relay = "selfmcp_telemetry_relay:main"
+selfmcp-telemetry-collector = "selfmcp_telemetry_relay.collector:main"
 
 [build-system]
 requires = ["hatchling>=1.27"]

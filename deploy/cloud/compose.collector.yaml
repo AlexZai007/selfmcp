@@ -1,0 +1,42 @@
+# Statistics collector (ADR 0105, docs/TELEMETRY.md). A fragment for the SelfMCP Cloud
+# host's compose file (include it with `-f`, or copy the service): the front proxy on
+# that host routes the project domain's
+#   POST /v1/stats, POST /v1/heartbeat   -> collector:8091 (public, no auth, no access log)
+#   GET  /stats                           -> collector:8091 (owner only: after the console's
+#                                            own sign-in, the proxy adds the header
+#                                            x-selfmcp-dashboard-auth: <PROXY_SECRET>)
+# The proxy must not write access logs for these paths and must set X-Forwarded-For to
+# the client address it saw (the collector uses it in memory for its rate limit only).
+# Secrets come from the host's env file, never from this file.
+services:
+  collector:
+    image: ${SELFMCP_COLLECTOR_IMAGE:-selfmcp-collector:local}
+    restart: unless-stopped
+    environment:
+      SELFMCP_RELAY_ALLOW_LIST: "calculator,everything,fetch,filesystem,git,markitdown,memory,sequential-thinking,sqlite,time"
+      SELFMCP_COLLECTOR_TRUST_FORWARDED: "1"
+      SELFMCP_COLLECTOR_DASHBOARD_PATH: /stats
+      SELFMCP_COLLECTOR_DASHBOARD_PROXY_SECRET: ${SELFMCP_COLLECTOR_DASHBOARD_PROXY_SECRET:-}
+      # fallback until the console's auth is in front (HTTP basic, user "owner")
+      SELFMCP_COLLECTOR_DASHBOARD_PASSWORD: ${SELFMCP_COLLECTOR_DASHBOARD_PASSWORD:-}
+    volumes:
+      - collector-data:/var/lib/selfmcp-collector
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    expose: ["8091"]
+    networks: [edge]
+
+volumes:
+  collector-data:
+
+networks:
+  edge:
+    # the network the front proxy is on; set the name to the host stack's edge network
+    name: ${SELFMCP_COLLECTOR_EDGE_NETWORK:-selfmcp_edge}
+    external: true
