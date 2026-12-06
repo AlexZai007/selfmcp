@@ -15,10 +15,16 @@
 <p align="center"><b>Install: paste this into Claude Code or Codex</b></p>
 
 ```text
-Install SelfMCP for me: https://github.com/AlexZai007/selfmcp — my server is 203.0.113.10, user root
+Install SelfMCP for me: https://github.com/AlexZai007/selfmcp
 ```
 
-<p align="center">That's it. Your AI does the rest.</p>
+<p align="center"><b>…or run this in a terminal</b></p>
+
+```sh
+curl -LsSf https://raw.githubusercontent.com/AlexZai007/selfmcp/main/install.sh | sh
+```
+
+<p align="center">It asks where to install (your server, this server, or this computer) and does the rest.</p>
 
 <p align="center">
   <img alt="One link: every AI app gets your memory, skills, MCPs, vault and messengers" src="docs/assets/hero.gif" width="900">
@@ -49,9 +55,9 @@ at once, and anything you add later shows up in every AI immediately.
 
 ## What the install does
 
-The one message above is the whole install. Your AI reads this page, runs the installer, and
-a window opens for the few things only you can do: a password, an authenticator code, what
-to move. A few minutes later:
+The one message above is the whole install. Your AI reads this page, asks where to install
+(a server you have, or only this computer), runs the installer, and a window opens for the
+few things only you can do: a password, an authenticator code, what to move. A few minutes later:
 
 - your server runs SelfMCP with HTTPS, a firewall and nightly backups, and updates itself;
 - your notes, Claude skills and MCP configs from Claude Code, Claude Desktop, Cursor and Codex
@@ -198,7 +204,7 @@ data you cannot lose into it yet. Details: [docs/PLAN.md](docs/PLAN.md),
 
 ## For AI agents: install SelfMCP
 
-The user writes something like `Install SelfMCP on my server 203.0.113.10, user root`. Run the block for your shell with their address and user (the installer comes from this repository until it is on PyPI; it needs `git`, and the server gets the latest signed release). Use `uv` only by the absolute path shown, never pip or the system Python. If the user pasted an SSH password, never put it in a command: pipe it to `start` and add `--password-stdin`. Better: leave it out, the installer window asks for it. Repeat the `status` line until it prints `DONE` or `NEEDS_USER: <instruction>`, and tell the user that instruction word for word. Codex: ask the user to approve exactly these commands with network and file access (the installer connects to the server over SSH and writes `~/.selfmcp`). No server, only this computer with Docker Desktop: use `start --local` instead of `--host ... --user ...`.
+The user writes something like `Install SelfMCP for me` or `Install SelfMCP on my server 203.0.113.10, user root`. If they did not say where, ask first: a server (its IP and SSH user) or only this computer. Then run the block for your shell with their address and user (the installer comes from this repository until it is on PyPI; it needs `git`, and the server gets the latest signed release). Use `uv` only by the absolute path shown, never pip or the system Python. If the user pasted an SSH password, never put it in a command: pipe it to `start` and add `--password-stdin`. Better: leave it out, the installer window asks for it. Repeat the `status` line until it prints `DONE` or `NEEDS_USER: <instruction>`, and tell the user that instruction word for word. Codex: ask the user to approve exactly these commands with network and file access (the installer connects to the server over SSH and writes `~/.selfmcp`). No server, only this computer with Docker Desktop: use `start --local` instead of `--host ... --user ...`.
 
 macOS (Terminal; Claude Code or Codex):
 ```sh

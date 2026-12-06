@@ -2,7 +2,7 @@ import React from "react";
 import { interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { BLUE, Bg, Check, FONT, Headline, INK, LINE, MUTED, SHADOW, sp } from "../ui";
 
-const steps = ["Server ready", "self installed", "HTTPS link", "AIs connected"];
+const steps = ["Server chosen", "self installed", "HTTPS link", "AIs connected"];
 
 const Spinner: React.FC<{ frame: number }> = ({ frame }) => (
   <svg width={28} height={28} viewBox="0 0 24 24" style={{ rotate: `${frame * 14}deg` }}>
@@ -25,7 +25,7 @@ export const S5Install: React.FC = () => {
       <div
         style={{
           position: "absolute",
-          top: 180,
+          top: 200,
           left: 200,
           width: 880,
           background: BLUE,
@@ -43,8 +43,7 @@ export const S5Install: React.FC = () => {
           transformOrigin: "right bottom",
         }}
       >
-        Install SelfMCP for me: https://github.com/AlexZai007/selfmcp — my server is
-        203.0.113.10, user root
+        Install SelfMCP for me: https://github.com/AlexZai007/selfmcp
       </div>
 
       <div
