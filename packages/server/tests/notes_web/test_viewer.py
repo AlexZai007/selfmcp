@@ -208,3 +208,28 @@ async def test_viewer_strings_come_from_the_table(viewer: Viewer) -> None:
         text = re.sub(r"\{\{.*?\}\}|\{%.*?%\}", "", tpl.read_text(encoding="utf-8"), flags=re.S)
         stray = [m for m in letters.findall(text) if re.search(r"[A-Za-z]{2,}", m)]
         assert not stray, (tpl.name, stray)
+
+
+async def test_wikilink_by_name_opens_the_note_in_its_folder(viewer: Viewer) -> None:
+    """``[[plan]]`` renders as /notes/view/plan.md; the note lives in a folder, like in
+    Obsidian. The view redirects to it and the graph side panel shows it."""
+    v = viewer
+    await _seed(v, "20 - Work/Halvo plan.md", "# Halvo\n")
+    await _seed(v, "Ideas/Why？.md", "# Why\n")  # stored with the full-width "?"
+    await _seed(v, "Journal/day.md", "see [[Halvo plan]] and [[Why?]]\n")
+
+    r = await v.client.get("/notes/view/Halvo%20plan.md")
+    assert r.status_code == 303
+    assert r.headers["location"] == "/notes/view/20%20-%20Work/Halvo%20plan.md"
+    r = await v.client.get("/notes/view/halvo%20PLAN.md")  # case, like Obsidian
+    assert r.headers["location"] == "/notes/view/20%20-%20Work/Halvo%20plan.md"
+    r = await v.client.get("/notes/view/Why%3F.md")
+    assert r.status_code == 303 and r.headers["location"].endswith("/Ideas/Why%EF%BC%9F.md")
+
+    r = await v.client.get("/notes/peek/Halvo%20plan.md")
+    assert r.status_code == 200 and "20 - Work/Halvo plan.md" in r.text
+
+    r = await v.client.get("/notes/view/Nothing%20here.md")
+    assert r.status_code == 404
+    r = await v.client.get("/notes/peek/Nothing%20here.md")
+    assert r.status_code == 404

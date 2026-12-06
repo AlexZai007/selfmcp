@@ -22,6 +22,8 @@ _WIKI = re.compile(r"(?<!!)\[\[([^\[\]\n|#]{1,300})(?:#[^\[\]\n|]{0,200})?(?:\|[
 _MD = re.compile(r"(?<!!)\[[^\]\n]*\]\(<?([^)\s>]{1,600})>?(?:\s+\"[^\"]*\")?\)")
 _SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.I)
 MAX_NODES = 1500
+# the installer stores characters Windows forbids as their full-width forms
+_PORTABLE = str.maketrans({c: chr(ord(c) + 0xFEE0) for c in '<>:"|?*\\'})
 
 
 def _stem(path: str) -> str:
@@ -50,9 +52,21 @@ class Resolver:
         t = target.strip().strip("/")
         if not t:
             return None
-        hit = self._exact.get(_with_ext(t).casefold())
-        if hit is None and "/" not in t:
-            hit = self._by_name.get(_stem(_with_ext(t)).casefold())
+        for cand in dict.fromkeys((t, t.translate(_PORTABLE))):
+            hit = self._exact.get(_with_ext(cand).casefold())
+            if hit is None and "/" not in cand:
+                hit = self._by_name.get(_stem(_with_ext(cand)).casefold())
+            if hit is not None:
+                return hit
+        return None
+
+    def find(self, target: str) -> str | None:
+        """A note for a link target that did not match a path: a path that differs only
+        in case or renamed characters, else (like Obsidian) a note with that name."""
+        t = target.strip().strip("/")
+        hit = self.wiki(t)
+        if hit is None and "/" in t:
+            hit = self.wiki(t.rsplit("/", 1)[-1])
         return hit
 
     def relative(self, src: str, target: str) -> str | None:

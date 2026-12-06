@@ -6,6 +6,7 @@ because every route is registered through the panel's own ``get``/``post``.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import tomllib
 from collections.abc import Awaitable, Callable
@@ -19,7 +20,8 @@ from jinja2 import ChoiceLoader, Environment, FileSystemLoader, StrictUndefined,
 from markupsafe import Markup
 
 from selfmcp_core.brand import FAVICON_LINK, brand_html
-from selfmcp_server.modules.notes_web.owner_ops import OwnerNotes, OwnerOpError
+from selfmcp_server.modules.notes_web.graph import Resolver
+from selfmcp_server.modules.notes_web.owner_ops import OwnerNotes, OwnerOpError, iter_note_paths
 from selfmcp_server.modules.notes_web.public import PublicLinks
 from selfmcp_server.modules.notes_web.render import diff_lines, render, split_front_matter
 from selfmcp_server.panel.core import Panel, Rq, csrf_token
@@ -86,6 +88,16 @@ class NotesViewer:
             f"notes_web.error.{code}") else self.strings.t("error.bad_request")
         return self.page(rq, "message.html", status=status, text=text, back=back)
 
+    async def _resolve(self, svc: OwnerNotes, raw: str) -> str | None:
+        """The real path of a note a link names only by its name (Obsidian style)."""
+        root = svc.s.root
+
+        def find() -> str | None:
+            hit = Resolver(list(iter_note_paths(root))).find(raw)
+            return hit if hit != raw else None
+
+        return await asyncio.to_thread(find)
+
     def _svc(self, rq: Rq) -> OwnerNotes | Response:
         svc = self.notes()
         if svc is None:
@@ -120,6 +132,10 @@ class NotesViewer:
             try:
                 note = await svc.read(rq.path("path"))
             except OwnerOpError as exc:
+                found = (await self._resolve(svc, rq.path("path"))
+                         if exc.code in ("not_found", "invalid_path") else None)
+                if found:  # a wikilink by note name: go to the note's real path
+                    return self.panel.go("/notes/view/" + quote(found, safe="/"))
                 return self.error(rq, exc.code, 404 if exc.code == "not_found" else 400)
             front, _ = split_front_matter(note.text)
             return self.page(rq, "notes_view.html", note=note, html=Markup(render(note.text)),  # noqa: S704 - nh3-sanitized
@@ -136,7 +152,11 @@ class NotesViewer:
             try:
                 note = await svc.read(rq.path("path"))
             except OwnerOpError as exc:
-                return self.panel.html("", 404 if exc.code == "not_found" else 400)
+                found = (await self._resolve(svc, rq.path("path"))
+                         if exc.code in ("not_found", "invalid_path") else None)
+                if not found:
+                    return self.panel.html("", 404 if exc.code == "not_found" else 400)
+                note = await svc.read(found)
             body = self.env.get_template("notes_peek.html").render(
                 note=note, html=Markup(render(note.text)),  # noqa: S704 - nh3-sanitized
                 backlinks=await svc.backlinks(note.path))

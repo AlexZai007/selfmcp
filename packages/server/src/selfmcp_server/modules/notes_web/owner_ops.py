@@ -104,6 +104,15 @@ def iter_notes(root: Path, folder: str = "") -> Iterator[tuple[str, str]]:
             yield full.relative_to(root).as_posix(), text
 
 
+def iter_note_paths(root: Path) -> Iterator[str]:
+    """Path of every visible text note, without reading it (for link resolution)."""
+    for dirpath, dirnames, files in os.walk(root, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if is_visible_name(d))
+        for name in sorted(files):
+            if is_visible_name(name) and name.lower().endswith(TEXT_SUFFIXES):
+                yield (Path(dirpath) / name).relative_to(root).as_posix()
+
+
 class OwnerNotes:
     def __init__(self, service: NotesService, *, push_log: PushLog | None = None,
                  on_moved: Callable[[list[tuple[str, str]]], Awaitable[None]] | None = None
