@@ -16,7 +16,9 @@
 # Settings (environment): CLOUD_DOMAINS (comma list, preferred first), CLOUD_PUBLIC_IP,
 # OWNER_TENANT (default: owner), ADOPT_DIR (default /opt/selfmcp), CLOUD_TLS (acme|internal),
 # CLOUD_ACME_EMAIL, CLOUD_ACME_CA, CLOUD_IMAGE, CLOUD_CADDY_IMAGE, COLLECTOR_IMAGE,
-# CLOUD_RATE_LIMIT (1|0), CLOUD_PROBE_IP (default CLOUD_PUBLIC_IP).
+# CLOUD_RATE_LIMIT (1|0), CLOUD_PROBE_IP (default CLOUD_PUBLIC_IP), RELEASE_IMAGES (KEY=ref
+# pairs written to release.env; `make cloud-install CLOUD_RELEASE=1` passes the signed
+# release's digests, which the host and the provisioner pull from the registry).
 set -eu
 ROOT=/opt/selfmcp-cloud
 BUNDLE="$ROOT/bundle"
@@ -75,7 +77,7 @@ umask 022
 REL="$ROOT/release.env"
 if [ ! -s "$REL" ] && [ -f "$ADOPT_DIR/.env" ]; then
   log "release.env from the owner's stack"
-  grep -E '^SELFMCP_(APP|VAULTD|POSTGRES|RUNNER_PYTHON|RUNNER_NODE|EGRESS_PROXY)_IMAGE=' \
+  grep -E '^SELFMCP_(APP|VAULTD|POSTGRES|ORCHESTRATOR|RUNNER_PYTHON|RUNNER_NODE|EGRESS_PROXY)_IMAGE=' \
     "$ADOPT_DIR/.env" > "$REL"
 fi
 for kv in ${RELEASE_IMAGES:-}; do set_kv "$REL" "${kv%%=*}" "${kv#*=}"; done
@@ -100,6 +102,11 @@ if [ -f /opt/selfmcp-collector/compose.yaml ] && \
   (cd /opt/selfmcp-collector && docker compose stop collector && docker compose rm -f collector)
 fi
 docker compose -f compose.cloud.yaml up -d web provisioner
+# a release's collector is a registry reference (pulled here); a local build is uploaded
+case "$COLLECTOR_IMAGE" in
+  */*) docker image inspect "$COLLECTOR_IMAGE" >/dev/null 2>&1 \
+         || docker pull -q "$COLLECTOR_IMAGE" >/dev/null || true ;;
+esac
 if docker image inspect "$COLLECTOR_IMAGE" >/dev/null 2>&1; then
   docker compose -f compose.cloud.yaml up -d collector
 else

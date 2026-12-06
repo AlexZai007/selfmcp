@@ -778,6 +778,8 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     p.add_argument("--app-image")
     p.add_argument("--vaultd-image")
     p.add_argument("--provision-settings", type=Path)
+    p.add_argument("--release-feed")
+    p.add_argument("--release-channel", choices=("alpha", "stable"))
     p.add_argument("--no-browser", action="store_true")
     return p.parse_args(argv)
 
@@ -828,6 +830,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         from selfmcp_installer.provision.config import load_settings
 
         ctx.extra["provision"] = load_settings(a.provision_settings)
+    for key in ("release_feed", "release_channel"):  # flags win over the settings file
+        if getattr(a, key) is not None:
+            ctx.extra.setdefault("provision", {})[key] = getattr(a, key)
     home.write_pid(os.getpid())
     try:
         asyncio.run(serve(ctx, open_browser=not a.no_browser))

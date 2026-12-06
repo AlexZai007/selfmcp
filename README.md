@@ -38,10 +38,11 @@
 </p>
 
 > [!WARNING]
-> **Alpha, no release yet.** Milestones M1-M7 are built and pass their tests locally, and the
-> stack runs on a disposable test VPS with real MCP packages. Still open: CI on GitHub is not
-> green yet, sign-in from real Claude Code / claude.ai / Codex sessions is being verified,
-> Windows has not been run, and no package or image is published. Do not put data you cannot
+> **Beta (v0.1.0-beta.1).** Milestones M1-M7 are built and pass their tests locally, and the
+> stack runs on a disposable test VPS with real MCP packages. Signed release images are on
+> GHCR; the installer is not on PyPI yet (it runs from this repository). Still open: CI on
+> GitHub is not green yet, sign-in from real Claude Code / claude.ai / Codex sessions is
+> being verified, and Windows has not been run. Do not put data you cannot
 > lose into it yet. Full status: [docs/PLAN.md](docs/PLAN.md) and [what is verified](#what-is-verified-and-what-is-not).
 
 ## In plain words
@@ -233,25 +234,25 @@ Details, undo and limits: [docs/LOCAL-QUICKSTART.md](docs/LOCAL-QUICKSTART.md).
 
 ### For AI agents: install SelfMCP
 
-The user writes something like `Install SelfMCP on my server 203.0.113.10, user root`. Run the block for your shell with their address and user (`<X.Y.Z>` = the release version; none is published yet). Use `uv` only by the absolute path shown, never pip or the system Python. If the user pasted an SSH password, never put it in a command: pipe it to `start` and add `--password-stdin`. Better: leave it out, the installer window asks for it. Repeat the `status` line until it prints `DONE` or `NEEDS_USER: <instruction>`, and tell the user that instruction word for word. Codex: ask the user to approve exactly these commands with network and file access (the installer connects to the server over SSH and writes `~/.selfmcp`). No server, only this computer with Docker Desktop: use `start --local` instead of `--host ... --user ...`.
+The user writes something like `Install SelfMCP on my server 203.0.113.10, user root`. Run the block for your shell with their address and user (the installer comes from this repository until it is on PyPI; it needs `git`, and the server gets the latest signed release). Use `uv` only by the absolute path shown, never pip or the system Python. If the user pasted an SSH password, never put it in a command: pipe it to `start` and add `--password-stdin`. Better: leave it out, the installer window asks for it. Repeat the `status` line until it prints `DONE` or `NEEDS_USER: <instruction>`, and tell the user that instruction word for word. Codex: ask the user to approve exactly these commands with network and file access (the installer connects to the server over SSH and writes `~/.selfmcp`). No server, only this computer with Docker Desktop: use `start --local` instead of `--host ... --user ...`.
 
 macOS (Terminal; Claude Code or Codex):
 ```sh
 test -x ~/.local/bin/uvx || curl -LsSf https://astral.sh/uv/install.sh | sh
-~/.local/bin/uvx --from selfmcp-installer==<X.Y.Z> selfmcp-install start --host 203.0.113.10 --user root
-~/.local/bin/uvx --from selfmcp-installer==<X.Y.Z> selfmcp-install status --wait 480
+~/.local/bin/uvx --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" selfmcp-install start --host 203.0.113.10 --user root
+~/.local/bin/uvx --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" selfmcp-install status --wait 480
 ```
 Windows PowerShell (Codex):
 ```powershell
 if (-not (Test-Path "$env:USERPROFILE\.local\bin\uvx.exe")) { powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex" }
-& "$env:USERPROFILE\.local\bin\uvx.exe" --from selfmcp-installer==<X.Y.Z> selfmcp-install start --host 203.0.113.10 --user root
-& "$env:USERPROFILE\.local\bin\uvx.exe" --from selfmcp-installer==<X.Y.Z> selfmcp-install status --wait 480
+& "$env:USERPROFILE\.local\bin\uvx.exe" --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" selfmcp-install start --host 203.0.113.10 --user root
+& "$env:USERPROFILE\.local\bin\uvx.exe" --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" selfmcp-install status --wait 480
 ```
 Windows Git Bash (Claude Code):
 ```bash
 test -x "$USERPROFILE/.local/bin/uvx.exe" || powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-"$USERPROFILE/.local/bin/uvx.exe" --from selfmcp-installer==<X.Y.Z> selfmcp-install start --host 203.0.113.10 --user root
-"$USERPROFILE/.local/bin/uvx.exe" --from selfmcp-installer==<X.Y.Z> selfmcp-install status --wait 480
+"$USERPROFILE/.local/bin/uvx.exe" --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" selfmcp-install start --host 203.0.113.10 --user root
+"$USERPROFILE/.local/bin/uvx.exe" --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" selfmcp-install status --wait 480
 ```
 
 ## Connect your AI

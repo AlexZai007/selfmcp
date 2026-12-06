@@ -152,8 +152,9 @@ def image_archive(ref: str, name: str) -> Path:
     return target
 
 
-def provision_extra(**overrides: Any) -> dict[str, Any]:
-    """``FlowContext.extra["provision"]``: the fake VPS knobs (all test-only, env=fakevps)."""
+def provision_extra(*, local_images: bool = True, **overrides: Any) -> dict[str, Any]:
+    """``FlowContext.extra["provision"]``: the fake VPS knobs (all test-only, env=fakevps).
+    ``local_images=False``: no app/vaultd archives (the images come from a release)."""
     ca = minica()
     data: dict[str, Any] = {
         "env": "fakevps",
@@ -164,12 +165,13 @@ def provision_extra(**overrides: Any) -> dict[str, Any]:
         "extra_hosts": {"pebble": PEBBLE_IP},
         "dns_overrides": {SSLIP: BED_IP},
         "probe_port_map": {80: HTTP_PORT, 443: HTTPS_PORT},
-        "images": {"app": {"ref": APP_IMAGE, "archive": image_archive(APP_IMAGE, "app")},
-                   "vaultd": {"ref": VAULTD_IMAGE,
-                              "archive": image_archive(VAULTD_IMAGE, "vaultd")}},
         "healthz_timeout": 240,
         "tls_timeout": 150,
     }
+    if local_images:
+        data["images"] = {
+            "app": {"ref": APP_IMAGE, "archive": image_archive(APP_IMAGE, "app")},
+            "vaultd": {"ref": VAULTD_IMAGE, "archive": image_archive(VAULTD_IMAGE, "vaultd")}}
     data.update(overrides)
     return data
 

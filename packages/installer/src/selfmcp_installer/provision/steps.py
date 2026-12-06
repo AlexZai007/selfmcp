@@ -843,6 +843,56 @@ async def stack_running(ctx: StepContext, *, budget: float = 120.0) -> StepResul
         await asyncio.sleep(2)
 
 
+# --------------------------------------------------------------------------- updater
+RELEASE_DIR = "release"  # <deploy_dir>/release: the files the updater was initialised with
+
+
+def _last_json(text: str) -> dict[str, object]:
+    """The JSON object ``selfmcp-updater`` prints (log lines may come first)."""
+    start = text.find("{")
+    try:
+        data = json.loads(text[start:]) if start >= 0 else {}
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def updater_init(ctx: StepContext) -> StepResult:
+    """Put the server on the release channel at the deployed release (ADR 0106 note):
+    ``selfmcp-updater init`` with the release files the installer verified. Once the
+    updater has a state it keeps it (it moves on with its own guarded updates)."""
+    cfg, r = ctx.cfg, ctx.remote
+    rel = cfg.release
+    if rel is None or "updater" not in cfg.images:
+        return _ok("updater_init", False, "no signed release: the updater is not set up")
+    status = await ctx.compose("exec -T updater selfmcp-updater status 2>/dev/null",
+                               check=False, time_limit=120)
+    state = _last_json(status.stdout)
+    installed = state.get("installed")
+    if status.ok and isinstance(installed, dict):
+        return _ok("updater_init", False, f"updater on release {installed.get('seq')} "
+                   f"({state.get('channel')})")
+    folder = ctx.path(RELEASE_DIR)
+    await r.run(f"install -d -m 0755 {shlex.quote(folder)}")
+    files = (("release.json", rel.release_json), ("release.json.minisig", rel.signature),
+             ("release.pub", rel.key))
+    for name, text in files:
+        await r.write_file(f"{folder}/{name}", text.encode("utf-8"), mode="0644")
+    q = shlex.quote
+    res = await ctx.compose(
+        f"exec -T updater selfmcp-updater init --release {q(folder + '/release.json')} "
+        f"--signature {q(folder + '/release.json.minisig')} "
+        f"--key {q(folder + '/release.pub')} --channel {rel.channel} 2>&1",
+        check=False, time_limit=120)
+    out = _last_json(res.stdout)
+    if not res.ok or "error" in out or not isinstance(out.get("installed"), dict):
+        raise ProvisionError("the updater refused the release it was given: "
+                             + (str(out.get("message") or out.get("error"))
+                                if out else res.stdout[-500:]))
+    return _ok("updater_init", True, f"updater on release {rel.seq} ({rel.version}, "
+               f"{rel.channel})")
+
+
 # --------------------------------------------------------------------------- hostname/TLS
 async def server_time(r: Remote) -> int:
     out = (await r.run("date +%s", check=False, sudo=False)).stdout.strip()

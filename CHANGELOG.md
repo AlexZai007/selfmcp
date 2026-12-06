@@ -5,6 +5,18 @@ into the GitHub Release and into the signed `release.json` that servers read
 (docs/RELEASING.md). Pre-releases (`-alpha.N`, `-beta.N`, `-rc.N`) go to the `alpha`
 channel only; `vX.Y.Z` goes to `stable` and `alpha`.
 
+## Unreleased
+
+- A fresh server install with no image options now installs the latest signed release:
+  the installer verifies the release feed with the shipped key (refusing a bad signature
+  or expired metadata before the server is touched), pins every image by digest, turns
+  on the connector runtime and starts the updater on the release channel at that
+  release. New options `--release-feed`, `--release-channel`.
+- `make vps-install-release`; `make cloud-install CLOUD_RELEASE=1` takes the cloud host
+  and tenant images from the same signed release (`CLOUD_RELEASE=build` builds them).
+- The README's agent install runs the installer from the repository (git URL) until it is
+  on PyPI.
+
 ## v0.1.0-beta.1
 
 First public beta.

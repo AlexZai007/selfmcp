@@ -1,38 +1,84 @@
-# Fresh install on a VPS (from a source checkout)
+# Fresh install on a VPS
 
 For the owner: wipe a server, install SelfMCP on it from this laptop and move your
-notes, CLAUDE.md, skills, MCP servers and secrets there. Cloud mode, ADR 0103. Until
-releases publish images, the images are built here and uploaded (`make vps-install`).
+notes, CLAUDE.md, skills, MCP servers and secrets there. Cloud mode, ADR 0103.
+
+The server gets the **latest signed release** (ADR 0106): the installer reads the release
+feed (`oci://ghcr.io/alexzai007/selfmcp-feed`, channel `alpha`), checks its signature
+with the release key shipped inside the installer, refuses an expired one, and the server
+pulls every image by digest from GHCR. Nothing is built on the laptop; Docker on the
+laptop is not needed. The updater on the server starts on the same feed at that release,
+and the connector runtime (runners, egress proxy) is on.
 
 Placeholders: `203.0.113.10` = your server's IP, `~/.ssh/my_key` = the SSH key your
 provider knows (if you use one).
 
-## 0. Before you start (5 min)
+## 0. Before you start (2 min)
 
-- Docker Desktop is running and has at least 10 GB free (`docker system df`).
 - Optional, report only: `uv run selfmcp-install dry-run --out build/dryrun.md` shows
   what would move (counts and names, no values, nothing changed).
+- Optional, check the release the server will get (reads and verifies it, changes
+  nothing): `uv run python -m selfmcp_installer.provision release`.
 - Close nothing yet; the wizard tells you when an app must be closed.
 
 ## 1. Rebuild the server (Hetzner console, 3 min)
 
-Server > Rebuild > **Ubuntu 24.04** > Rebuild. Either note the new root password from
-the e-mail, or have your SSH key in the project (then no password is set). The server's
-key changes, so the first run needs `--reset-host-key` (below).
+Server > Rebuild > **Ubuntu 24.04** (26.04 also works) > Rebuild. Either note the new
+root password from the e-mail, or have your SSH key in the project (then no password is
+set). The server's key changes, so the first run needs `--reset-host-key` (below).
 
-## 2. The one command (images 15-30 min the first time, then the wizard)
+## 2. The one command (the wizard opens; images download on the server, 3-5 min)
+
+From this checkout:
 
 ```sh
-make vps-install VPS_HOST=203.0.113.10 VPS_FLAGS=--reset-host-key
+make vps-install-release VPS_HOST=203.0.113.10 VPS_FLAGS=--reset-host-key
 # with a provider SSH key instead of a password:
-make vps-install VPS_HOST=203.0.113.10 VPS_SSH_KEY=~/.ssh/my_key VPS_FLAGS=--reset-host-key
+make vps-install-release VPS_HOST=203.0.113.10 VPS_SSH_KEY=~/.ssh/my_key VPS_FLAGS=--reset-host-key
 ```
 
-It builds the images for the server's CPU (`VPS_PLATFORM=linux/arm64` for an ARM
-server), saves them under `build/fresh-install/`, starts the installer in the background
-and opens the wizard in your browser. Progress in a terminal:
-`uv run selfmcp-install status --wait 480`. If the window closes:
-`uv run selfmcp-install resume` (it keeps the same options).
+Or by an AI agent, the README way (no checkout needed; works once the repository is
+public, see "Blocking" below):
+
+```sh
+~/.local/bin/uvx --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" \
+  selfmcp-install start --host 203.0.113.10 --user root --reset-host-key
+```
+
+Progress in a terminal: `uv run selfmcp-install status --wait 480`. If the window
+closes: `uv run selfmcp-install resume` (it keeps the same options). Another feed or
+channel: `--release-feed oci://...` / `--release-channel stable` (make: `VPS_FEED`,
+`VPS_CHANNEL`).
+
+If the release cannot be read, the installer stops **before touching the server**:
+
+| It says | Meaning | What to do |
+|---|---|---|
+| `NEEDS_USER: this computer cannot read the SelfMCP release list ...` | no internet, a sandbox without network, GHCR down, or the feed is not public | fix the network (approve network access for the agent), then `selfmcp-install resume` |
+| `FAILED: ... was refused: the release is not signed by the SelfMCP release key` | the feed holds something not signed by the project key | stop; do not install; check the feed (`make release` / `tools/release-local.sh`) |
+| `FAILED: ... has expired signatures` | the release metadata was not re-signed for 14 days | re-sign and republish the feed (see "Blocking"), then resume |
+
+### From source instead (images built on this laptop)
+
+The previous path stays for testing unreleased code: `make vps-install VPS_HOST=...`
+builds the images for the server's CPU (`VPS_PLATFORM=linux/arm64` for ARM), uploads them
+as archives (15-30 min the first time) and starts the same wizard. Such a server has no
+release on its updater; adopt it later with `selfmcp-updater init --running`
+(docs/RELEASING.md).
+
+### Blocking for the README one-liner (owner)
+
+- **The repository is private**: `uvx --from git+https://github.com/...` needs it public
+  (or a git login on that machine). Until then use `make vps-install-release` from this
+  checkout.
+- **PyPI is not set up**: `uvx --from selfmcp-installer==<version>` does not work yet;
+  the README uses the git URL instead (needs `git`; on a fresh Mac the first `git` call
+  installs the Command Line Tools). Steps to enable PyPI: docs/RELEASING.md "PyPI".
+- The release metadata expires 14 days after it was signed (v0.1.0-beta.1: 2026-12-20).
+  With Actions blocked, nothing re-signs it weekly (`resign.yml`): before then publish a
+  new release with `tools/release-local.sh`, or re-sign (`tools/release.py resign`) and
+  push the feed image again by hand; otherwise new installs stop with "expired" (servers
+  already installed keep running and show "updates frozen").
 
 ## 3. What the wizard asks, in order
 
@@ -81,7 +127,11 @@ make vps-install-cloud VPS_HOST=203.0.113.10 VPS_FLAGS=--reset-host-key \
   CLOUD_DOMAINS=example.com CLOUD_OWNER_TENANT=me
 ```
 
-It runs step 2 (the wizard), waits for `DONE`, then `make cloud-install`: the front
+It runs step 2 (the wizard, from the signed release), waits for `DONE`, then
+`make cloud-install CLOUD_RELEASE=1`: the control plane, front proxy and collector come
+from the same verified release, and `release.env` (what every tenant runs) holds its
+digests, so tenants pull published images (`CLOUD_RELEASE=build` keeps the old
+build-and-upload path). The front
 proxy takes 80/443, your stack keeps its data and its URL (as an alias), and a one-time
 console setup link is printed. Testers' stacks are not part of a wipe: archive them first
 (console → Delete moves them to the trash folder; copy that folder off the server).

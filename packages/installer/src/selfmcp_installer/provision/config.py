@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 
 ProvisionEnv = Literal["prod", "fakevps"]
 ImageName = Literal["app", "postgres", "caddy", "vaultd", "runner_python", "runner_node",
-                    "egress_proxy", "backup", "updater"]
+                    "egress_proxy", "backup", "updater", "orchestrator"]
 
 # Let's Encrypt directories (ARCH §13.4: staging first, then production).
 LE_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory"
@@ -113,6 +113,21 @@ class ImageSpec(BaseModel):
         return v
 
 
+class ReleaseFiles(BaseModel):
+    """The signed release this install deploys (``provision.release``): the updater is
+    initialised with these exact files (``steps.updater_init``), so the server starts on
+    the release channel at this release's seq."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    version: str
+    seq: int = Field(ge=1)
+    channel: Literal["stable", "alpha"]
+    release_json: str
+    signature: str
+    key: str
+
+
 def _default_images() -> dict[ImageName, ImageSpec]:
     return {k: ImageSpec(ref=v) for k, v in DEFAULT_IMAGES.items()}
 
@@ -179,6 +194,9 @@ class ProvisionConfig(BaseModel):
     # project publishes oci://ghcr.io/<owner>/selfmcp-feed). Empty = no feed:
     # the updater runs, reports "unreachable" and applies nothing.
     updater_feed: str = ""
+    # The signed release the images come from (prod default, ADR 0106 note); None = images
+    # given explicitly (source checkout, tests): the updater is not initialised.
+    release: ReleaseFiles | None = None
     # MB per service (app, worker, orchestrator); empty = compose.yaml's 2 GB defaults
     mem_limits: dict[MemService, int] = Field(default_factory=dict)
     healthz_timeout: float = Field(180.0, gt=0, le=1800)
@@ -351,7 +369,8 @@ class ProvisionConfig(BaseModel):
         if self.env == "prod" and self.app_env.get("SELFMCP_USE_FAKES", "").lower() in (
                 "1", "true", "yes"):
             raise ValueError("SELFMCP_USE_FAKES is not allowed in prod")
-        extra = set(self.images) - set(DEFAULT_IMAGES) - {"vaultd", "backup", "updater"}
+        extra = set(self.images) - set(DEFAULT_IMAGES) - {"vaultd", "backup", "updater",
+                                                          "orchestrator"}
         if extra and not self.connectors:
             raise ValueError(f"images {sorted(extra)} need connectors: true")
         if (self.env == "prod" and self.updater_feed
@@ -359,6 +378,9 @@ class ProvisionConfig(BaseModel):
             raise ValueError("updater_feed must be an https:// or oci:// URL in prod")
         if self.updater_feed and "updater" not in self.images:
             raise ValueError("updater_feed needs an updater image")
+        if self.release is not None and (not self.updater_feed
+                                         or "updater" not in self.images):
+            raise ValueError("release needs an updater image and updater_feed")
         if "vaultd" in self.images and not self.vault:
             raise ValueError("image vaultd needs vault: true")
         if self.vault and self.vault_overlay_dir is None:
@@ -425,7 +447,7 @@ def load_settings(path: Path) -> dict[str, Any]:
         if isinstance(src, str):
             raw["overlay"][name] = str((base / src).resolve())
     for key in ("key_path", "known_hosts_path", "acme_root", "acme_staging_root",
-                "tls_verify_root", "bundle_dir", "vault_bundle_dir"):
+                "tls_verify_root", "bundle_dir", "vault_bundle_dir", "release_key"):
         if isinstance(raw.get(key), str) and not raw[key].startswith("~"):
             raw[key] = str((base / raw[key]).resolve())
     for spec in (raw.get("images") or {}).values():

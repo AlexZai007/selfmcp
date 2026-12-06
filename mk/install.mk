@@ -52,7 +52,7 @@ VPS_PLATFORM ?= linux/amd64
 VPS_DIR ?= build/fresh-install
 VPS_TAG := realvps-$(notdir $(VPS_PLATFORM))
 
-.PHONY: vps-images vps-install
+.PHONY: vps-images vps-install vps-install-release
 
 vps-images: ## Fresh install: images for VPS_PLATFORM + archives + build/fresh-install/provision.yaml
 	$(MAKE) --no-print-directory realvps-images REALVPS_PLATFORM=$(VPS_PLATFORM) REALVPS_CONNECTORS=1
@@ -63,4 +63,17 @@ vps-install: vps-images ## Fresh install on VPS_HOST (one command; opens the wiz
 	$(UV) run selfmcp-install start --host $(VPS_HOST) --user $(VPS_USER) \
 		$(if $(VPS_SSH_KEY),--ssh-key $(VPS_SSH_KEY)) \
 		--provision-settings $(VPS_DIR)/provision.yaml $(VPS_FLAGS)
+	@echo "Follow the window that opened. Progress: uv run selfmcp-install status --wait 480"
+
+# The same install from the latest signed release (ADR 0106): nothing is built; the
+# installer verifies the release and the server pulls its images by digest.
+# VPS_FEED / VPS_CHANNEL override the feed and channel.
+VPS_FEED ?=
+VPS_CHANNEL ?=
+vps-install-release: ## Fresh install on VPS_HOST from the latest signed release (no image build)
+	@test -n "$(VPS_HOST)" || { echo "set VPS_HOST=<server IP>"; exit 2; }
+	$(UV) run selfmcp-install start --host $(VPS_HOST) --user $(VPS_USER) \
+		$(if $(VPS_SSH_KEY),--ssh-key $(VPS_SSH_KEY)) \
+		$(if $(VPS_FEED),--release-feed $(VPS_FEED)) \
+		$(if $(VPS_CHANNEL),--release-channel $(VPS_CHANNEL)) $(VPS_FLAGS)
 	@echo "Follow the window that opened. Progress: uv run selfmcp-install status --wait 480"

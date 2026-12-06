@@ -17,6 +17,10 @@ Interface:
 - `test_install_real_server.py` (`SELFMCP_E2E_INSTALL=1`) — the same fresh VPS, then
   phases 5-13 over HTTPS against its real `/setup/api` (setup token from
   `selfmcp admin setup-token`, TOTP sign-in, real MCP `status` calls) (ADR 0071).
+- `test_install_release.py` (`SELFMCP_E2E_INSTALL_RELEASE=1`) — a fresh VPS installed
+  from the signed release exactly as prod does (feed verified, images by digest from the
+  registry, connectors, updater initialised at the release; re-run changes nothing). Own
+  bed `selfmcp-e2erelease`; `make e2e-install-release`, removed by `-down`.
 - `test_install_local.py` (`SELFMCP_E2E_LOCAL=1`) — `start --local` on this machine's
   Docker with vaultd (project `selfmcp-e2elocal-<run id>`), then phases 5-13 against that
   stack's real `/setup/api` (ADR 0073); containers and network removed, volumes kept.

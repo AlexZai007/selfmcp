@@ -44,8 +44,11 @@ def test_three_labelled_blocks_with_uv_by_absolute_path() -> None:
         assert not re.search(r"(?i)pip install|python -m pip|--password[ =](?!stdin)", body)
     assert tails[0] == tails[1] == tails[2]  # identical in all shells
     assert [t.split()[3] for t in tails[0]] == ["start", "status"]
-    assert all(t.startswith("--from selfmcp-installer==<X.Y.Z> selfmcp-install ")
-               for t in tails[0])
+    # PyPI (a pinned version) or, until it is published there, this repository by git URL
+    sources = ("--from selfmcp-installer==<X.Y.Z> selfmcp-install ",
+               '--from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/'
+               'installer" selfmcp-install ')
+    assert all(t.startswith(sources) for t in tails[0])
 
 
 def test_named_options_exist() -> None:

@@ -100,7 +100,8 @@ def _ensure(home: SelfmcpHome) -> list[str] | None:
 # Keys a --provision-settings file may set (images and the server profile); the target,
 # key and paths always come from the command line and the installer itself.
 SETTINGS_KEYS = frozenset({"images", "connectors", "mem_limits", "healthz_timeout",
-                           "tls_timeout", "app_env", "updater_feed"})
+                           "tls_timeout", "app_env", "updater_feed", "release_feed",
+                           "release_channel", "release_key"})
 
 
 def _settings_ok(path: Path | None) -> Path | None:
@@ -126,8 +127,13 @@ def _settings_ok(path: Path | None) -> Path | None:
 def _extra_args(ssh_key: Path | None, reset_host_key: bool, bundle_dir: Path | None,
                 app_image: str | None, no_browser: bool,
                 vaultd_image: str | None = None,
-                settings: Path | None = None) -> list[str]:
+                settings: Path | None = None, release_feed: str | None = None,
+                release_channel: str | None = None) -> list[str]:
     out: list[str] = []
+    if release_feed is not None:
+        out += ["--release-feed", release_feed]
+    if release_channel:
+        out += ["--release-channel", release_channel]
     if ssh_key is not None:
         out += ["--ssh-key", str(ssh_key.expanduser().resolve())]
     if settings is not None:
@@ -165,12 +171,17 @@ def start(
     home: HomeOpt = None,
     bundle_dir: Annotated[Path | None, typer.Option(hidden=True)] = None,
     app_image: Annotated[str | None, typer.Option(
-        help="SelfMCP app image (needed until a release pins one)")] = None,
+        help="SelfMCP app image instead of the release's (source checkout)")] = None,
     vaultd_image: Annotated[str | None, typer.Option(
         help="SelfMCP vault image, local mode (needed until a release pins one)")] = None,
     provision_settings: Annotated[Path | None, typer.Option(
         "--provision-settings", help="YAML with image archives and the server profile "
         "(made by `make vps-install` from a source checkout)")] = None,
+    release_feed: Annotated[str | None, typer.Option(
+        help="Signed release feed the server's images come from (default: the "
+             "project's feed; '' = none, give images instead)")] = None,
+    release_channel: Annotated[str | None, typer.Option(
+        help="Release channel: alpha (default during the beta) or stable")] = None,
     no_browser: Annotated[bool, typer.Option(hidden=True)] = False,
 ) -> None:
     """Start the install in the background and open the installer window."""
@@ -184,6 +195,10 @@ def start(
     if not 1 <= port <= 65535 or (local_port is not None and not 1 <= local_port <= 65535):
         _say("FAILED: preflight: port out of range")
     _image_ok(app_image, vaultd_image)
+    if release_channel not in (None, "alpha", "stable"):
+        _say("FAILED: preflight: --release-channel is alpha or stable")
+    if release_feed and not release_feed.startswith(("oci://", "https://", "file://")):
+        _say("FAILED: preflight: --release-feed is an oci://, https:// or file:// URL")
     h = _home(home)
     warnings = _ensure(h)
     if warnings is None:
@@ -220,7 +235,7 @@ def start(
     for w in warnings:
         h.log(f"warning: {w}")
     args = _extra_args(ssh_key, False, bundle_dir, app_image, False, vaultd_image,
-                       settings)
+                       settings, release_feed, release_channel)
     h.save_launch(args)
     spawner(h, password=password,
             extra_args=[*args, *(["--reset-host-key"] if reset_host_key else []),
@@ -254,7 +269,7 @@ def resume(
     home: HomeOpt = None,
     bundle_dir: Annotated[Path | None, typer.Option(hidden=True)] = None,
     app_image: Annotated[str | None, typer.Option(
-        help="SelfMCP app image (needed until a release pins one)")] = None,
+        help="SelfMCP app image instead of the release's (source checkout)")] = None,
     vaultd_image: Annotated[str | None, typer.Option(
         help="SelfMCP vault image, local mode (needed until a release pins one)")] = None,
     no_browser: Annotated[bool, typer.Option(hidden=True)] = False,

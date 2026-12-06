@@ -3,11 +3,13 @@
   run --config provision.yaml [--password-stdin] [--json]
   local-env --state-dir deploy/.local [--port 8000] [--app-image selfmcp-app:dev]
   archives --out build/fresh-install --tag realvps-amd64
+  release [--feed oci://...] [--channel alpha] [--format json|cloud]
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sys
 from pathlib import Path
@@ -72,6 +74,68 @@ def archives(
     from selfmcp_installer.provision.archives import write_settings
 
     typer.echo(write_settings(out, tag, connectors=not no_connectors))
+
+
+# release.json key -> the env name a SelfMCP Cloud host reads (release.env, host-install.sh)
+CLOUD_TENANT_ENV = {
+    "app": "SELFMCP_APP_IMAGE", "vaultd": "SELFMCP_VAULTD_IMAGE",
+    "postgres": "SELFMCP_POSTGRES_IMAGE", "orchestrator": "SELFMCP_ORCHESTRATOR_IMAGE",
+    "runner-python": "SELFMCP_RUNNER_PYTHON_IMAGE",
+    "runner-node": "SELFMCP_RUNNER_NODE_IMAGE",
+    "egress-proxy": "SELFMCP_EGRESS_PROXY_IMAGE"}
+CLOUD_HOST_ENV = {"cloud": "CLOUD_IMAGE", "front-caddy": "CLOUD_CADDY_IMAGE",
+                  "telemetry-collector": "COLLECTOR_IMAGE"}
+
+
+@app.command("release")
+def release(
+    feed: Annotated[str, typer.Option(help="Release feed")] = "",
+    channel: Annotated[str, typer.Option(help="alpha or stable")] = "",
+    key: Annotated[Path | None, typer.Option(help="Public key (default: the shipped "
+                                             "release-keys/release.pub)")] = None,
+    fmt: Annotated[str, typer.Option("--format", help="json, or cloud: shell lines for "
+                                     "`make cloud-install CLOUD_RELEASE=1`")] = "json",
+) -> None:
+    """Read and verify the signed release; print its images (nothing is changed)."""
+    import shlex
+
+    from selfmcp_installer.localmode.stack import repo_bundle
+    from selfmcp_installer.provision import release as rel
+
+    ch = channel or rel.DEFAULT_CHANNEL
+    if ch not in ("alpha", "stable"):
+        typer.echo("FAILED: --channel is alpha or stable", err=True)
+        raise typer.Exit(2)
+    feed = feed or rel.DEFAULT_FEED
+    key_text = key.read_text("utf-8") if key else rel.shipped_key(repo_bundle())
+    if key_text is None:
+        typer.echo("FAILED: no release key (release-keys/release.pub)", err=True)
+        raise typer.Exit(1)
+    try:
+        got = asyncio.run(rel.resolve(feed, ch, key_text))  # type: ignore[arg-type]
+    except rel.ReleaseUnavailable as exc:
+        typer.echo(f"FAILED: {rel.unreachable_text(feed, ch, str(exc))}", err=True)  # type: ignore[arg-type]
+        raise typer.Exit(1) from None
+    except rel.ReleaseRejected as exc:
+        typer.echo(f"FAILED: {rel.rejected_text(feed, str(exc))}", err=True)
+        raise typer.Exit(1) from None
+    images = dict(got.release.images)
+    if fmt == "cloud":
+        missing = sorted((set(CLOUD_TENANT_ENV) | set(CLOUD_HOST_ENV)) - set(images))
+        if missing:
+            typer.echo(f"FAILED: release {got.label} has no {', '.join(missing)} image",
+                       err=True)
+            raise typer.Exit(1)
+        pairs = " ".join(f"{v}={images[k]}" for k, v in CLOUD_TENANT_ENV.items())
+        typer.echo(f"# release {got.label}, signature verified")
+        typer.echo(f"RELEASE_IMAGES={shlex.quote(pairs)}")
+        for k, v in CLOUD_HOST_ENV.items():
+            typer.echo(f"{v}={shlex.quote(images[k])}")
+        return
+    typer.echo(json.dumps({"version": got.release.version, "seq": got.release.seq,
+                           "channel": got.channel, "feed": feed,
+                           "expires_at": got.release.expires_at.isoformat(),
+                           "images": images}, indent=1, sort_keys=True))
 
 
 if __name__ == "__main__":

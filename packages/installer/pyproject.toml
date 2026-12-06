@@ -11,6 +11,8 @@ dependencies = [
     # device helper script copied next to its config (ADR 0065)
     "selfmcp-device-helper",
     "asyncssh>=2.21",
+    # Ed25519 check of the signed release (also an asyncssh dependency)
+    "cryptography>=44.0",
     "typer>=0.20",
     "httpx>=0.28",
     "pyyaml>=6.0",
@@ -67,6 +69,7 @@ packages = ["src/selfmcp_installer"]
 "../../deploy/compose.backup.yaml" = "selfmcp_installer/_deploy/compose.backup.yaml"
 "../../deploy/compose.updater.yaml" = "selfmcp_installer/_deploy/compose.updater.yaml"
 "../../deploy/compose.ops.yaml" = "selfmcp_installer/_deploy/compose.ops.yaml"
+"../../deploy/release-keys/release.pub" = "selfmcp_installer/_deploy/release-keys/release.pub"
 "../../packages/vaultd/compose.vaultd.yaml" = "selfmcp_installer/_deploy/compose.vaultd.yaml"
 "../../packages/vaultd/compose.peers.yaml" = "selfmcp_installer/_deploy/compose.peers.yaml"
 "../../catalog/connectors" = "selfmcp_installer/_catalog/curated"

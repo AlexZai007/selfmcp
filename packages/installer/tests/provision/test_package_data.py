@@ -85,3 +85,11 @@ def test_installed_bundle_has_the_vaultd_overlays(tmp_path: Path,
     assert cfg.vault_overlay_dir == bundle
     src = ProvisionConfig.model_validate({**cfg_data, "bundle_dir": BUNDLE, "vault": True})
     assert src.vault_overlay_dir == REPO / "packages" / "vaultd"
+
+
+def test_installed_bundle_has_the_release_key(tmp_path: Path) -> None:
+    from selfmcp_installer.provision.release import shipped_key
+
+    bundle = _wheel_layout(tmp_path) / "_deploy"
+    assert shipped_key(bundle) == shipped_key(BUNDLE)
+    assert shipped_key(bundle) == (REPO / "deploy/release-keys/release.pub").read_text()

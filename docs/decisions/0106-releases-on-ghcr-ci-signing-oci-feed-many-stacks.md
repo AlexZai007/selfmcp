@@ -52,6 +52,24 @@ that must all update without taking the host down together.
 8. **PyPI stays off** until the owner registers trusted publishers and sets
    `SELFMCP_PYPI_ENABLED=true` (docs/RELEASING.md).
 
+## Note (2026-12-06): fresh installs take the signed release
+A prod cloud install with no image settings resolves the release itself
+(`selfmcp_installer.provision.release`): it reads the feed on the owner's computer with
+the registry HTTP API (anonymous token, index, blob checked against its sha256; no Docker
+needed there), verifies the minisign signature with `cryptography` against the
+`release.pub` shipped in the wheel, refuses expired metadata and an alpha release on the
+stable channel, then pins every image by digest, turns the connector profile on (the
+runner images are published), sets `SELFMCP_UPDATER_FEED` to the same feed and runs
+`selfmcp-updater init --release --signature --key --channel` with those exact files
+(step `updater_init`, after the stack is healthy; skipped once the updater has a state).
+Feed problems stop the install before the server is touched: unreachable is `NEEDS_USER`
+(retry), a bad signature or expiry is `FAILED`. Explicit images (`--app-image`,
+`--provision-settings` from `make vps-install`) and `env=fakevps` keep deploying what they
+are given, unless a `release_feed` is named. `make cloud-install CLOUD_RELEASE=1` uses the
+same verified release for the cloud host and `release.env`. Rejected: resolving on the
+server with its Docker (fails only after hardening it, and the laptop could not show the
+release before asking for a password); a new dependency on pynacl in the installer.
+
 ## Open
 - GHCR packages are private when first pushed from a private repository; their
   visibility is switched to public once per package in the GitHub UI (no API exists).

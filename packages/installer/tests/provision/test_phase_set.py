@@ -388,6 +388,7 @@ async def test_provision_phase_maps_needs_user_and_errors(
         raise st.ProvisionError("Docker Engine 24.0 is too old")
 
     ctx = flow_ctx(tmp_path)
+    ctx.extra["provision"] = {"release_feed": ""}  # no release: the :dev defaults
     phase = ps.ProvisionPhase(ctx, ps.Settings.of(ctx))
     # Default images are local :dev tags a server cannot pull: refused before any work.
     out = await step(phase, new_state(), FakeWizard())

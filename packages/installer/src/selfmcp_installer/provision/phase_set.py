@@ -39,6 +39,7 @@ from selfmcp_installer.contracts.phase import NeedsUser, Phase, PhaseFailed
 from selfmcp_installer.contracts.state import InstallState
 from selfmcp_installer.contracts.types import PhaseId
 from selfmcp_installer.contracts.ui import Choice, Form, FormField, WizardBridge
+from selfmcp_installer.provision import release as rel
 from selfmcp_installer.provision import steps as st
 from selfmcp_installer.provision.config import ProvisionConfig, is_hostname
 from selfmcp_installer.provision.report import NeedsUser as ProvisionNeedsUser
@@ -72,6 +73,10 @@ HOST_KEY_CHANGED = (
 
 
 # --------------------------------------------------------------------------- settings
+# Settings that choose the release; they are read here and never reach ProvisionConfig.
+RELEASE_KEYS = ("release_feed", "release_channel", "release_key")
+
+
 @dataclass
 class Settings:
     """Where the installer keeps its key and known hosts, and what it deploys."""
@@ -82,6 +87,8 @@ class Settings:
     app_image: str | None = None
     reset_host_key: bool = False
     extra: Mapping[str, Any] = field(default_factory=dict)
+    # the verified release (memory only; re-read after a daemon restart)
+    resolved: rel.ResolvedRelease | None = None
 
     @classmethod
     def of(cls, ctx: FlowContext) -> Settings:
@@ -91,8 +98,61 @@ class Settings:
                    reset_host_key=ctx.reset_host_key,
                    extra=dict(ctx.extra.get("provision") or {}))
 
-    def config(self, state: InstallState, *, password: SecretStr | None = None
-               ) -> ProvisionConfig:
+    # ------------------------------------------------------------------ release
+    @property
+    def release_feed(self) -> str:
+        """The feed a cloud install takes its images from ("" = none). Default: the
+        project's feed for a prod install with no images given; a source checkout
+        (images, archives, --app-image) and the fake VPS deploy what they are given
+        unless a feed is named."""
+        if "release_feed" in self.extra:
+            return str(self.extra["release_feed"] or "")
+        if (self.extra.get("env", "prod") == "prod" and not self.app_image
+                and not self.extra.get("images")):
+            return rel.DEFAULT_FEED
+        return ""
+
+    @property
+    def release_channel(self) -> rel.Channel:
+        ch = self.extra.get("release_channel") or rel.DEFAULT_CHANNEL
+        if ch not in ("alpha", "stable"):
+            raise PhaseFailed(f"release channel must be alpha or stable, not {ch!r}")
+        return ch  # type: ignore[no-any-return]
+
+    def release_key(self) -> str:
+        path = self.extra.get("release_key")
+        if path:
+            try:
+                return Path(str(path)).expanduser().read_text("utf-8")
+            except OSError as e:
+                raise PhaseFailed(f"the release key {path} cannot be read ({e})") from None
+        key = rel.shipped_key(self.bundle_dir)
+        if key is None:
+            raise PhaseFailed("the release key is missing from the installer "
+                              "(release-keys/release.pub); reinstall the installer")
+        return key
+
+    async def resolve(self, ui: WizardBridge | None = None) -> rel.ResolvedRelease | None:
+        """The signed release to deploy, verified (cached), or None (explicit images)."""
+        feed = self.release_feed
+        if not feed:
+            return None
+        if self.resolved is not None:
+            return self.resolved
+        channel = self.release_channel
+        try:
+            got = await resolve_release(feed, channel, self.release_key())
+        except rel.ReleaseUnavailable as e:
+            raise NeedsUser(rel.unreachable_text(feed, channel, str(e))) from None
+        except rel.ReleaseRejected as e:
+            raise PhaseFailed(rel.rejected_text(feed, str(e))) from None
+        self.resolved = got
+        if ui is not None:
+            ui.progress(f"release {got.label}: signature verified")
+        return got
+
+    def config(self, state: InstallState, *, password: SecretStr | None = None,
+               release: rel.ResolvedRelease | None = None) -> ProvisionConfig:
         t = state.target
         if self.bundle_dir is None:
             raise PhaseFailed("the deploy bundle was not found (installer package broken)")
@@ -105,9 +165,12 @@ class Settings:
         domain = state.phases["ssh"].detail.get("domain")
         if isinstance(domain, str) and domain:
             data["site_address"] = domain
+        # precedence: the release's defaults < --app-image < the settings file
+        if release is not None:
+            data.update(release.provision_settings())
         if self.app_image:
-            data["images"] = {"app": {"ref": self.app_image}}
-        extra = dict(self.extra)
+            data["images"] = {**data.get("images", {}), "app": {"ref": self.app_image}}
+        extra = {k: v for k, v in self.extra.items() if k not in RELEASE_KEYS}
         if "images" in extra and "images" in data:
             extra["images"] = {**data["images"], **extra["images"]}
         data.update(extra)
@@ -124,20 +187,25 @@ class Settings:
         return cfg
 
 
+async def resolve_release(feed: str, channel: rel.Channel, key: str
+                          ) -> rel.ResolvedRelease:
+    """Seam for tests (the real one reads the network)."""
+    return await rel.resolve(feed, channel, key)
+
+
 def release_check(cfg: ProvisionConfig) -> None:
     """A server cannot pull a local ``:dev`` tag: such an image needs an archive to upload
-    (a source checkout run) until releases publish images (PLAN M5 Status)."""
+    (a source checkout run), or the install takes its images from a release."""
     local = sorted(n for n, spec in cfg.images.items()
                    if spec.archive is None and spec.ref.endswith(":dev"))
     if cfg.env == "prod" and local:
         raise PhaseFailed(RELEASE_GAP.format(what="published images for " + ", ".join(local)))
 
 
-# Known M5 release blockers (PLAN M5 Status, ADR 0064): fail early and plainly instead of
-# a validation error or a failed `docker pull` on the server.
-RELEASE_GAP = ("this installer build cannot set up a cloud server yet: it lacks {what}. "
-               "Run it from a source checkout with locally built images "
-               "(--app-image / provision settings), or wait for a release build")
+# Fail early and plainly instead of a validation error or a failed `docker pull`.
+RELEASE_GAP = ("this install cannot set up a cloud server: it lacks {what}. Leave out "
+               "the image settings to install the latest signed release, or run it from "
+               "a source checkout with locally built images (make vps-install)")
 
 
 def repo_bundle() -> Path | None:
@@ -192,6 +260,9 @@ async def tcp_reachable(host: str, port: int, budget: float = 10.0) -> bool:
 @dataclass
 class PreflightPhase:
     ctx: FlowContext
+    # with settings, a cloud install reads and verifies the release here, before any
+    # password is asked (None: tests of the local checks only)
+    settings: Settings | None = None
     id: PhaseId = "preflight"
 
     def check(self, state: InstallState) -> bool:
@@ -227,6 +298,11 @@ class PreflightPhase:
                     "network access; otherwise check the server address and that the "
                     "server is running, then resume")
             detail["ssh_reachable"] = True
+            if self.settings is not None:
+                got = await self.settings.resolve(ui)
+                if got is not None:
+                    detail["release"] = got.release.version
+                    detail["release_seq"] = got.release.seq
         return state.with_phase("preflight", detail=detail)
 
 
@@ -425,7 +501,9 @@ class ProvisionPhase:
         return False  # provisioning is idempotent and cheap to verify on resume
 
     async def run(self, state: InstallState, ui: WizardBridge) -> InstallState:
-        cfg = self.settings.config(state)  # key only: the password was used in phase 3
+        release = await self.settings.resolve(ui)
+        # key only: the password was used in phase 3
+        cfg = self.settings.config(state, release=release)
         release_check(cfg)
         try:
             report = await provision(cfg, server_copy=state.server_copy())
@@ -442,6 +520,9 @@ class ProvisionPhase:
             "url": report.url, "hostname": report.hostname_kind or None,
             "changed": len(report.changed), "skipped": len(report.skipped),
             "seconds": int(report.seconds)}
+        if release is not None:
+            detail.update(release=release.release.version, release_seq=release.release.seq,
+                          channel=release.channel)
         if any(s.name == "sshd_hardening" and s.status in ("ok", "changed")
                for s in report.steps):
             # sshd_hardening proved password SSH is refused live (recovery kit reads it).
@@ -541,4 +622,5 @@ def phases(ctx: FlowContext) -> list[Phase]:
             ctx.server_state = store
         if ctx.setup_token is None:
             ctx.setup_token = SshSetupToken(store)
-    return [PreflightPhase(ctx), SshPhase(ctx, settings), ProvisionPhase(ctx, settings)]
+    return [PreflightPhase(ctx, settings), SshPhase(ctx, settings),
+            ProvisionPhase(ctx, settings)]

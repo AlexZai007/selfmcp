@@ -2008,6 +2008,7 @@ version = "0.1.0.dev0"
 source = { editable = "packages/installer" }
 dependencies = [
     { name = "asyncssh" },
+    { name = "cryptography" },
     { name = "detect-secrets" },
     { name = "fpdf2" },
     { name = "httpx" },
@@ -2034,6 +2035,7 @@ ocr = [
 [package.metadata]
 requires-dist = [
     { name = "asyncssh", specifier = ">=2.21" },
+    { name = "cryptography", specifier = ">=44.0" },
     { name = "detect-secrets", specifier = ">=1.5" },
     { name = "fpdf2", specifier = ">=2.8" },
     { name = "httpx", specifier = ">=0.28" },

@@ -69,8 +69,24 @@ emulated on an Apple-silicon Mac (slow, ~20-40 min for all images).
 
 ## Put a server on the release channel
 
-New installs get the updater from the installer. A server built from source (images
-tagged `:dev` or similar) is adopted once:
+**New installs** take the release themselves (ADR 0106 note): `selfmcp-install start
+--host ...` with no image options reads `oci://ghcr.io/<owner>/selfmcp-feed` (channel
+`alpha` during the beta; `--release-feed`, `--release-channel` override), verifies
+`release.json` with the `release.pub` shipped in the installer (`deploy/release-keys/`,
+in the wheel as `_deploy/release-keys/`), refuses it when expired, and deploys every
+image by digest with the connector profile. It points the updater at the same feed and
+runs `selfmcp-updater init` with those exact files (`/opt/selfmcp/release/`), so the
+server is on the channel at that release's seq with nothing left to apply. Check what a
+new install would get: `uv run python -m selfmcp_installer.provision release`.
+Consequence: an expired feed stops new installs too, so keep re-signing.
+
+**SelfMCP Cloud**: `make cloud-install CLOUD_RELEASE=1` verifies the same release and
+passes its digests to the host (control plane, front proxy, collector) and to
+`/opt/selfmcp-cloud/release.env` (app, vaultd, postgres, orchestrator, runners, egress);
+the host and the provisioner pull them from GHCR. The owner's adopted stack keeps its
+own updater; console rollouts and the updater both move it to release digests.
+
+A server built from source (images tagged `:dev` or similar) is adopted once:
 
 ```sh
 cd /opt/selfmcp

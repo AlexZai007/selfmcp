@@ -11,7 +11,8 @@ Interface:
   `provision` (key only; sets `target.canonical_url`). Also the daemon's SSH
   `ServerStateStore` and owner setup token (cloud only). Settings beyond the state:
   `ctx.ssh_key_path`, `ctx.bundle_dir`, `ctx.app_image`, `ctx.extra["provision"]` (from a
-  checkout: `archives.write_settings`, `make vps-install`, ADR 0103).
+  checkout: `archives.write_settings`, `make vps-install`, ADR 0103). Prod with no images:
+  `release` reads and verifies the signed feed (`release_feed`, `release_channel`).
 - `ProvisionConfig` -> `await provision(cfg, server_copy=, resolve=, port_probe=)`.
   Steps: preflight, admin_user, wait_apt, base_packages, unattended_upgrades (security
   only, no auto reboot), docker (Engine >= 26), swapfile, ntp, reboot, sshd_hardening
@@ -19,12 +20,11 @@ Interface:
   (laptop reads a random banner; links per provider), deploy_files (vaultd on by
   default; `compose.ops.yaml`; `compose.updater.yaml` + token with an `updater` image,
   ADR 0082), images, validate, compose_up, healthz, hostname_tls, vault_db_role, stack,
-  owner_bootstrap, backup_job (only with a `backup` image: overlay, host job, timers;
+  updater_init (release only), owner_bootstrap, backup_job (only with a `backup` image: overlay, host job, timers;
   ADR 0079), state (`install-state.json` = the installer's server copy).
-- `tls`: own domain (A record) -> `<ip>.sslip.io` -> IP cert (`shortlived`), each staging
-  then production; refusal -> next; `hostname.json`; re-runs keep a working name.
+- `tls`: own domain -> `<ip>.sslip.io` -> IP cert, staging then production each.
 - `env=fakevps` may skip only `FAKEVPS_SKIPS`; test knobs: `dns_overrides`,
-  `probe_port_map`, `tls_verify_root`, `overlay`. Files reach the host with LF endings.
+  `probe_port_map`, `tls_verify_root`, `overlay`. Files reach the host with LF.
 
 Test: `uv run pytest packages/installer/tests/provision -q`; `make e2e-install-provision`
-(fake VPS, two pebbles); `make fakevps-e2e` (M1 bed); `make realvps-e2e` (real VPS).
+/ `make e2e-install-release` (fake VPS); `make fakevps-e2e`; `make realvps-e2e`.
