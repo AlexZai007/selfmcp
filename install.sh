@@ -9,6 +9,8 @@ if [ ! -x "$UVX" ]; then
   echo "Installing uv (Python tool runner) into ~/.local/bin ..."
   curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null
 fi
-# stdin is the pipe from curl: give the installer the terminal so it can ask its questions
-PYTHONWARNINGS=ignore exec "$UVX" --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" \
+# stdin is the pipe from curl: give the installer the terminal so it can ask its questions.
+# --refresh-package: fetch the newest installer on every run, never a cached older one.
+PYTHONWARNINGS=ignore exec "$UVX" --refresh-package selfmcp-installer \
+  --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" \
   selfmcp-install "$@" </dev/tty

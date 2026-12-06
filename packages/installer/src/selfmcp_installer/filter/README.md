@@ -11,7 +11,7 @@ curated `detect-secrets` format plugins. Entropy-only hits are report-only (O20)
 `.canvas`, Excalidraw, fenced code skip entropy; data URIs skip everything.
 Images (`images`): name/folder words, ID-1/passport-page aspect, camera EXIF, flat
 background, unreadable -> review; OCR (`ocr.ensure_ocr`, extra `rapidocr`, `onnxruntime`,
-`pillow-heif`, lazily `uv pip install --python <installer python>`) reads every image
+`pillow-heif`, lazily `uv pip install --target ~/.selfmcp/ocr/py<X.Y>`) reads every image
 not already a document (cap 2000). Placeholders and images > 50 MB: review, unread.
 `>= 0.8` document, `0.4-0.8` review (thumbnail), else none.
 

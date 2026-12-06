@@ -233,8 +233,7 @@ async def passkey_links(api: OwnerSetupApi) -> tuple[str, str, str | None]:
         return await api.passkey_link("laptop"), await api.passkey_link("phone"), None
     except OwnerSetupError as e:
         return LINK_UNAVAILABLE, LINK_UNAVAILABLE, (
-            f"Your server could not give a passkey link ({e}). You can continue without "
-            "a passkey and add one later in the panel, or press Continue to try again.")
+            f"Your server could not give a passkey link (its reason: {e}).")
 
 
 def _join(*parts: str | None) -> str | None:
@@ -353,21 +352,39 @@ def rotate_form(phase: PhaseId, error: str | None = None) -> Form:
         submit="Make a new phrase")
 
 
+NO_PASSKEY_LINKS = ("Your server cannot add passkeys right now, so there is nothing to "
+                    "open here. Continue without a passkey: you sign in with your password "
+                    "and the authenticator app, and you can add a passkey later in the "
+                    "panel.")
+
+
 def passkey_form(laptop: str, phone: str, count: int, error: str | None = None) -> Form:
+    """Never preselects "I added my passkeys" (first real install: it was preselected
+    while the server gave no link at all). No links: "Continue without a passkey" is
+    preselected, "I added" cannot be picked, and the page says why. Links: the owner
+    picks one of the two."""
     have = f"Your server has {count} passkey(s) so far." if count else ""
+    links = laptop != LINK_UNAVAILABLE and phone != LINK_UNAVAILABLE
+    intro = ("A passkey lets you approve actions with your fingerprint or face instead of "
+             "a code. Add one on this computer and one on your phone. " + have
+             if links else NO_PASSKEY_LINKS + (" " + have if have else ""))
+    link_fields = (
+        FormField(name="laptop_link", kind="info", label="This computer", default=laptop,
+                  help="Open this link and follow your browser's passkey prompt."),
+        FormField(name="phone_link", kind="info", label="Your phone", default=phone,
+                  help="Open this link here and choose \"use a phone or tablet\" in the "
+                       "prompt, then scan the code with your phone."),
+    ) if links else ()
     return Form(
         id="owner.passkeys", phase="owner", title="Passkeys",
-        intro=_err(error, "A passkey lets you approve actions with your fingerprint or face "
-                   "instead of a code. Add one on this computer and one on your phone. "
-                   + have),
+        intro=_err(error, intro),
         fields=(
-            FormField(name="laptop_link", kind="info", label="This computer", default=laptop,
-                      help="Open this link and follow your browser's passkey prompt."),
-            FormField(name="phone_link", kind="info", label="Your phone", default=phone,
-                      help="Open this link here and choose \"use a phone or tablet\" in the "
-                           "prompt, then scan the code with your phone."),
-            FormField(name="next", kind="choice", label="When you are done", default="done",
-                      choices=(Choice(value="done", label="I added my passkeys"),
+            *link_fields,
+            FormField(name="next", kind="choice", label="When you are done",
+                      default=None if links else "skip",
+                      choices=(Choice(value="done", label="I added my passkeys",
+                                      disabled=not links,
+                                      hint=None if links else "no passkey link right now"),
                                Choice(value="skip", label="Continue without a passkey",
                                       hint="the authenticator app is then your only "
                                            "second factor; some vault actions need a "

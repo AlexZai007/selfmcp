@@ -168,14 +168,16 @@ async def test_needs_user_page_and_retry() -> None:
                   status=lambda: "RUNNING: provision (4/13)")
     c = await signed_in(w)
     page = (await c.get("/")).text
-    assert 'http-equiv="refresh"' in page and "RUNNING: provision" in page
+    # a human page, not the raw status line the installing agent reads
+    assert 'http-equiv="refresh"' in page and "RUNNING:" not in page
+    assert "updates by itself" in page
     await w.needs_user("open ports 80 and 443 in your provider's firewall")
     page = (await c.get("/")).text
     assert "provider&#x27;s firewall" in page and 'http-equiv="refresh"' not in page
     r = await c.post("/retry", data={"csrf": csrf_of(page)}, headers=post_headers())
     assert r.status_code == 303 and hits == [1]
     w.status = lambda: "FAILED: scan: disk read error"
-    assert "disk read error" in (await c.get("/")).text
+    assert "Disk read error" in (await c.get("/")).text
 
 
 async def test_downloads_are_session_only_and_withdrawn() -> None:

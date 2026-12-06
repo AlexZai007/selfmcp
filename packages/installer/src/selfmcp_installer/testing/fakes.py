@@ -31,6 +31,8 @@ class FakeWizard:
     asked: list[Form] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)
     needs: list[str] = field(default_factory=list)
+    problems: list[tuple[str, str, str]] = field(default_factory=list)  # item, reason, fix
+    meters: list[Any] = field(default_factory=list)
     # needs_user returns at once (owner "fixed it") unless this raises it on to the step
     resolve_needs_user: bool = True
 
@@ -53,6 +55,14 @@ class FakeWizard:
 
     def progress(self, line: str) -> None:
         self.lines.append(line)
+
+    def problem(self, *, item: str, reason: str, fix: str) -> None:
+        """``progress.report_problem``: one item did not work, the phase goes on."""
+        self.problems.append((item, reason, fix))
+
+    def show_meter(self, meter: Any) -> None:
+        if meter is not None:
+            self.meters.append(meter)
 
     async def needs_user(self, msg: str) -> None:
         self.needs.append(msg)

@@ -7,7 +7,7 @@ import functools
 from typing import TYPE_CHECKING
 
 from selfmcp_installer.contracts.phase import Phase
-from selfmcp_installer.filter.ocr import ensure_ocr
+from selfmcp_installer.filter.ocr import ensure_ocr, ocr_target
 from selfmcp_installer.filter.phase import FilterPhase
 from selfmcp_installer.upload.runtime import Runtime
 
@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 
 def filter_phase(ctx: FlowContext) -> FilterPhase:
     rt = Runtime.of(ctx)
-    loader = rt.opt("ocr_loader") or functools.partial(ensure_ocr,
-                                                         progress=rt.ctx.home.log)
+    loader = rt.opt("ocr_loader") or functools.partial(
+        ensure_ocr, progress=rt.ctx.home.log, target=ocr_target(rt.selfmcp_dir))
     return FilterPhase(rt.env, rt.selfmcp_dir, reader=rt.reader_factory, ocr_loader=loader)
 
 

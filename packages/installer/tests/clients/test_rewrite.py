@@ -21,7 +21,6 @@ from selfmcp_installer.clients.phase import ClientsPhase
 from selfmcp_installer.clients.rewrite import ClientsContext, complete, rewrite_all
 from selfmcp_installer.clients.rollback import rollback_clients
 from selfmcp_installer.contracts import Answers, step
-from selfmcp_installer.contracts.phase import PhaseFailed
 from selfmcp_installer.contracts.types import CLIENT_IDS
 from selfmcp_installer.migrate.ledger import Ledger
 from selfmcp_installer.migrate.plan import plan_migration
@@ -212,14 +211,17 @@ async def test_without_claude_cli_the_client_must_be_closed(tmp_path):
     assert set(cc["mcpServers"]) == {"self", "local-files", "browser", "blender"}
 
 
-async def test_client_that_stays_open_fails_the_phase(tmp_path):
+async def test_client_that_stays_open_is_a_problem_and_the_others_go_on(tmp_path):
     w = await World("macos", tmp_path, cli=False).prepare()
     w.probe.running_clients.add("claude_code")
     ui = w.wizard(**{"clients.claude_code.close": {"done": True}})  # says closed, is not
     phase = ClientsPhase(lambda s: w.ctx(), home=w.fx.home)
     res = await step(phase, w.state, ui)
-    assert res.phases["clients"].status == "failed"
-    assert "still running" in res.phases["clients"].message
+    assert res.phases["clients"].status == "done"
+    (_item, reason, fix), = [p for p in ui.problems if p[0] == "Claude Code"]
+    assert "still running" in reason and "old MCP entries stay" in fix
+    assert {c.client for c in res.clients} >= {"cursor", "codex"}  # the others went on
+    assert not any(c.client == "claude_code" for c in res.clients)
 
 
 async def test_backups_are_redacted_and_owner_only(world):
@@ -405,9 +407,10 @@ async def test_a_value_changed_after_the_upload_blocks_removal(tmp_path):
     p.write_text(json.dumps(data))
     w.plan = plan_migration(C.entry_findings(w.state.os, w.env), repo_catalog())
     phase = ClientsPhase(lambda s: w.ctx(), home=w.fx.home)
-    res = await step(phase, w.state, w.wizard())
-    assert res.phases["clients"].status == "failed"
-    assert "rerun the upload phase" in res.phases["clients"].message
+    ui = w.wizard()
+    res = await step(phase, w.state, ui)
+    assert res.phases["clients"].status == "done"  # recorded, the install goes on
+    assert any("rerun the upload phase" in r for i, r, _ in ui.problems if i == "Cursor")
     assert "docs-remote" in json.loads(p.read_text())["mcpServers"]
     # the upload run stores the new value as a new vault item, then removal goes ahead
     before = len(w.hub.vault)
@@ -422,9 +425,9 @@ async def test_a_foreign_self_entry_is_never_overwritten(tmp_path):
     data = json.loads(p.read_text())
     data["mcpServers"]["self"] = {"url": "https://elsewhere.example.org/mcp"}
     p.write_text(json.dumps(data))
-    with pytest.raises(PhaseFailed, match="own entry named self"):
-        await rewrite_all(w.state, w.wizard(**{"clients.cursor.replace_self":
-                                               {"next": "stop"}}), w.ctx())
+    ui = w.wizard(**{"clients.cursor.replace_self": {"next": "stop"}})
+    await rewrite_all(w.state, ui, w.ctx())
+    assert any("own entry named self" in r for i, r, _ in ui.problems if i == "Cursor")
     assert json.loads(p.read_text())["mcpServers"]["self"]["url"].startswith(
         "https://elsewhere")
 
@@ -494,3 +497,85 @@ async def test_records_hold_every_config_file_of_a_client(world):
                                        runner=world.runner, probe=world.probe)
     assert {c.client: c.config_paths for c in new.clients} == \
         {c.client: c.config_paths for c in state.clients}
+
+
+# ------------------------------------------------- first real install (2026-12-06)
+
+async def test_cli_sign_in_runs_off_the_loop_and_a_timeout_means_sign_in_later(tmp_path):
+    """`opencode mcp auth self` waits for the browser: it must not freeze the wizard,
+    and if it does not finish the client is "sign in later" and the install goes on."""
+    import asyncio
+    import threading
+    import time
+
+    from selfmcp_installer.clients.system import CommandResult
+
+    w = await World("macos", tmp_path).prepare()
+    w.runner.programs["opencode"] = "/usr/local/bin/opencode"
+    seen: dict[str, object] = {}
+
+    def slow_auth(argv):
+        if argv[1:3] != ("mcp", "auth"):
+            return None
+        seen["thread"] = threading.current_thread() is not threading.main_thread()
+        time.sleep(0.3)  # the browser sign-in that never comes
+        return CommandResult(124, "", "timed out")
+
+    w.runner.hooks.insert(0, slow_auth)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.02)
+            ticks += 1
+
+    t = asyncio.create_task(ticker())
+    ui = w.wizard()
+    state = await rewrite_all(w.state, ui, w.ctx())
+    t.cancel()
+    assert seen["thread"] is True and ticks >= 5  # the loop kept running meanwhile
+    assert not any(f.id == "clients.opencode.login" for f in ui.asked)
+    (item, _, fix), = [p for p in ui.problems if p[0].startswith("OpenCode")]
+    assert "sign in later" in item and "opencode mcp auth self" in fix
+    oc = next(c for c in state.clients if c.client == "opencode")
+    assert oc.self_added and not oc.login_done and not oc.removed
+    assert next(c for c in state.clients if c.client == "cursor").verified
+
+
+async def test_every_old_self_in_claude_code_project_folders_is_removed(tmp_path):
+    """A project-level self with the old address won over the new user-level one and
+    Claude Code got "TLS handshake failed"."""
+    w = await World("macos", tmp_path).prepare()
+    p = w.fx.home / ".claude.json"
+    data = json.loads(p.read_text())
+    projects = data.setdefault("projects", {})
+    projects["/work/old"] = {"mcpServers": {
+        "self": {"type": "http", "url": "https://old.example.org/mcp"},
+        "keep-me": {"command": "npx", "args": ["x"]}}}
+    projects["/work/new"] = {"mcpServers": {"self": {"type": "http", "url": URL}}}
+    p.write_text(json.dumps(data))
+    ui = w.wizard()
+    await rewrite_all(w.state, ui, w.ctx())
+    after = json.loads(p.read_text())
+    assert "self" not in after["projects"]["/work/old"]["mcpServers"]
+    assert "keep-me" in after["projects"]["/work/old"]["mcpServers"]
+    assert after["projects"]["/work/new"]["mcpServers"]["self"]["url"] == URL
+    assert after["mcpServers"]["self"]["url"] == URL
+    assert any("project folder" in line for line in ui.lines)
+    # the backup taken first still holds the old entry byte for byte
+    origs = list((w.selfmcp / "backups").rglob("claude_code-*.orig"))
+    assert origs and any(b"old.example.org" in o.read_bytes() for o in origs)
+    cfs = [cf for cf in C.config_files("macos", w.env) if cf.client == "claude_code"]
+    assert all(not C.stale_project_selfs(cf, URL) for cf in cfs)
+
+
+async def test_an_old_local_self_in_claude_desktop_is_removed(tmp_path):
+    w = await World("macos", tmp_path).prepare()
+    cf = next(cf for cf in C.config_files("macos", w.env) if cf.client == "claude_desktop")
+    data = json.loads(cf.path.read_text())
+    data.setdefault("mcpServers", {})["self"] = {
+        "command": "npx", "args": ["mcp-remote", "https://old.example.org/mcp"]}
+    cf.path.write_text(json.dumps(data))
+    await rewrite_all(w.state, w.wizard(), w.ctx())
+    assert "self" not in json.loads(cf.path.read_text()).get("mcpServers", {})

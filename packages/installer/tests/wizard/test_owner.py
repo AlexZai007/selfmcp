@@ -224,7 +224,23 @@ async def test_passkey_link_error_still_offers_skip() -> None:
     assert s.phases["owner"].status == "done" and s.owner.totp
     form = next(f for f in wiz.asked if f.id == "owner.passkeys")
     assert form.intro and "could not give a passkey link" in form.intro
-    assert "not available" in str(form.field("laptop_link").default)
+    # honest when there is no link (the server answered 409): no dead links shown,
+    # "Continue without a passkey" is preselected and "I added" cannot be picked
+    assert "cannot add passkeys right now" in form.intro
+    assert not any(f.name.endswith("_link") for f in form.fields)
+    nxt = form.field("next")
+    assert nxt.default == "skip"
+    assert next(c for c in nxt.choices if c.value == "done").disabled
+
+
+async def test_passkey_screen_never_preselects_i_added_my_passkeys() -> None:
+    from selfmcp_installer.wizard.owner import passkey_form
+
+    form = passkey_form("https://hub.example.test/setup/passkey?device=laptop",
+                        "https://hub.example.test/setup/passkey?device=phone", 0)
+    nxt = form.field("next")
+    assert nxt.default is None and not any(c.disabled for c in nxt.choices)
+    assert form.field("laptop_link").default.startswith("https://")
 
 
 async def test_passkeys_never_added_and_never_skipped_is_needs_user() -> None:
