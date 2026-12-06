@@ -46,7 +46,10 @@ for c in app vaultd updater backup runner-python runner-node egress-proxy cloud 
   case "$c" in vaultd) f=packages/vaultd/Dockerfile ;; *) f="deploy/images/$c.Dockerfile" ;; esac
   [ -f "$SRC/$f" ] || { echo "skip $c (no $f in $TAG)"; continue; }
   say "image $c"
-  docker buildx build --builder selfmcp-release --platform "$PLATFORMS" --provenance=false \
+  extra=()
+  # runner-node is built FROM runner-python: use the one just pushed for this tag
+  [ "$c" = runner-node ] && extra=(--build-arg "RUNNER_PYTHON_IMAGE=$(cat "$WORK/digests/runner-python")")
+  docker buildx build ${extra[@]+"${extra[@]}"} --builder selfmcp-release --platform "$PLATFORMS" --provenance=false \
     --label "org.opencontainers.image.source=https://github.com/$REPO" \
     --label "org.opencontainers.image.version=$VERSION" \
     --label "org.opencontainers.image.licenses=AGPL-3.0-only" \

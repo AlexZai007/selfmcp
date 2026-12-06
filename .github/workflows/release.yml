@@ -108,6 +108,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # runner-node is built FROM runner-python (a parallel leg of this matrix): wait for it
+      - name: Base image for runner-node
+        id: base
+        if: matrix.component == 'runner-node'
+        env:
+          IMG: ghcr.io/${{ needs.prepare.outputs.owner }}/selfmcp-runner-python:${{ env.TAG }}
+        run: |
+          for i in $(seq 1 90); do
+            if docker manifest inspect "$IMG" >/dev/null 2>&1; then
+              echo "arg=RUNNER_PYTHON_IMAGE=$IMG" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            sleep 20
+          done
+          echo "runner-python:$TAG did not appear in 30 minutes"; exit 1
       - if: steps.df.outputs.file != ''
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -117,6 +131,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
+          build-args: ${{ steps.base.outputs.arg }}
           cache-from: type=gha,scope=release-${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=release-${{ matrix.component }}
           labels: |
