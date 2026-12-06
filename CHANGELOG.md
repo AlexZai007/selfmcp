@@ -7,6 +7,31 @@ channel only; `vX.Y.Z` goes to `stable` and `alpha`.
 
 ## Unreleased
 
+## v0.1.0-beta.2
+
+Fixes from the first real install from zero, plus:
+
+- The installer finishes no matter what: one file, secret, MCP or AI app that fails is
+  recorded and listed at the end with what to do; only a lost server pauses, with Retry
+  and Skip. The window never freezes: long work and client sign-ins run in the
+  background. `selfmcp-install resume --retry-problems` retries what did not work.
+- A stepper ("Step 6 of 9: Upload your notes") and a live progress bar for uploads and
+  vault saves: files and MB done, current file, failures, time left.
+- Review screens show full details: a folder tree with a checkbox per folder and file,
+  every item going to the vault (values never shown) with Vault / Keep / Skip, every MCP
+  with what it does and where it runs.
+- New default for CLAUDE.md / AGENTS.md: "Make SelfMCP your AI's memory" (backed up,
+  undone by rollback). Sign-in from each AI app is explained and needs an explicit
+  "I signed in" or "Skip for now". A new final screen with your link, numbers and
+  prompts to try.
+- Old `self` entries in Claude Code project folders and Claude Desktop are cleaned up.
+- Server: passkeys (Touch ID / Windows Hello) can be added during setup; a new recovery
+  phrase can be issued; a redesigned sign-in page for AI apps; one bad note file gets a
+  clear 4xx instead of HTTP 500; long note names and Windows-forbidden characters work.
+- Panel: Skills is a real manager (edit, on/off, history, trash, import/export); note
+  links by name (`[[Note]]`) open the note in its folder.
+
+
 - `selfmcp-install` in a terminal now asks where to install: a server over SSH (address,
   user, port, then the SSH password typed hidden or a key from `~/.ssh`), this machine
   as the server, or only this computer; then an optional domain, a summary and a
