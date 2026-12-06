@@ -7,7 +7,11 @@ time. Never touches another bed or stack; the bed is recreated at the start of a
 Release images: r1 = the app image under test, r2 = the same with one more label (a good
 update with a new digest), r3 = r2 whose ``selfmcp serve`` exits (a bad update), r5 = r2
 with a migration that creates a table, waits, then fails (Postgres rolls it back), r6 = r3
-with a migration that succeeds (the rollback runs the old code on a newer schema).
+with a migration that succeeds (the rollback runs the old code on a newer schema), r7 = a
+bad release and r8 = a good one for the two-stack rollout (ADR 0106).
+
+The feed is the published kind: a scratch image per channel in the bed's registry
+(``oci://127.0.0.1:5000/selfmcp-feed``), pulled by the updater with the host's Docker.
 """
 
 from __future__ import annotations
@@ -52,7 +56,9 @@ VARIANTS = {"r2": "LABEL org.selfmcp.e2e=r2\n",
                   "'    raise SystemExit(\"e2e: this release is broken\")' "
                   "> /opt/venv/lib/python3.12/site-packages/sitecustomize.py\n"
                   "USER selfmcp\n"}
-HEAD = "0010_m6_ops_history"  # the head of the image under test
+HEAD = sorted(p.stem for p in (ROOT / "packages" / "core" / "src" / "selfmcp_core" / "db" /
+                                "migrations" / "versions").glob("[0-9]*_*.py"))[-1]
+FEED_REPO = f"{REGISTRY}/selfmcp-feed"  # the oci:// feed, as ghcr.io/<owner>/selfmcp-feed
 VERSIONS = "/opt/venv/lib/python3.12/site-packages/selfmcp_core/db/migrations/versions"
 MIGRATION = """# e2e migration, never in the repo: {what}
 import time
@@ -89,13 +95,18 @@ def _migration_layer(rev: str, table: str, *, fail: bool) -> str:
 
 
 VARIANTS["r5"] = "LABEL org.selfmcp.e2e=r5\n" + _migration_layer(
-    "0011_e2e_broken", "e2e_probe_broken", fail=True)
+    "9999_e2e_broken", "e2e_probe_broken", fail=True)
 VARIANTS["r6"] = VARIANTS["r3"].replace("=r3", "=r6") + _migration_layer(
-    "0011_e2e_added", "e2e_probe_added", fail=False)
+    "9998_e2e_added", "e2e_probe_added", fail=False)
+VARIANTS["r7"] = VARIANTS["r6"].replace("=r6", "=r7")  # broken, knows r6's migration
+VARIANTS["r8"] = "LABEL org.selfmcp.e2e=r8\n" + _migration_layer(
+    "9998_e2e_added", "e2e_probe_added", fail=False)
 FEED_OVERLAY = f"""services:
   updater:
     volumes:
       - {FEED}:/feed:ro
+    environment:
+      SELFMCP_UPDATER_TICK_S: "5"
 """
 
 
@@ -231,7 +242,9 @@ class Releases:
 
 
 def publish(rel: Path, sig: Path, *, tamper: bool = False) -> None:
-    """Make ``rel`` the current release on the stable channel of the bed's file feed."""
+    """Make ``rel`` the current release on the stable channel: the feed image
+    ``<registry>/selfmcp-feed:stable`` (built on the bed, pushed, the local tag dropped so
+    the updater really pulls it)."""
     if tamper:
         doc = json.loads(rel.read_bytes())
         doc["changelog"] = "tampered after signing"
@@ -240,6 +253,16 @@ def publish(rel: Path, sig: Path, *, tamper: bool = False) -> None:
         rel = t
     put(rel, f"{FEED}/stable/release.json")
     put(sig, f"{FEED}/stable/release.json.minisig")
+    df = STATE / "feed.Dockerfile"
+    df.write_text("FROM scratch\nCOPY release.json release.json.minisig /\n")
+    put(df, f"{FEED}/stable/Dockerfile")
+    # a fresh context folder each time: BuildKit reuses files of an earlier context with
+    # the same size and mtime (docker cp keeps the host mtime), which served a stale feed
+    ctx = f"/root/feed-build-{secrets.token_hex(4)}"
+    bed_sh(f"rm -rf /root/feed-build-* && cp -r {FEED}/stable {ctx} && touch {ctx}/*")
+    bed_sh(f"docker build -q -t {FEED_REPO}:stable {ctx} >/dev/null && "
+           f"docker push -q {FEED_REPO}:stable >/dev/null && "
+           f"docker image rm {FEED_REPO}:stable >/dev/null", timeout=300)
 
 
 # ------------------------------------------------------------------ updater
@@ -253,16 +276,27 @@ def add_updater(key_pub: Path) -> None:
     feed.write_text(FEED_OVERLAY)
     put(feed, f"{STACK}/compose.e2e-feed.yaml")
     put(key_pub, f"{FEED}/key.pub")
-    owner = bed_sh("stat -c '%u:%g %a' .env").split()
-    lines = bed_sh("cat .env").splitlines()
     token = secrets.token_urlsafe(32)  # made here, written to the bed's 0600 .env only
-    out = []
-    for ln in lines:
-        if ln.startswith("COMPOSE_FILE="):
-            ln += ":compose.updater.yaml:compose.e2e-feed.yaml"
+    set_env({"SELFMCP_UPDATER_IMAGE": UPDATER_IMAGE,
+             "SELFMCP_UPDATER_FEED": f"oci://{FEED_REPO}",
+             "SELFMCP_UPDATER_TOKEN": token},
+            compose_file_add=":compose.updater.yaml:compose.e2e-feed.yaml")
+    compose("up -d --wait updater app", timeout=900)
+
+
+def set_env(values: dict[str, str], *, stack: str = STACK, compose_file_add: str = "") -> None:
+    """Set lines in a stack's .env (kept 0600 and its owner); values never reach argv."""
+    owner = bed_sh(f"stat -c '%u:%g %a' {stack}/.env").split()
+    out, seen = [], set()
+    for ln in bed_sh(f"cat {stack}/.env").splitlines():
+        key = ln.split("=", 1)[0]
+        if key == "COMPOSE_FILE" and compose_file_add:
+            ln += compose_file_add
+        if key in values:
+            ln = f"{key}={values[key]}"
+            seen.add(key)
         out.append(ln)
-    out += [f"SELFMCP_UPDATER_IMAGE={UPDATER_IMAGE}", "SELFMCP_UPDATER_FEED=file:///feed",
-            f"SELFMCP_UPDATER_TOKEN={token}"]
+    out += [f"{k}={v}" for k, v in values.items() if k not in seen]
     tmp = STATE / "env.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -270,11 +304,70 @@ def add_updater(key_pub: Path) -> None:
     finally:
         os.close(fd)
     try:
-        run(["docker", "cp", str(tmp), f"{bed_container()}:{STACK}/.env"])
+        run(["docker", "cp", str(tmp), f"{bed_container()}:{stack}/.env"])
     finally:
         tmp.unlink()
-    bed_sh(f"chown {owner[0]} .env && chmod {owner[1]} .env")
-    compose("up -d --wait updater app", timeout=900)
+    bed_sh(f"chown {owner[0]} {stack}/.env && chmod {owner[1]} {stack}/.env")
+
+
+def updater_clock_near_window_end(minutes_left: int = 2) -> None:
+    """Restart the updater with a UTC offset that makes its local time ``05:00 - N min``:
+    the 03:00-05:00 apply window is open and closes in N minutes, so the time the
+    daemon picks for a release comes within N minutes (the real schedule, not shortened)."""
+    now = datetime.now(UTC)
+    target = 5 * 60 - minutes_left
+    offset = (target - (now.hour * 60 + now.minute)) % (24 * 60)
+    set_env({"SELFMCP_UPDATER_UTC_OFFSET_MIN": str(offset)})
+    compose("up -d --wait updater", timeout=300)
+
+
+AGE_CHECK = ("import sys;from dataclasses import replace;from datetime import timedelta;"
+             "from selfmcp_core.contracts.updater import utcnow;"
+             "from selfmcp_updater.store import FileUpdaterStore;"
+             "s=FileUpdaterStore('/var/lib/selfmcp-updater');"
+             "l=s.lock(wait=True);l.__enter__();st=s.load();"
+             "s.save(replace(st,last_check_at=utcnow()-timedelta(hours=25)));print('aged')")
+
+
+def a_day_passes() -> None:
+    """The last daily check becomes 25 h old, as after a day: the next tick checks."""
+    assert "aged" in compose(f"exec -T updater python -c {json.dumps(AGE_CHECK)}")
+
+
+STACK_B = "/opt/selfmcp-b"  # a second stack on the same host, as a cloud host runs many
+
+
+def add_stack_b(rel: Path, sig: Path) -> None:
+    """A copy of the stack under another project (own database, loopback port, updater,
+    no Caddy or connectors), on the images the first stack runs, its updater initialised
+    with that release. Both updaters share the host's selfmcp-host-updates volume."""
+    bed_sh(f"rm -rf {STACK_B} && cp -a {STACK} {STACK_B} && rm -f {STACK_B}/install-state.json")
+    set_env({"COMPOSE_PROFILES": "", "COMPOSE_PROJECT_NAME": "selfmcpb",
+             "SELFMCP_LOCAL_PORT": "8001", "SELFMCP_STACK_DIR": STACK_B,
+             "SELFMCP_CONNECTORS_ORCHESTRATOR_URL": "",
+             "SELFMCP_UPDATER_TOKEN": secrets.token_urlsafe(32)}, stack=STACK_B)
+    bed_sh(f"cd {STACK_B} && docker compose up -d --wait", timeout=900)
+    put(rel, f"{FEED}/init-b/release.json")
+    put(sig, f"{FEED}/init-b/release.json.minisig")
+    st = updater_b("init --release /feed/init-b/release.json --signature "
+                   "/feed/init-b/release.json.minisig --key /feed/key.pub")
+    assert st.get("installed"), st
+
+
+def updater_b(args: str) -> dict[str, Any]:
+    out = bed_sh(f"cd {STACK_B} && docker compose exec -T updater selfmcp-updater {args} "
+                 "2>/dev/null", check=False, timeout=1800)
+    return dict(json_out(out))
+
+
+def stack_b_image(service: str) -> str:
+    cid = bed_sh(f"cd {STACK_B} && docker compose ps -q {service}").strip()
+    return bed_sh(f"docker inspect -f '{{{{.Config.Image}}}}' {cid}").strip()
+
+
+def stack_b_healthy() -> bool:
+    return "ok" in bed_sh("wget -q -O- http://127.0.0.1:8001/healthz 2>/dev/null || "
+                          "curl -fs http://127.0.0.1:8001/healthz || true")
 
 
 def updater_phase() -> str:

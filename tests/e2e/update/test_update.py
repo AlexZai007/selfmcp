@@ -13,7 +13,10 @@ come by digest from a registry on the bed's loopback. Then:
 4. a release whose migration fails (r5) rolls back without a database restore: an OAuth
    refresh rotated while the migration ran still works afterwards (no lost writes);
 5. a release whose migration succeeds but whose app is broken (r6) rolls back onto the
-   newer schema: the old version's migrate one-shot leaves it as is and the old app runs.
+   newer schema: the old version's migrate one-shot leaves it as is and the old app runs;
+6. two stacks on one host (ADR 0106), each with its own updater: while one is in
+   maintenance the other waits; a release that fails on the first (r7) is refused by the
+   second without trying it; a good one (r8) rolls through both, one after the other.
 """
 
 from __future__ import annotations
@@ -84,8 +87,8 @@ def stand(u: Any) -> dict[str, Any]:
     assert res.unavailable == [], res.to_json()
 
     refs = u.build_variants()
-    u.load_into_bed([refs["r2"], refs["r3"], refs["r5"], refs["r6"], u.UPDATER_IMAGE,
-                     u.REGISTRY_IMAGE])
+    u.load_into_bed([refs["r2"], refs["r3"], refs["r5"], refs["r6"], refs["r7"], refs["r8"],
+                     u.UPDATER_IMAGE, u.REGISTRY_IMAGE])
     digests = u.push_to_bed_registry({**refs, "updater": u.UPDATER_IMAGE})
     rel = u.Releases()
 
@@ -101,9 +104,13 @@ def stand(u: Any) -> dict[str, Any]:
                               published_at=datetime.now(UTC) - timedelta(days=40),
                               valid_days=30),
             "r5": rel.make("r5", version="0.6.5", seq=5, images=images("r5"),
-                           migration_head="0011_e2e_broken"),
+                           migration_head="9999_e2e_broken"),
             "r6": rel.make("r6", version="0.6.6", seq=6, images=images("r6"),
-                           migration_head="0011_e2e_added")}
+                           migration_head="9998_e2e_added"),
+            "r7": rel.make("r7", version="0.6.7", seq=7, images=images("r7"),
+                           migration_head="9998_e2e_added"),
+            "r8": rel.make("r8", version="0.6.8", seq=8, images=images("r8"),
+                           migration_head="9998_e2e_added")}
     u.add_updater(rel.pub)
     u.put(made["r1"][0], f"{u.FEED}/init/release.json")
     u.put(made["r1"][1], f"{u.FEED}/init/release.json.minisig")
@@ -144,11 +151,23 @@ def maintenance_off(u: Any) -> bool:
     return v == "" or '"on": false' in v
 
 
-def test_good_update_applies(u: Any, stand: dict[str, Any]) -> None:
+def test_good_update_applies_on_schedule(u: Any, stand: dict[str, Any]) -> None:
+    """Nobody runs a command: the daemon's own tick does the daily check, plans the
+    release in the night window, waits for it and applies it."""
     assert wait_for(lambda: client_works(u, stand["token"]), 120)
     u.publish(*stand["made"]["r2"])
-    out = u.updater("apply-now")
-    assert out["outcome"] == "done", out
+    u.updater_clock_near_window_end(2)
+    u.a_day_passes()
+    seen: dict[str, Any] = {}
+
+    def installed() -> bool:
+        st = u.updater("status")
+        if st.get("pending"):
+            seen["pending"] = st["pending"]
+        return st["installed"]["seq"] == 2 and st.get("run") is None
+
+    wait_for(installed, 600, every=2.0)
+    assert seen.get("pending", {}).get("reason") == "window", seen  # it waited for it
     assert u.service_image("app") == stand["digests"]["r2"]
     assert u.service_image("orchestrator") == stand["digests"]["r2"]
     assert u.service_image("updater") == u.UPDATER_IMAGE  # never redeploys itself
@@ -216,7 +235,7 @@ def test_failed_migration_keeps_writes_made_during_maintenance(u: Any,
     assert st["history"][0]["failed_phase"] == "migrate", st["history"][0]
     assert "restore_db" not in [p for p, _ in st["history"][0]["steps"]]
     assert 5 not in st["bad_seqs"] and st["installed"]["seq"] == 2, st
-    assert u.psql("SELECT version_num FROM alembic_version") == "0010_m6_ops_history"
+    assert u.psql("SELECT version_num FROM alembic_version") == u.HEAD
     assert u.psql("SELECT to_regclass('e2e_probe_broken')") == ""  # rolled back by Postgres
     assert maintenance_off(u)
     # the refresh token rotated during maintenance is the live one: the client stays in
@@ -233,8 +252,62 @@ def test_rollback_onto_a_newer_schema(u: Any, stand: dict[str, Any]) -> None:
     assert 6 in st["bad_seqs"] and st["installed"]["seq"] == 2, st
     assert u.service_image("app") == stand["digests"]["r2"]
     # expand-only: the new table stays, the old code runs on it
-    assert u.psql("SELECT version_num FROM alembic_version") == "0011_e2e_added"
+    assert u.psql("SELECT version_num FROM alembic_version") == "9998_e2e_added"
     assert u.psql("SELECT to_regclass('e2e_probe_added')") == "e2e_probe_added"
     assert maintenance_off(u)
     assert wait_for(lambda: burst_running(u), 120)
+    assert client_works(u, stand["token"])
+
+
+def _while_a_updates(u: Any, then: Callable[[], Any]) -> tuple[dict[str, Any], Any]:
+    """Start "update now" on stack A, call ``then`` while A is in maintenance."""
+    import threading
+
+    result: dict[str, Any] = {}
+    t = threading.Thread(target=lambda: result.update(u.updater("apply-now")))
+    t.start()
+    wait_for(lambda: u.updater_phase() not in ("", "maintenance"), 300, every=0.5)
+    during = then()
+    t.join(1800)
+    return result, during
+
+
+def _b_apply_now(u: Any) -> dict[str, Any]:
+    """B's CLI, retried while B's own daemon holds its lock (it may be checking too)."""
+    def go() -> dict[str, Any] | None:
+        out = u.updater_b("apply-now")
+        return None if out.get("error") == "busy" else out
+    return dict(wait_for(go, 900, every=3.0))
+
+
+def test_two_stacks_roll_one_at_a_time_and_a_bad_release_stops_at_the_first(
+        u: Any, stand: dict[str, Any]) -> None:
+    made, digests = stand["made"], stand["digests"]
+    u.add_stack_b(*made["r2"])
+    assert wait_for(u.stack_b_healthy, 300)
+    assert u.stack_b_image("app") == digests["r2"]
+
+    # a bad release: A is the canary, B never enters maintenance for it
+    u.publish(*made["r7"])
+    a_out, b_during = _while_a_updates(u, lambda: _b_apply_now(u))
+    assert b_during["outcome"] == "waiting" and "another stack" in b_during["message"], \
+        b_during
+    assert a_out.get("outcome") == "rolled_back", a_out
+    b_out = _b_apply_now(u)
+    assert b_out["outcome"] == "rejected" and "marked_bad" in b_out["message"], b_out
+    b_st = u.updater_b("status")
+    assert b_st["installed"]["seq"] == 2 and not any(
+        h["to_seq"] == 7 for h in b_st.get("history", [])), b_st
+    assert u.stack_b_image("app") == digests["r2"] and u.stack_b_healthy()
+
+    # a good release rolls through both, one after the other
+    u.publish(*made["r8"])
+    a_out, b_during = _while_a_updates(u, lambda: _b_apply_now(u))
+    assert a_out.get("outcome") == "done", a_out
+    assert b_during["outcome"] == "waiting", b_during
+    assert u.service_image("app") == digests["r8"]
+    b_out = _b_apply_now(u)  # or B's own tick already applied it
+    assert b_out["outcome"] in ("done", "up_to_date"), b_out
+    assert u.updater_b("status")["installed"]["seq"] == 8
+    assert u.stack_b_image("app") == digests["r8"] and wait_for(u.stack_b_healthy, 120)
     assert client_works(u, stand["token"])
