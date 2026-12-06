@@ -200,7 +200,7 @@ class RealServerWorld:
         }
         later = {}
         for c in CLIENTS:
-            answers[f"clients.{c}.login"] = {"done": True}
+            answers[f"clients.{c}.login"] = {"signin": "signed_in"}
             later[f"clients.{c}.verify"] = self._verify
             answers[f"clients.{c}.retry"] = {"next": "skip"}
         return _Wizard(answers, later)

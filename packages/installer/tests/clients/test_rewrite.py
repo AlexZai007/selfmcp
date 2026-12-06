@@ -98,7 +98,7 @@ class World:
     def wizard(self, **extra):
         answers = {}
         for c in CLIENT_IDS:
-            answers[f"clients.{c}.login"] = {"done": True}
+            answers[f"clients.{c}.login"] = {"signin": "signed_in"}
             answers[f"clients.{c}.verify"] = self._verify
             answers[f"clients.{c}.retry"] = {"next": "skip"}
             answers[f"clients.{c}.close"] = self._close

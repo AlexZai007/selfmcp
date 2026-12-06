@@ -131,6 +131,7 @@ class WebWizard:
     def show_summary(self, lines: list[str]) -> None:
         """What the done page shows (``summary.summary_lines``: names and counts)."""
         self._summary = list(lines)
+        self._finale = getattr(lines, "finale", None)  # summary.SummaryLines: last screen
 
     async def finish(self, *, grace: float = 0.0) -> None:
         self._done = True
@@ -268,7 +269,8 @@ class WebWizard:
         csrf = self._sessions[got]
         log = render_log(list(self._lines)[-12:])
         if self._done or self._summary:
-            return self._html("Ready", render_done(self._summary) + log)
+            fin = getattr(self, "_finale", None)
+            return self._html("Ready", render_done(self._summary, fin) + log)
         p = self._pending
         if p is not None and not p.future.done():
             return self._html(p.form.title, render_form(p.form, csrf=csrf, error=p.error)

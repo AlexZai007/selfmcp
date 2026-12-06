@@ -562,6 +562,16 @@ def rollback_clients(
         _say("FAILED: clients: the installer is changing the AI apps right now; wait until "
              "it stops, then run rollback-clients")
         return
+    try:
+        _rollback_apps(h, state, backup)
+    finally:  # CLAUDE.md / AGENTS.md rewritten by "Make SelfMCP your AI's memory"
+        from selfmcp_installer.clients.instructions import restore_all
+
+        for line in restore_all(h.root):
+            typer.echo(line)
+
+
+def _rollback_apps(h: SelfmcpHome, state: InstallState | None, backup: str | None) -> None:
     fn = _optional("selfmcp_installer.clients.rollback", "cli_rollback")
     if fn is not None:  # WS-Migrate's own entry point, when it provides one
         restored: Sequence[str] = fn(h.root, backup=backup)

@@ -7,8 +7,11 @@ import pytest
 
 from selfmcp_installer.contracts import Answers
 from selfmcp_installer.filter import PLAN_FILE, FilterPhase, FilterPlan, review_form
+from selfmcp_installer.filter.phase import MASK, MAX_ROWS, ReviewRows
 from selfmcp_installer.scan import HostReader
+from selfmcp_installer.scan.options import load_options
 from selfmcp_installer.testing import FakeWizard, materialize, new_state
+from selfmcp_installer.wizard import render
 
 pytestmark = [pytest.mark.m5, pytest.mark.fixtures]
 
@@ -38,36 +41,82 @@ def test_defaults_when_the_wizard_sends_no_choice(tmp_path, os_name):
     assert phase.check(new)
 
 
+def _files(form):
+    """Row name -> the file heading above it."""
+    out, head = {}, None
+    for f in form.fields:
+        if f.view == "file":
+            head = f.label
+        elif f.view == "pick":
+            out[f.name] = head
+    return out
+
+
 def test_owner_choice_is_exact(tmp_path):
-    """"Let me choose": files, not hits; untick one file, tick the random strings."""
+    """Every item has its own row: vault one kept string, keep one confirmed hit, skip a
+    whole file. A check screen says the result; the plan and the scan choices follow."""
     fx = materialize("macos", tmp_path / "fx")
     phase = _phase(fx, tmp_path)
-    keep = {}
+    seen = {}
 
     def answer(form):
-        field = form.field("move")
-        ro = [c.value for c in field.choices if c.value.startswith("r")]
-        picked = tuple(v for v in field.default if v != field.default[0]) + tuple(ro)
-        keep["dropped"], keep["ro"] = field.default[0], ro
-        return Answers(form.id, {"move": picked})
+        rows = [f for f in form.fields if f.view == "pick"]
+        assert rows and all(f.group and f.group.startswith("Show details") for f in rows)
+        texts = [r for r in rows if r.name.startswith("d")]
+        vault = [r for r in texts if r.default == "vault"]
+        kept = [r for r in texts if r.default == "keep"]
+        file_of = _files(form)
+        files: dict[str, list[str]] = {}
+        for r in vault:
+            files.setdefault(file_of[r.name], []).append(r.name)
+        skip_file = next(f for f, names in files.items() if len(names) == 1)
+        keep_one = next(r for r in vault if file_of[r.name] != skip_file)
+        seen.update(kept=kept[0].name, keep=keep_one.name, rel=skip_file)
+        return Answers(form.id, {kept[0].name: "vault", keep_one.name: "keep",
+                                 files[skip_file][0]: "skip"})
 
-    ui = FakeWizard(answers={"filter.review": {"mode": "choose"},
-                             "filter.review.files": answer})
+    ui = FakeWizard(answers={"filter.review": answer, "filter.check": {"next": "ok"}})
     new = asyncio.run(phase.run(new_state(), ui))
     plan = phase.last
     moved = {h.id for h in plan.hits() if h.move}
-    n = int(keep["dropped"][1:])
-    assert not {h.id for h in plan.files[n].hits} & moved
-    assert keep["ro"] and all(
-        h.id in moved for h in plan.hits() if h.detection.report_only)
-    assert new.filter is not None and new.filter.report_only == 1
+    assert seen["kept"] in moved and seen["keep"] not in moved
+    assert seen["rel"] not in {f.rel for f in plan.files}
+    assert seen["rel"] in load_options(tmp_path / "selfmcp").skip
+    check = ui.asked[1]
+    assert check.id == "filter.check" and "1 file stays only on this computer" in check.intro
+    assert f"{len(moved) + sum(i.move for i in plan.images)} items move" in check.intro
+    assert new.filter is not None and new.filter.confirmed == len(moved) + 1
+    assert {r.name for r in ReviewRows.of(plan).rows} <= {f.name for f in ui.asked[0].fields}
+
+
+def test_change_goes_back_with_the_choices_kept(tmp_path):
+    fx = materialize("macos", tmp_path / "fx")
+    phase = _phase(fx, tmp_path)
+    picks = []
+
+    def answer(form):
+        row = next(f for f in form.fields if f.view == "pick" and f.name.startswith("d"))
+        picks.append(row.default)
+        return Answers(form.id, {row.name: "keep"})
+
+    ui = FakeWizard(answers={"filter.review": [answer, answer],
+                             "filter.check": [{"next": "change"}, {"next": "ok"}]})
+    asyncio.run(phase.run(new_state(), ui))
+    assert picks == ["vault", "keep"]  # the second screen starts at the owner's choice
+
+
+def test_untouched_review_has_no_check_screen(tmp_path):
+    fx = materialize("macos", tmp_path / "fx")
+    phase = _phase(fx, tmp_path)
+    ui = FakeWizard(answers={"filter.review": lambda form: Answers(form.id, {
+        f.name: f.default for f in form.fields if f.view == "pick"})})
+    asyncio.run(phase.run(new_state(), ui))
+    assert [f.id for f in ui.asked] == ["filter.review"]
 
 
 def test_review_is_short_on_a_noisy_home(tmp_path):
-    """Thousands of random-looking strings collapse to one screen of counts and at most
-    TOP_RANDOM + 1 lines when choosing (ADR 0103)."""
-    from selfmcp_installer.filter.phase import TOP_RANDOM, files_form
-
+    """Thousands of random-looking strings: the top stays a few lines of counts; the
+    details list them one line per file above MAX_ROWS (ADR 0103)."""
     fx = materialize("macos", tmp_path / "fx", images=False)
     notes = fx.path(fx.expected["vaults"][0]["path"])
     for i in range(60):
@@ -77,13 +126,23 @@ def test_review_is_short_on_a_noisy_home(tmp_path):
     phase = _phase(fx, tmp_path)
     asyncio.run(phase.run(new_state(), FakeWizard(answers={"filter.review": {}})))
     plan = phase.last
-    assert sum(h.detection.report_only for h in plan.hits()) > 1000
+    assert sum(h.detection.report_only for h in plan.hits()) > MAX_ROWS
     form = review_form(plan)
-    assert len(form.fields) == 1 and "random-looking strings in 6" in form.intro
-    random_lines = [c for c in files_form(plan).field("move").choices
-                    if c.value.startswith("r")]
-    assert len(random_lines) == TOP_RANDOM + 1 and random_lines[-1].value == "r_rest"
+    assert len(form.intro.splitlines()) <= 5 and "random-looking strings in 6" in form.intro
+    kept = [f for f in form.fields if f.name.startswith("g")]
+    assert 60 <= len(kept) <= 70 and "one line per file" in (kept[0].group or "")
     assert all(not h.move for h in plan.hits() if h.detection.report_only)
+
+
+def test_values_are_masked_in_the_page(tmp_path):
+    fx = materialize("macos", tmp_path / "fx")
+    phase = _phase(fx, tmp_path)
+    ui = FakeWizard(answers={"filter.review": {}})
+    asyncio.run(phase.run(new_state(), ui))
+    html = render.render_form(ui.asked[0], csrf="x")
+    for v in fx.values.values():
+        assert v not in html
+    assert MASK in html and "line 3<" in html and "<details" in html
 
 
 def test_no_form_when_nothing_found(tmp_path):

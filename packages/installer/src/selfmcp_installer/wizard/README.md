@@ -10,6 +10,8 @@ Interface:
 - `render.py`: forms to HTML in the panel style (ADR 0099), no script: `Form.layout="rows"`
   = one row and a segmented control per choice; `FormField.show_when` hides a field via
   CSS `:has()` until that choice is picked; `render_done` = the last screen.
+- `views.py` (ADR 0108): `FormField.view` / `group` (tree, status, bars, preview, pick,
+  file; folded "Show details") and the last screen (`Finale`: link, numbers, prompts).
 - `OwnerPhase`: password (simple/advanced) + vault, recovery phrase shown once and 3 words
   re-typed, passkeys (links to the server's origin; Local: its `localhost` alias), TOTP,
   statistics disclosure (`statistics.py`, default on), backup target or the "no backups"

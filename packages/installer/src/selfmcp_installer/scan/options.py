@@ -21,6 +21,7 @@ from typing import Literal
 
 CHOICES_FILE = "scan-choices.json"
 MEMORY_OFF = "claude_memory_off"
+OWNER_SKIP = "owner_skipped"
 CloudChoice = Literal["skip", "download"]
 
 
@@ -28,6 +29,14 @@ CloudChoice = Literal["skip", "download"]
 class ScanOptions:
     include_memory: bool = False
     cloud: CloudChoice = "skip"
+    skip: tuple[str, ...] = ()
+
+    def skipped(self, rel: str) -> bool:
+        """``rel`` is at or under a path the owner chose to leave here (case-insensitive,
+        like the file systems the scan reads)."""
+        k = rel.lower()
+        return any(k == s.lower() or k.startswith(s.lower().rstrip("/") + "/")
+                   for s in self.skip)
 
 
 def load_options(selfmcp_dir: Path) -> ScanOptions | None:
@@ -39,11 +48,16 @@ def load_options(selfmcp_dir: Path) -> ScanOptions | None:
     if not isinstance(data, dict):
         return None
     cloud = data.get("cloud") if data.get("cloud") in ("skip", "download") else "skip"
+    raw = data.get("skip")
+    skip = tuple(sorted({str(x) for x in raw if isinstance(x, str) and x.strip("/")})) \
+        if isinstance(raw, list) else ()
     return ScanOptions(include_memory=data.get("include_memory") is True,
-                       cloud=cloud)  # type: ignore[arg-type]
+                       cloud=cloud, skip=skip)  # type: ignore[arg-type]
 
 
 def save_options(selfmcp_dir: Path, opts: ScanOptions) -> None:
     from selfmcp_installer.scan.phase import write_own_file
 
-    write_own_file(selfmcp_dir / CHOICES_FILE, json.dumps(asdict(opts), indent=1) + "\n")
+    data = asdict(opts)
+    data["skip"] = sorted(set(opts.skip))
+    write_own_file(selfmcp_dir / CHOICES_FILE, json.dumps(data, indent=1) + "\n")

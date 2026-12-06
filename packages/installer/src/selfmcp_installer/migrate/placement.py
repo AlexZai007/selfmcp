@@ -27,6 +27,7 @@ from selfmcp_core.connectors.secretscan import is_secret, secret_value_reason, s
 from selfmcp_core.contracts.types import Placement
 from selfmcp_installer.contracts.findings import Finding
 from selfmcp_installer.contracts.ui import Answers, Choice, Form, FormField
+from selfmcp_installer.migrate.describe import describe
 from selfmcp_installer.migrate.plan import MigrationItem, MigrationPlan, fact_name, item_key
 from selfmcp_installer.migrate.unwrap import unwrap_cmd
 
@@ -84,23 +85,35 @@ def placement_form(plan: MigrationPlan, skip: Collection[str] = ()) -> Form | No
     if not items:
         return None
     fields = []
+    on_server = 0
     for i, it in enumerate(items):
         why = _reason(it)
-        stuck = f"Cannot run on a server: {why}" if why else "Cannot run on a server"
+        what = describe(it.name, it.inference)
+        where = MOVE if it.default_placement == "server" else KEEP
+        if it.movable:
+            because = (f"Suggested: {where.lower()}. Because {why}." if why
+                       else f"Suggested: {where.lower()}.")
+        else:
+            because = ("Suggested: this computer. It cannot run on a server"
+                       + (f": {why}." if why else "."))
+        on_server += it.default_placement == "server" and it.movable
+        stuck = f"cannot run on a server: {why}" if why else "cannot run on a server"
         fields.append(FormField(
             name=f"e{i}", kind="choice", required=False, default=it.default_placement,
+            view="pick",
             label=f"{it.name[:120]} ({CLIENT_NAMES.get(it.client, it.client)})",
-            help=(why[:1].upper() + why[1:] if it.movable else stuck)[:1000] or None,
+            help=f"{what}\n{because}"[:1000],
             choices=(Choice(value="device", label=KEEP,
                             hint="stays in this AI app next to self"),
                      Choice(value="server", label=MOVE, disabled=not it.movable,
-                            hint=None if it.movable else stuck.lower()[:400]))))
+                            hint="runs on your server, keys in your vault" if it.movable
+                            else stuck[:400]))))
     return Form(id=FORM_ID, phase="upload", title="Where should each AI tool run?",
-                intro="Tools that drive this computer (its browser with your sign-ins, "
-                      "desktop apps like Blender or Figma, AppleScript, your files) only "
-                      "work here, so they stay in the AI app next to self. Everything "
-                      "else can move to your server, with its keys in your vault, and "
-                      "work from every device. Each row starts at the suggestion.",
+                intro=f"We suggest {on_server} of {len(items)} for your server: they then "
+                      "work from every device, with their keys in your vault. Tools that "
+                      "drive this computer (its browser with your sign-ins, desktop apps, "
+                      "your files) only work here, so they stay in the AI app next to "
+                      "self. Each row starts at the suggestion; switch any you like.",
                 fields=tuple(fields), submit="Save choices", layout="rows")
 
 

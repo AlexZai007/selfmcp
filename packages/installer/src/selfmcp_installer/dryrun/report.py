@@ -21,7 +21,7 @@ from selfmcp_installer.contracts.findings import FindingKind
 from selfmcp_installer.contracts.redaction import RedactionError
 from selfmcp_installer.contracts.types import OsName
 from selfmcp_installer.filter.ocr import OcrEngine
-from selfmcp_installer.filter.phase import ReviewGroups
+from selfmcp_installer.filter.phase import ReviewRows
 from selfmcp_installer.filter.plan import KIND_LABEL, FilterPlan, run_filter
 from selfmcp_installer.migrate.plan import MigrationItem, MigrationPlan, plan_migration
 from selfmcp_installer.redaction.build import build
@@ -179,11 +179,11 @@ def _secrets(dr: DryRun) -> list[str]:
            f"{sum(i.verdict.decision == 'review' for i in plan.images)} for review "
            f"(checked without OCR in this dry run)",
            f"- Files not read (too large or refused): {len(plan.skipped)}", ""]
-    g = ReviewGroups.of(plan)
-    out[-1:-1] = [f"- Review screen (ADR 0103): {len(g.sure)} file(s) with values that move "
-                  f"by default, {g.random_files} file(s) with random-looking strings "
-                  f"({len(g.random)} line(s) shown), {len(g.images)} image(s); one click "
-                  "accepts every suggestion"]
+    g = ReviewRows.of(plan)
+    out[-1:-1] = [f"- Review screen (ADR 0103): {len(g.vault)} line(s) that move to the vault "
+                  f"by default, {len(g.kept)} line(s) kept for checking"
+                  + (" (one per file)" if g.per_file else "") + "; one click accepts every "
+                  "suggestion"]
     report_only = Counter(f.rel for f in plan.files for h in f.hits if h.detection.report_only)
     rows = sorted(set(dr.vault_by_file) | set(report_only))
     if rows:

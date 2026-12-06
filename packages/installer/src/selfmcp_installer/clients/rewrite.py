@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import shlex
+import threading
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -39,7 +40,7 @@ from selfmcp_installer.clients.system import CommandRunner, ProcessProbe
 from selfmcp_installer.contracts.phase import PhaseFailed
 from selfmcp_installer.contracts.state import ClientRewrite, InstallState
 from selfmcp_installer.contracts.types import ClientId, OsName
-from selfmcp_installer.contracts.ui import Choice, Form, FormField, WizardBridge
+from selfmcp_installer.contracts.ui import Choice, Form, FormField, Item, WizardBridge
 from selfmcp_installer.device.hub import (
     ConnectionInfo,
     HubApi,
@@ -87,6 +88,8 @@ class ClientsContext:
     token_conns: dict[ClientId, UUID] = field(default_factory=dict)  # local mode
     # connection ids that existed before ``self`` was added to a client (this run only)
     known_before: dict[ClientId, frozenset[UUID]] = field(default_factory=dict)
+    # every app's sign-in status for the login screen: ok / now / next / later
+    board: dict[ClientId, str] = field(default_factory=dict)
 
     def files(self, client: ClientId) -> list[C.ConfigFile]:
         return [cf for cf in C.config_files(self.os_name, self.env) if cf.client == client]
@@ -99,23 +102,68 @@ def _confirm(form_id: str, title: str, intro: str, label: str) -> Form:
                 fields=(FormField(name="done", kind="confirm", label=label),))
 
 
-def login_form(client: ClientId, ctx: ClientsContext) -> Form:
-    pick = (f'On the consent page choose the device "{ctx.device_name}" '
-            "(there is no default), then approve.")
-    steps = {
-        "claude_code": "Close Claude Code. Reopen it. Type /mcp, choose self, and approve "
-                       f"in the browser. {pick}",
-        "cursor": "Open Cursor Settings > MCP. Next to self click Login (or Needs login) "
-                  f"and approve in the browser. {pick}",
-        "codex": f"A browser window opened for Codex. Approve there. {pick}",
-        "opencode": "In a terminal run: opencode mcp auth self. Approve in the browser "
-                    f"that opens. {pick}",
-        "claude_desktop": "In claude.ai open Settings > Connectors > Add custom connector. "
-                          f"Paste {ctx.server_url}, name it self, click Connect and approve. "
-                          "It appears in Claude Desktop and the mobile app too.",
+SIGNED_IN, LATER = "signed_in", "later"
+BOARD_DETAIL = {"ok": "Connected to SelfMCP",
+                "later": "Skipped for now; its old settings stay"}
+
+
+def later_command(client: ClientId, server_url: str) -> str:
+    """The exact way to sign in later, without the installer."""
+    return {
+        "claude_code": "run `claude` in a terminal, type /mcp, choose self, then "
+                       "Authenticate",
+        "cursor": "open Cursor Settings > MCP and click Login next to self",
+        "codex": "run `codex mcp login self` in a terminal",
+        "opencode": "run `opencode mcp auth self` in a terminal",
+        "claude_desktop": "in claude.ai open Settings > Connectors > Add custom connector "
+                          f"and paste {server_url}",
     }[client]
-    return _confirm(f"clients.{client}.login", f"Sign in {TITLES[client]} to SelfMCP",
-                    steps, "I approved it")
+
+
+def _open_step(client: ClientId, ctx: ClientsContext, started: bool) -> str:
+    return {
+        "claude_code": "Quit Claude Code if it is open, then start it again (run claude in "
+                       "a terminal). Type /mcp, choose self, then Authenticate.",
+        "cursor": "Open Cursor Settings > MCP. Next to self, click Login.",
+        "codex": "We started the sign-in for Codex." if started
+                 else "In a terminal, run: codex mcp login self",
+        "opencode": "We started the sign-in for OpenCode." if started
+                    else "In a terminal, run: opencode mcp auth self",
+        "claude_desktop": "In claude.ai open Settings > Connectors > Add custom connector. "
+                          f"Paste {ctx.server_url}, name it self, then click Connect.",
+    }[client]
+
+
+def login_form(client: ClientId, ctx: ClientsContext, *, started: bool = False) -> Form:
+    """Plain steps (a browser tab opens, approve, come back), every app's status, and
+    an explicit answer: signed in, or skip this app for now (with the exact way later)."""
+    app = TITLES[client]
+    pick = (f' Choose this computer, "{ctx.device_name}", on that page.'
+            if client != "claude_desktop" else "")
+    intro = (f"SelfMCP needs your OK once per AI app. Here is what happens:\n"
+             f"1. {_open_step(client, ctx, started)}\n"
+             f"2. A browser tab opens and asks you to approve SelfMCP.{pick}\n"
+             "3. Click Approve, then come back to this window.\n"
+             f"Nothing in {app} is removed until it answers a real call, so skipping is "
+             "safe.")
+    if client == "claude_desktop":
+        intro += " After this, self is also in Claude Desktop and the Claude phone app."
+    board = ctx.board or {client: "now"}
+    items = tuple(Item(label=TITLES[c], detail=BOARD_DETAIL.get(s),
+                       state=s)  # type: ignore[arg-type]
+                  for c, s in board.items())
+    return Form(id=f"clients.{client}.login", phase="clients",
+                title=f"Sign in to SelfMCP from {app}", intro=intro, fields=(
+                    FormField(name="apps", kind="info", view="status",
+                              label="Your AI apps", items=items),
+                    FormField(name="signin", kind="choice", label="Did it work?",
+                              help="To do it later: "
+                              + later_command(client, ctx.server_url).replace("`", "") + ".",
+                              choices=(
+                                  Choice(value=SIGNED_IN, label="I signed in"),
+                                  Choice(value=LATER,
+                                         label=f"Skip {app} for now, I will do it later")))),
+                submit="Continue")
 
 
 def verify_form(client: ClientId) -> Form:
@@ -249,15 +297,20 @@ async def login(client: ClientId, ctx: ClientsContext, ui: WizardBridge) -> bool
     if ctx.mode == "local":
         return True
     cli = {"codex": ("codex", "login"), "opencode": ("opencode", "auth")}.get(client)
-    if cli is not None:
-        exe = ctx.runner.which(cli[0])
-        if exe:
-            r = ctx.runner.run([exe, "mcp", cli[1], C.SELF], timeout=600)
-            if r.ok:
-                return True
-            ui.progress(f"{cli[0]} mcp {cli[1]} did not finish; follow the steps on screen")
-    ans = await ui.ask(login_form(client, ctx))
-    return ans.flag("done")
+    started = False
+    if cli is not None and (exe := ctx.runner.which(cli[0])):
+        # it waits for the browser sign-in: run it beside the screen, never in the
+        # event loop (that froze the wizard window, 2026-12-06)
+        argv = [exe, "mcp", cli[1], C.SELF]
+        threading.Thread(target=ctx.runner.run, args=(argv,), kwargs={"timeout": 600},
+                         daemon=True, name=f"{cli[0]}-login").start()
+        started = True
+    ans = await ui.ask(login_form(client, ctx, started=started))
+    if ans.values.get("signin") != SIGNED_IN:
+        ui.progress(f"{TITLES[client]}: sign-in skipped for now; to do it later, "
+                    f"{later_command(client, ctx.server_url)}")
+        return False
+    return True
 
 
 Baseline = Mapping[UUID, datetime | None]  # connection id -> last call, before the screen
@@ -431,12 +484,17 @@ async def rewrite_all(state: InstallState, ui: WizardBridge,
                       ctx: ClientsContext) -> InstallState:
     """Rewrite every client present; save each record as it finishes (resume)."""
     recs: dict[ClientId, ClientRewrite] = {c.client: c for c in state.clients}
+    todo = [c for c in present_clients(ctx) if applies(c, ctx.mode)]
+    ctx.board = {c: "ok" if recs.get(c) is not None and recs[c].verified else "next"
+                 for c in todo}
     for client in present_clients(ctx):
         if not applies(client, ctx.mode):
             ui.progress(f"{TITLES[client]}: claude.ai cannot reach a local server; its "
                         "entries stay")
             continue
+        ctx.board[client] = "now"
         rec = await rewrite_client(client, recs.get(client), ctx, ui)
+        ctx.board[client] = "ok" if rec.verified else "later"
         recs[client] = rec
         state = state.touch(clients=tuple(recs.values()))
     return state
