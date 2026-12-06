@@ -1,6 +1,7 @@
 import React from "react";
 import { Composition, Folder } from "remotion";
 import { Hero, HERO_FRAMES } from "./Hero";
+import { AddMcp, ADD_MCP_FRAMES } from "./addmcp/AddMcp";
 import { S1Problem } from "./scenes/S1Problem";
 import { S2Link } from "./scenes/S2Link";
 import { S3Connect } from "./scenes/S3Connect";
@@ -13,6 +14,7 @@ const base = { fps: 30, width: 1280, height: 720 };
 export const RemotionRoot: React.FC = () => (
   <>
     <Composition id="Hero" component={Hero} durationInFrames={HERO_FRAMES} {...base} />
+    <Composition id="AddMcp" component={AddMcp} durationInFrames={ADD_MCP_FRAMES} {...base} />
     <Composition id="Poster" component={() => <S2Link still />} durationInFrames={1} {...base} />
     <Folder name="Scenes">
       <Composition id="S1" component={S1Problem} durationInFrames={120} {...base} />

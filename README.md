@@ -89,29 +89,30 @@ Sign in once (password + authenticator code). Ask: **"what can self do?"**
 
 ## A tour
 
-All screenshots come from a demo stack with made-up data.
-
-### Add any MCP: paste it, review it, every AI has it
+### Add any MCP once: every AI has it
 
 <p align="center">
-  <img alt="Paste an MCP command, approve it, and it is on every client" src="docs/assets/demo-add-mcp.gif" width="820">
+  <img alt="Paste an MCP command, approve it with Touch ID, and Claude Code, claude.ai and Codex can all use it" src="docs/assets/add-mcp.gif" width="820">
 </p>
 
-| | |
-|---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/mcp-list-dark.webp"><img alt="MCP list" src="docs/assets/screenshots/mcp-list-light.webp"></picture><br>**Every MCP**: its tools, network and usage | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/review-dark.webp"><img alt="Review" src="docs/assets/screenshots/review-light.webp"></picture><br>**Review** what it can reach before it runs |
+1. Paste the same command you would put in Claude's config, or pick one from the marketplace.
+2. SelfMCP shows what it can reach. Approve with Touch ID.
+3. It runs on your server.
+4. Claude Code, claude.ai on your phone and Codex can all use it now. No reconnect.
 
-### Notes every AI shares
+### Notes every AI shares, and every AI edit can be undone
 
 <p align="center">
   <img alt="Notes graph: hover a note to light up its links" src="docs/assets/demo-notes-graph.gif" width="720">
 </p>
 
-### Vault, devices, approvals
+### Your passwords and your rules
 
 | | |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/vault-dark.webp"><img alt="Vault" src="docs/assets/screenshots/vault-light.webp"></picture><br>**Vault**: names in lists, a value only after Touch ID | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/devices-dark.webp"><img alt="Device access" src="docs/assets/screenshots/devices-light.webp"></picture><br>**Devices**: the phone may read mail, not send it |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/vault-dark.webp"><img alt="Vault: lists show names only" src="docs/assets/screenshots/vault-light.webp"></picture><br>**Passwords the AI can use but never sees** | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/devices-dark.webp"><img alt="Per-device access: On, No sending, Read only, Off" src="docs/assets/screenshots/devices-light.webp"></picture><br>**Your rules: the phone may read, but not send** |
+
+<sub>Screenshots come from a demo stack with made-up data.</sub>
 
 ## How it compares
 

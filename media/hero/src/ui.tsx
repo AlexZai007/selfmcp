@@ -177,15 +177,16 @@ export const Chip: React.FC<{
   );
 };
 
-export const Check: React.FC<{ size?: number; color?: string }> = ({
+export const Check: React.FC<{ size?: number; color?: string; tick?: string }> = ({
   size = 28,
   color = GREEN,
+  tick = "#fff",
 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24">
     <circle cx="12" cy="12" r="12" fill={color} />
     <path
       d="M7 12.5l3.2 3.2L17 9"
-      stroke="#fff"
+      stroke={tick}
       strokeWidth="2.6"
       fill="none"
       strokeLinecap="round"
