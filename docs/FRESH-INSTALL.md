@@ -69,3 +69,20 @@ and opens the wizard in your browser. Progress in a terminal:
 - Files moved by the cleanup step are in the Trash.
 - Nothing on this computer was deleted. When you are satisfied, delete
   `~/.selfmcp/backups/` yourself: the full copies hold the same secrets your configs held.
+
+## 6. The same server as a SelfMCP Cloud host (optional, ADR 0104)
+
+To get the same layout as before a wipe (cloud host + your stack as a tenant + testers'
+stacks), use one command instead of step 2, with your domain's `A @` and `A *` pointing
+at the server:
+
+```sh
+make vps-install-cloud VPS_HOST=203.0.113.10 VPS_FLAGS=--reset-host-key \
+  CLOUD_DOMAINS=example.com CLOUD_OWNER_TENANT=me
+```
+
+It runs step 2 (the wizard), waits for `DONE`, then `make cloud-install`: the front
+proxy takes 80/443, your stack keeps its data and its URL (as an alias), and a one-time
+console setup link is printed. Testers' stacks are not part of a wipe: archive them first
+(console → Delete moves them to the trash folder; copy that folder off the server).
+Operating the host: `docs/CLOUD.md`.

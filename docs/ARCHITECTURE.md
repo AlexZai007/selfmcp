@@ -125,7 +125,8 @@ One codebase, one image set; a mode is only config (`SELFMCP_MODE`, public URL, 
 | **Cloud** (primary) | yes | VPS, Caddy with ACME (§13.4), OAuth + static tokens, all modules |
 | **Guest** | yes | not a deployment of its own: a scoped endpoint `/s/<link>` on someone's server (§15A) |
 | **Local** | yes | owner's computer with Docker Desktop (macOS, Windows 11 + WSL2); `http://127.0.0.1:<port>/mcp` (Caddy disabled or `tls internal` off); static token by default, OAuth with loopback redirects also works; no phone reach; mail/vault identical. The Telegram connector does not run in Local mode yet: its egress is CIDR-only and that needs the host firewall (ADR 0029 #4, ADR 0038 #11; open decision before M5). Same compose file with a `local` profile; **also the dev/test setup** (`make local-up`). Installer: `selfmcp-install start --local`. |
-| Local + tunnel, Desktop extension, Managed | beta / later | — |
+| **Cloud host** (beta, [ADR 0104](decisions/0104-selfmcp-cloud-beta.md)) | beta | many Cloud stacks on one server: one front Caddy (80/443, on-demand TLS with an ask endpoint, rate limits) routes `<name>.<domain>` to each tenant stack (`smt-<name>`, own networks, volumes, secrets; app on `127.0.0.1:<port>`, no own Caddy); control plane `packages/cloud` (web: landing, invite sign-up, owner console; provisioner: the only Docker-holding part); delete = archive volumes to the trash; rollouts one tenant at a time with health check and rollback (`docs/CLOUD.md`) |
+| Local + tunnel, Desktop extension | beta / later | — |
 
 Moving between modes = `selfmcp export` → `selfmcp import` (§14.3). The canonical URL changes, so import runs the "change hostname" flow (§13.4) and re-issues client configs.
 

@@ -135,7 +135,7 @@ def test_invite_tries_are_rate_limited(env: tuple[TestClient, Control, FakeProv]
 
 
 def test_tls_ask(env: tuple[TestClient, Control, FakeProv]) -> None:
-    c, control, _ = env
+    c, _control, _ = env
     assert c.get("/internal/tls-ask", params={"domain": f"admin.{SITE}"}).status_code == 200
     assert c.get("/internal/tls-ask", params={"domain": "evil.example.net"}).status_code == 403
     assert c.get("/internal/tls-ask", params={"domain": f"beta9.{SITE}"}).status_code == 403
@@ -250,7 +250,7 @@ async def test_rollout_stops_at_first_failure() -> None:
 
 
 def test_provisioner_down_is_said(env: tuple[TestClient, Control, FakeProv]) -> None:
-    c, control, prov = env
+    c, _control, prov = env
 
     async def down(*a: Any, **k: Any) -> dict[str, Any]:
         raise ProvisionerError("the provisioner is not reachable")

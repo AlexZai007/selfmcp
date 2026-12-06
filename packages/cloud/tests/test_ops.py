@@ -8,13 +8,12 @@ import asyncio
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
 
 from selfmcp_cloud.provisioner import files as F
-from selfmcp_cloud.provisioner.ops import Ops, OpError, Target
+from selfmcp_cloud.provisioner.ops import OpError, Ops, Target
 from selfmcp_cloud.provisioner.service import create_app
 from selfmcp_cloud.provisioner.shell import Result
 
@@ -47,7 +46,7 @@ class FakeDocker:
                 if "com.docker.compose.project=smt-beta1" in lab:
                     return Result(0, "smt-beta1_data\nsmt-beta1_pgdata\n", "")
                 return Result(0, "", "")
-            return Result(0, "\n".join(self.volumes + ["selfmcp_data"]) + "\n", "")
+            return Result(0, "\n".join([*self.volumes, "selfmcp_data"]) + "\n", "")
         if a[:2] == ["docker", "exec"] and "selfmcp_core" in a[-1]:
             return Result(0, "0.9.0\n", "")
         return Result(0, "", "")

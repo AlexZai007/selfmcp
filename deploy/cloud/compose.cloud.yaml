@@ -1,0 +1,108 @@
+# SelfMCP Cloud host (ADR 0104, docs/CLOUD.md): the front proxy, the control plane (web +
+# provisioner) and the statistics collector (ADR 0105). Lives in /opt/selfmcp-cloud with
+# cloud.env next to it (written by deploy/cloud/host-install.sh; secrets stay there).
+# Tenant stacks are separate compose projects (smt-<name>) under /opt/selfmcp-cloud/tenants;
+# the owner's own stack stays where the installer put it and is adopted as a tenant.
+name: selfmcp-cloud
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  front:
+    # Host network: reaches each tenant's app on 127.0.0.1:<port> (loopback only), so no
+    # tenant network is ever joined to another one or to the control plane.
+    image: ${SELFMCP_CLOUD_CADDY_IMAGE:-selfmcp-front-caddy:dev}
+    restart: unless-stopped
+    logging: *logging
+    network_mode: host
+    environment:
+      # read by the Caddyfile as {env.…}: the dashboard header, never written to a file
+      SELFMCP_COLLECTOR_DASHBOARD_PROXY_SECRET: ${SELFMCP_COLLECTOR_DASHBOARD_PROXY_SECRET:-}
+    volumes:
+      - ${SELFMCP_CLOUD_ROOT:-/opt/selfmcp-cloud}/front:/etc/selfmcp-front:ro
+      - front-data:/data
+      - front-config:/config
+    command: ["caddy", "run", "--config", "/etc/selfmcp-front/Caddyfile", "--adapter", "caddyfile"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+
+  web:
+    # Landing, sign-up, owner console, the TLS ask. No Docker socket, no host folders.
+    image: ${SELFMCP_CLOUD_IMAGE:-selfmcp-cloud:dev}
+    restart: unless-stopped
+    logging: *logging
+    command: ["web"]
+    user: "10001:10001"
+    env_file: [./cloud.env]
+    environment:
+      SELFMCP_CLOUD_PROVISIONER_URL: http://provisioner:8701
+    ports: ["127.0.0.1:${SELFMCP_CLOUD_WEB_PORT:-8700}:8700"]
+    volumes: [web-state:/var/lib/selfmcp-cloud]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 160m
+    networks: [cloud]
+
+  provisioner:
+    # The only Docker-holding part (root-equivalent, like the orchestrator and updater):
+    # a token API on the cloud network that runs `docker compose` for recorded tenants.
+    image: ${SELFMCP_CLOUD_IMAGE:-selfmcp-cloud:dev}
+    restart: unless-stopped
+    logging: *logging
+    command: ["provisioner"]
+    user: "0:0"
+    env_file: [./cloud.env]
+    environment:
+      SELFMCP_CLOUD_IMAGE: ${SELFMCP_CLOUD_IMAGE:-selfmcp-cloud:dev}
+      SELFMCP_CLOUD_ADOPT_DIRS: ${SELFMCP_CLOUD_ADOPT_DIR:-/opt/selfmcp}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # same paths as on the host: compose resolves the stacks' relative bind mounts
+      - ${SELFMCP_CLOUD_ROOT:-/opt/selfmcp-cloud}:${SELFMCP_CLOUD_ROOT:-/opt/selfmcp-cloud}
+      - ${SELFMCP_CLOUD_ADOPT_DIR:-/opt/selfmcp}:${SELFMCP_CLOUD_ADOPT_DIR:-/opt/selfmcp}
+      - /run/selfmcp-fw:/run/selfmcp-fw
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    networks: [cloud]
+
+  collector:
+    # Statistics collector (ADR 0105, deploy/cloud/compose.collector.yaml): the front routes
+    # /v1/stats and /v1/heartbeat of the project domain here, and /stats after the console
+    # sign-in with the proxy secret header.
+    image: ${SELFMCP_COLLECTOR_IMAGE:-selfmcp-collector:local}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      SELFMCP_RELAY_ALLOW_LIST: "calculator,everything,fetch,filesystem,git,markitdown,memory,sequential-thinking,sqlite,time"
+      SELFMCP_COLLECTOR_TRUST_FORWARDED: "1"
+      SELFMCP_COLLECTOR_DASHBOARD_PATH: /stats
+      SELFMCP_COLLECTOR_DASHBOARD_PROXY_SECRET: ${SELFMCP_COLLECTOR_DASHBOARD_PROXY_SECRET:-}
+    ports: ["127.0.0.1:8091:8091"]
+    volumes: [collector-data:/var/lib/selfmcp-collector]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks: [cloud]
+    profiles: [collector]
+
+networks:
+  cloud: {}
+
+volumes:
+  web-state: {}
+  front-data: {}
+  front-config: {}
+  collector-data:
+    # the name the collector's first deployment used, so its data carries over
+    name: selfmcp-collector_collector-data

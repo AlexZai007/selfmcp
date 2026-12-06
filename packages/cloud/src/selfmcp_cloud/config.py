@@ -87,7 +87,8 @@ class CloudConfig:
             max_mcps=int(g("TENANT_MAX_MCPS", str(d.max_mcps))),
         )
         return cls(
-            domains=domains, public_ip=g("PUBLIC_IP"), probe_ip=g("PROBE_IP"), root=g("ROOT", cls.root),
+            domains=domains, public_ip=g("PUBLIC_IP"), probe_ip=g("PROBE_IP"),
+            root=g("ROOT", cls.root),
             state_dir=g("STATE_DIR", cls.state_dir),
             provisioner_url=g("PROVISIONER_URL", cls.provisioner_url),
             provisioner_token=g("PROVISIONER_TOKEN"),

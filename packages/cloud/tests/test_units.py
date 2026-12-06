@@ -35,7 +35,7 @@ def test_invites_use_expire_revoke() -> None:
     s = Store(":memory:", clock=lambda: now[0])
     inv, code = s.create_invite(note="for Max", max_uses=2, ttl_days=1)
     assert len(code) == 14 and inv.hint == code[-4:]
-    assert "for Max" == s.invite_by_code(code.lower().replace("-", " ")).note  # type: ignore[union-attr]
+    assert s.invite_by_code(code.lower().replace("-", " ")).note == "for Max"  # type: ignore[union-attr]
     assert code not in str(s.db.execute("SELECT * FROM invite").fetchall())  # hash only
     assert s.use_invite(inv.id) and s.use_invite(inv.id)
     assert not s.use_invite(inv.id)  # used up

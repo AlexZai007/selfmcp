@@ -16,6 +16,7 @@ files the provisioner installs. Decisions: `docs/decisions/0011-ws7-fake-vps-dep
 | `compose.test.yaml` | throwaway test Postgres (WS0) |
 | `compose.backup.yaml`, `host/selfmcp-backup*`, `images/backup.Dockerfile` | backup runner one-shot + nightly/weekly timers (ADR 0078) |
 | `compose.updater.yaml`, `images/updater.Dockerfile`, `release-images.json` | updater overlay and image, release image list (ADR 0076, 0082) |
+| `cloud/` (`compose.cloud.yaml`, `host-install.sh`), `images/cloud.Dockerfile`, `images/front-caddy.Dockerfile` | SelfMCP Cloud host: front proxy, control plane, collector (ADR 0104, `docs/CLOUD.md`) |
 | `compose.ops.yaml` | `-f` overlay for `selfmcp export`/`import` one-shots (ADR 0075) |
 
 Interface: Cloud = `/opt/selfmcp` written by `selfmcp_installer.provision`.
