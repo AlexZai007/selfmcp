@@ -28,7 +28,12 @@ from selfmcp_core.testing.m3_fakes import FakeVault
 from selfmcp_installer.clients import configs as C
 from selfmcp_installer.contracts.state import dump_state
 
-pytestmark = [pytest.mark.m5, pytest.mark.fixtures]
+# The server half of this test is the real SelfMCP app, a Linux-only component (it runs in
+# Docker on the VPS and uses POSIX file modes and fchmod). On a Windows host only that half
+# cannot run; the installer half on both OS layouts is covered there by test_whole_install.py.
+pytestmark = [pytest.mark.m5, pytest.mark.fixtures,
+              pytest.mark.skipif(os.name == "nt", reason="runs the Linux-only server in "
+                                 "process; installer side covered by test_whole_install.py")]
 
 OSES = [o for o in ("macos", "windows") if os.environ.get("FIXTURE", o) == o]
 URL = "http://127.0.0.1:8765/mcp"

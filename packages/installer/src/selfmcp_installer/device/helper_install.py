@@ -53,13 +53,12 @@ def helper_source() -> Path:
     return Path(next(iter(spec.submodule_search_locations))) / "helper.py"
 
 
-def _p(path: Path, os_name: OsName) -> str:
-    return path.as_posix() if os_name == "windows" else str(path)
-
-
 def hook_command(uv_path: Path, script: Path, os_name: OsName) -> str:
-    return (f'"{_p(uv_path, os_name)}" run --no-project --quiet --python 3.12 '
-            f'"{_p(script, os_name)}" report  # {MARKER}')
+    # Forward slashes for every target: Claude Code runs hooks in Git Bash on Windows, and a
+    # macOS path is POSIX, so the command never depends on the OS the installer runs on.
+    del os_name  # kept in the signature: the command is built for a named target OS
+    return (f'"{uv_path.as_posix()}" run --no-project --quiet --python 3.12 '
+            f'"{script.as_posix()}" report  # {MARKER}')
 
 
 def _ours(hook: Any) -> bool:

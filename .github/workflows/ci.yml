@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:   # run on a branch without a pull request (gh workflow run ci --ref)
 
 permissions:
   contents: read
@@ -36,6 +37,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # Windows runs only what runs on the owner's Windows computer (REQUIREMENTS M5,
+        # ARCH §5.5): the installer, the core contracts it imports and the device helper.
+        # Everything else (server, cloud, vaultd, updater, bridge, orchestrator, ...) runs
+        # only on Linux in Docker and relies on POSIX: Unix sockets, fcntl, uids, file
+        # modes, replacing open files. Linux and macOS still run every package.
+        include:
+          - os: windows-latest
+            tests: packages/installer packages/core packages/device-helper
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -45,7 +54,7 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages
       - name: pytest (no Docker; Postgres tests deselected)
-        run: uv run pytest packages -q -m "not integration and not e2e"
+        run: uv run pytest ${{ matrix.tests || 'packages' }} -q -m "not integration and not e2e"
 
   integration:
     runs-on: ubuntu-latest

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -67,7 +68,8 @@ async def test_on_server_saves_the_link_instead_of_a_browser(tmp_path: Path) -> 
     assert r.calls == []  # no browser was started
     link = c.home.root / LINK_FILE
     assert link.read_text().strip() == "http://127.0.0.1:9/tok"
-    assert link.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # on-server mode runs on the Linux VPS; Windows has no mode bits
+        assert link.stat().st_mode & 0o777 == 0o600
     assert "SSH tunnel" in wiz.needs[0] and "from your own computer" in wiz.needs[0]
 
 

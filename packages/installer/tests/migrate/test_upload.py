@@ -111,10 +111,13 @@ async def test_ledger_holds_no_secret_and_is_owner_only(setup, tmp_path):
         assert v not in text
     data = json.loads(text)
     assert data["device_id"] and data["drafts"] and data["vault_refs"]
-    if fx.os == "macos" and os.name != "nt":
-        assert stat.S_IMODE(ctx.ledger.path.stat().st_mode) == 0o600
-    else:  # the Windows branch sets an owner-only ACL instead (fake runner)
+    # Owner-only follows the target OS (the fixture), not the OS running the test.
+    if fx.os == "windows":  # an owner-only ACL through icacls (fake runner)
         assert any(c[0] == "icacls" for c in ctx.runner.calls)
+    else:  # POSIX mode bits; a Windows host cannot show them (st_mode is 0o666 there)
+        assert not any(c[0] == "icacls" for c in ctx.runner.calls)
+        if os.name != "nt":
+            assert stat.S_IMODE(ctx.ledger.path.stat().st_mode) == 0o600
 
 
 async def test_ledger_of_another_install_is_not_reused(tmp_path):

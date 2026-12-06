@@ -29,7 +29,7 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path, PurePath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 import asyncssh
@@ -224,7 +224,7 @@ def uvx_path(kind: str, home: PurePath) -> PurePath:
     """Where the README's uv install puts ``uvx`` (called by absolute path, ARCH §13.1)."""
     if kind == "windows":
         return PureWindowsPath(str(home)) / ".local" / "bin" / "uvx.exe"
-    return home / ".local" / "bin" / "uvx"
+    return PurePosixPath(home.as_posix()) / ".local" / "bin" / "uvx"
 
 
 def os_check(host: Host) -> tuple[bool, str]:
