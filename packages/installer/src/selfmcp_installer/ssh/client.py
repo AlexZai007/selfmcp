@@ -52,32 +52,14 @@ class CommandFailed(SSHError):
         self.result = result
 
 
-class SSHSession:
-    def __init__(self, conn: asyncssh.SSHClientConnection, *, user: str,
-                 host_fingerprint: str, host_key_first_seen: bool = False) -> None:
-        self._conn = conn
-        self.user = user
-        self.host_fingerprint = host_fingerprint
-        # True when this connection recorded the host key (trust on first use).
-        self.host_key_first_seen = host_key_first_seen
-        self.use_sudo = user != "root"
-
-    def _wrap(self, command: str, sudo: bool | None) -> str:
-        if sudo if sudo is not None else self.use_sudo:
-            return f"sudo -n -- sh -c {shlex.quote(command)}"
-        return f"sh -c {shlex.quote(command)}"
+class ShellOps:
+    """File helpers over ``run`` (shared by ``SSHSession`` and the on-server
+    ``provision.here.LocalShell``)."""
 
     async def run(self, command: str, *, check: bool = True, sudo: bool | None = None,
-                  input: bytes | None = None, time_limit: float | None = 900) -> CommandResult:
-        full = self._wrap(command, sudo)
-        proc = await self._conn.run(full, input=input, encoding=None, check=False,
-                                    timeout=time_limit)
-        result = CommandResult(command=command,
-                               exit_status=proc.exit_status if proc.exit_status is not None else -1,
-                               stdout=_text(proc.stdout), stderr=_text(proc.stderr))
-        if check and not result.ok:
-            raise CommandFailed(result)
-        return result
+                  input: bytes | None = None, time_limit: float | None = 900
+                  ) -> CommandResult:  # pragma: no cover - implemented by subclasses
+        raise NotImplementedError
 
     async def sha256(self, path: str) -> str | None:
         res = await self.run(f"sha256sum {shlex.quote(path)} 2>/dev/null", check=False)
@@ -103,6 +85,34 @@ class SSHSession:
             f"{shlex.quote(group or user)} \"$t\"; mv -f \"$t\" {q}",
             input=data)
         return True
+
+
+class SSHSession(ShellOps):
+    def __init__(self, conn: asyncssh.SSHClientConnection, *, user: str,
+                 host_fingerprint: str, host_key_first_seen: bool = False) -> None:
+        self._conn = conn
+        self.user = user
+        self.host_fingerprint = host_fingerprint
+        # True when this connection recorded the host key (trust on first use).
+        self.host_key_first_seen = host_key_first_seen
+        self.use_sudo = user != "root"
+
+    def _wrap(self, command: str, sudo: bool | None) -> str:
+        if sudo if sudo is not None else self.use_sudo:
+            return f"sudo -n -- sh -c {shlex.quote(command)}"
+        return f"sh -c {shlex.quote(command)}"
+
+    async def run(self, command: str, *, check: bool = True, sudo: bool | None = None,
+                  input: bytes | None = None, time_limit: float | None = 900) -> CommandResult:
+        full = self._wrap(command, sudo)
+        proc = await self._conn.run(full, input=input, encoding=None, check=False,
+                                    timeout=time_limit)
+        result = CommandResult(command=command,
+                               exit_status=proc.exit_status if proc.exit_status is not None else -1,
+                               stdout=_text(proc.stdout), stderr=_text(proc.stderr))
+        if check and not result.ok:
+            raise CommandFailed(result)
+        return result
 
     async def upload(self, local: Path, remote: str) -> None:
         """Copy a (large) local file to a path the login user can write."""

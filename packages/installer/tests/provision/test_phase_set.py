@@ -434,3 +434,60 @@ async def test_server_state_store_without_a_server_is_quiet(tmp_path: Path) -> N
     await store.push({"schema": "selfmcp.install-state"})
     with pytest.raises(PhaseFailed):
         await ps.SshSetupToken(store)()
+
+
+# ---------------------------------------------------------------- on the server (ADR 0107)
+def here_state(bed: Bed) -> Any:
+    state = new_state(host="127.0.0.1")
+    return state.touch(target=state.target.model_copy(update={
+        "ssh_port": bed.port, "on_server": True, "public_ip": "203.0.113.10"}))
+
+
+def own_key(monkeypatch: pytest.MonkeyPatch, key: asyncssh.SSHKey) -> None:
+    from selfmcp_installer.provision import here
+
+    words = tuple(key.export_public_key("openssh").decode().split()[:2])
+    monkeypatch.setattr(here, "own_host_keys", lambda *a: {words})
+
+
+async def test_on_server_needs_no_password_and_no_question(
+        tmp_path: Path, bed: Bed, stub_server_steps: list[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """``start --here``: this machine's sshd on 127.0.0.1, its host key checked against
+    /etc/ssh, the admin user made through the local shell, then a real key login."""
+    own_key(monkeypatch, bed.host_key)
+    phase = ssh_phase(tmp_path)
+    wiz = FakeWizard()
+    out = await step(phase, here_state(bed), wiz)
+    rec = out.phases["ssh"]
+    assert rec.status == "done", rec.message
+    assert wiz.asked == [] and bed.password_tries == []
+    assert stub_server_steps[1:] == ["admin_user"]
+    assert rec.detail["initial_login"] == "local" and rec.detail["key_login"] is True
+    assert bed.key_tries[-1] == "selfmcp"
+    cfg = phase.settings.config(out)
+    assert str(cfg.public_address) == "203.0.113.10" and cfg.host == "127.0.0.1"
+    # a second run: the key works already, nothing is bootstrapped again
+    stub_server_steps.clear()
+    again = await step(ssh_phase(tmp_path), here_state(bed), FakeWizard())
+    assert again.phases["ssh"].status == "done" and stub_server_steps == []
+
+
+async def test_on_server_refuses_a_foreign_sshd(
+        tmp_path: Path, bed: Bed, stub_server_steps: list[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    own_key(monkeypatch, asyncssh.generate_private_key("ssh-ed25519"))
+    out = await step(ssh_phase(tmp_path), here_state(bed), FakeWizard())
+    rec = out.phases["ssh"]
+    assert rec.status == "failed" and "not this machine's own" in (rec.message or "")
+    assert stub_server_steps == [] and bed.key_tries == []
+
+
+async def test_on_server_preflight_names_this_server(tmp_path: Path) -> None:
+    ctx = flow_ctx(tmp_path, kind="linux")
+    state = new_state(host="127.0.0.1")
+    state = state.touch(target=state.target.model_copy(update={
+        "on_server": True, "public_ip": "203.0.113.10", "ssh_port": 1}))
+    wiz = FakeWizard()
+    await step(ps.PreflightPhase(ctx), state, wiz)
+    assert "this computer: Linux (this server)" in wiz.lines

@@ -54,6 +54,8 @@ def summary_lines(state: InstallState, selfmcp_dir: Path) -> list[str]:
                         "- Connect your phone: in claude.ai open Settings > Connectors > "
                         f"Add custom connector and paste {url}") + ".")
         out.append("")
+    if state.target.on_server:
+        return [*out, *on_server_lines(state)]
     out += ["## Moved to your server", ""]
     if up is not None:
         out.append(f"- {up.files} file(s): notes, CLAUDE.md, skills and other content")
@@ -78,6 +80,22 @@ def summary_lines(state: InstallState, selfmcp_dir: Path) -> list[str]:
             "- To go back by hand: copy a `*.orig` file over the config it names in "
             "`*.full.json` (`config_path`).", ""]
     return out
+
+
+def on_server_lines(state: InstallState) -> list[str]:
+    """The installer ran on the server itself (ADR 0107): nothing moved from a laptop."""
+    ip = state.target.public_ip or "<server IP>"
+    return ["## Your notes, skills and AI apps", "",
+            "- Nothing was moved: this install ran on the server itself, so there was no "
+            "computer of yours to move notes, CLAUDE.md, skills or MCP servers from.",
+            "- To move them and connect your AI apps, run the installer later on your own "
+            f"computer and point it at this server: `selfmcp-install start --host {ip} "
+            "--ssh-key <your SSH key>` (the key you log in to this server with). It finds "
+            "SelfMCP already running and continues with the moving steps.",
+            "- Or add MCP servers and notes in the panel.", "",
+            "## SSH access", "",
+            "- Password login over SSH is off. Log in with your SSH key; the recovery kit "
+            "also holds the installer's key for the `selfmcp` admin user.", ""]
 
 
 def write_summary(state: InstallState, selfmcp_dir: Path) -> list[str]:

@@ -21,6 +21,22 @@ if TYPE_CHECKING:
 OPEN_WAIT = 120.0
 OPEN_HINT = ("open the SelfMCP installer window: run selfmcp-install resume and it opens "
              "in your browser")
+# On the server itself (ADR 0107) there is no browser: the link goes to an owner-only file
+# that `start`/`resume` print with the SSH tunnel command.
+LINK_FILE = "wizard-link.txt"
+ON_SERVER_WAIT = 15 * 60.0  # the link's lifetime (wizard.server.TOKEN_TTL)
+ON_SERVER_HINT = ("open the SelfMCP installer window from your own computer: on the "
+                  "server run selfmcp-install resume; it prints an SSH tunnel command and "
+                  "a link to open in your computer's browser")
+
+
+def show_link(ctx: FlowContext, url: str, on_server: bool) -> bool:
+    """Open ``url`` in this computer's browser, or (on the server itself) save it for
+    ``start``/``resume`` to print. True when a browser was opened."""
+    if on_server:
+        ctx.host.write_private(ctx.home.root / LINK_FILE, (url + "\n").encode("utf-8"))
+        return False
+    return ctx.host.open_url(url)
 
 
 class WizardUpPhase:
@@ -29,8 +45,9 @@ class WizardUpPhase:
     id: PhaseId = "wizard"
 
     def __init__(self, ctx: FlowContext, *, wait: float = OPEN_WAIT,
-                 poll: float = 0.5) -> None:
+                 poll: float = 0.5, server_wait: float = ON_SERVER_WAIT) -> None:
         self.ctx, self.wait, self.poll = ctx, wait, poll
+        self.server_wait = server_wait
 
     def check(self, state: InstallState) -> bool:
         return self.ctx.wizard_url is None  # no web wizard (e2e driver): nothing to open
@@ -38,17 +55,19 @@ class WizardUpPhase:
     async def run(self, state: InstallState, ui: WizardBridge) -> InstallState:
         mint, sessions = self.ctx.wizard_url, self.ctx.wizard_sessions
         assert mint is not None
+        here = state.target.on_server
         while True:
-            opened = self.ctx.host.open_url(mint())
-            ui.progress("installer window opened in your browser" if opened else
-                        "could not open the browser by itself")
+            opened = show_link(self.ctx, mint(), here)
+            ui.progress("installer window link ready (selfmcp-install resume prints it)"
+                        if here else "installer window opened in your browser" if opened
+                        else "could not open the browser by itself")
             loop = asyncio.get_running_loop()
-            deadline = loop.time() + self.wait
+            deadline = loop.time() + (self.server_wait if here else self.wait)
             while loop.time() < deadline:
                 if sessions is None or sessions() > 0:
                     return state
                 await asyncio.sleep(self.poll)
-            await ui.needs_user(OPEN_HINT)
+            await ui.needs_user(ON_SERVER_HINT if here else OPEN_HINT)
 
 
 def owner_api_for(ctx: FlowContext) -> Callable[[InstallState], OwnerSetupApi]:

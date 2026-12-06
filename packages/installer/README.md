@@ -13,6 +13,9 @@ drive it with `testing.hub.FakeInstallerHub`. The install ends on a summary
 (`summary.py`, `~/.selfmcp/summary.md`). Fresh install from a checkout:
 `make vps-install`, docs/FRESH-INSTALL.md.
 
+Where (ADR 0107): in a terminal `selfmcp-install` asks (`where.py`); `--host`/`--local`/
+`--here` skip it; `--here` runs on the VPS itself (`provision/here.py`, SSH to 127.0.0.1).
+
 Folders (PLAN M5 "Boundaries"): `daemon.py`/`cli.py`, `wizard/`, `ssh/` + `provision/`,
 `scan/` + `paths/`, `filter/` + `redaction/`, `upload/` (phases 8, 9, 12; integration),
 `migrate/` + `clients/` + `device/`, `trash/`, `localmode/`, `dryrun/` (`dry-run`, report
@@ -24,4 +27,4 @@ forbids `os.remove`/`unlink`/`rmtree`).
 Interface: `selfmcp_installer.cli:main`.
 Test: `uv run pytest packages/installer -q`; `make e2e-install FIXTURE=macos|windows`
 (whole flow in a Linux container + provisioning on a fresh fake VPS);
-`make e2e-install-local` (Local mode on this machine's Docker).
+`make e2e-install-local` (Local mode); `make e2e-install-here` (`start --here` in a VPS).

@@ -21,6 +21,11 @@ Interface:
   from the signed release exactly as prod does (feed verified, images by digest from the
   registry, connectors, updater initialised at the release; re-run changes nothing). Own
   bed `selfmcp-e2erelease`; `make e2e-install-release`, removed by `-down`.
+- `test_install_here.py` (`SELFMCP_E2E_INSTALL_HERE=1`) — the installer runs inside a
+  fresh fake VPS (`start --here`, ADR 0107): the real CLI up to the local first login,
+  then phases 1/3/4 from the signed release over 127.0.0.1 (`here_inside.py`); from
+  outside password SSH is refused and the owner's key logs in. Own bed
+  `selfmcp-e2ehere`; `make e2e-install-here`, removed by `-down`.
 - `test_install_local.py` (`SELFMCP_E2E_LOCAL=1`) — `start --local` on this machine's
   Docker with vaultd (project `selfmcp-e2elocal-<run id>`), then phases 5-13 against that
   stack's real `/setup/api` (ADR 0073); containers and network removed, volumes kept.

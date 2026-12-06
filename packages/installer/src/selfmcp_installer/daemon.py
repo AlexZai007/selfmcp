@@ -799,17 +799,33 @@ async def serve(ctx: FlowContext, *, open_browser: bool = True) -> InstallState 
     ctx.wizard_url = web.mint_url
     ctx.wizard_sessions = lambda: web.sessions
 
+    from selfmcp_installer.wizard.phases import show_link
+
+    here = state.target.on_server
+
     async def reopen() -> None:
-        ctx.host.open_url(web.mint_url())
+        show_link(ctx, web.mint_url(), here)
+
+    async def serve_reopen() -> None:
+        """On the server itself, `resume` asks for a fresh link at any time (the owner
+        reaches the window through a tunnel; ADR 0107), not only between phases."""
+        while True:
+            await asyncio.sleep(1.0)
+            if ctx.home.take_request(REOPEN):
+                await reopen()
 
     phases = collect_phases(ctx, state.target.mode)
     daemon = Daemon(ctx, web, phases, retry_signal=retry, on_reopen=reopen)
     web.status = lambda: status_line(daemon.state) if daemon.state is not None else ""
+    poller = asyncio.create_task(serve_reopen()) if here else None
     try:
-        if open_browser and not state.done and state.phases["wizard"].status in FINISHED:
+        if (open_browser or here) and not state.done and \
+                state.phases["wizard"].status in FINISHED:
             await reopen()  # resumed past phase 2: the owner needs a fresh window
         return await daemon.run(state)
     finally:
+        if poller is not None:
+            poller.cancel()
         # the summary page stays up a while (it is also in ~/.selfmcp/summary.md)
         await web.finish(grace=300.0 if daemon.state and daemon.state.done else 0.0)
 

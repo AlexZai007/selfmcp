@@ -20,5 +20,10 @@ PHASE_ORDER: tuple[PhaseId, ...] = (
     "verify", "clients", "cleanup", "connectors", "recovery_kit")
 # Phases a Local install (`start --local`) skips: no SSH and no remote provisioning.
 LOCAL_SKIPS: frozenset[PhaseId] = frozenset({"ssh"})
+# Phases an install run on the server itself skips (`start --here`, ADR 0107): there is
+# no laptop whose notes, skills and AI apps could move; the owner runs the installer from
+# a laptop later for that.
+ON_SERVER_SKIPS: frozenset[PhaseId] = frozenset({"scan", "filter", "upload", "verify",
+                                                 "clients", "cleanup", "connectors"})
 
 InstallMode = Literal["cloud", "local"]

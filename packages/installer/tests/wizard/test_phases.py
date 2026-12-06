@@ -42,6 +42,35 @@ async def test_opens_link_and_waits_for_the_browser(tmp_path: Path, make: Any) -
     assert wiz.needs and "selfmcp-install resume" in wiz.needs[0]
 
 
+async def test_on_server_saves_the_link_instead_of_a_browser(tmp_path: Path) -> None:
+    """ADR 0107: the server has no browser; the link goes to an owner-only file that
+    start/resume print with the SSH tunnel command."""
+    from selfmcp_installer.wizard.phases import LINK_FILE
+
+    r = FakeRunner()
+    sessions = [0]
+    c = ctx(tmp_path, mac_host(tmp_path, r), wizard_url=lambda: "http://127.0.0.1:9/tok",
+            wizard_sessions=lambda: sessions[0])
+    c.home.root.mkdir(parents=True, exist_ok=True)
+    state = new_state(host="127.0.0.1")
+    state = state.touch(target=state.target.model_copy(update={
+        "on_server": True, "public_ip": "203.0.113.10"}))
+
+    class Wiz(FakeWizard):
+        async def needs_user(self, msg: str) -> None:
+            self.needs.append(msg)
+            sessions[0] = 1
+
+    wiz = Wiz()
+    st = await step(WizardUpPhase(c, wait=9, server_wait=0.05, poll=0.01), state, wiz)
+    assert st.phases["wizard"].status == "done"
+    assert r.calls == []  # no browser was started
+    link = c.home.root / LINK_FILE
+    assert link.read_text().strip() == "http://127.0.0.1:9/tok"
+    assert link.stat().st_mode & 0o777 == 0o600
+    assert "SSH tunnel" in wiz.needs[0] and "from your own computer" in wiz.needs[0]
+
+
 async def test_no_web_wizard_means_nothing_to_open(tmp_path: Path) -> None:
     assert WizardUpPhase(ctx(tmp_path)).check(new_state())
 

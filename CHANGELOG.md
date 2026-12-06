@@ -7,6 +7,15 @@ channel only; `vX.Y.Z` goes to `stable` and `alpha`.
 
 ## Unreleased
 
+- `selfmcp-install` in a terminal now asks where to install: a server over SSH (address,
+  user, port, then the SSH password typed hidden or a key from `~/.ssh`), this machine
+  as the server, or only this computer; then an optional domain, a summary and a
+  confirm. Flags still skip the questions; without a terminal `start` names the flags.
+- New `start --here`: run the installer on the VPS itself. It checks the machine
+  (Linux, root, public IP, an SSH key for your login, else `--owner-key`), provisions
+  over the server's own SSH and prints an `ssh -L` tunnel command and a link to open
+  the installer window from your computer. Options `--public-ip`, `--owner-key`,
+  `--domain`.
 - A fresh server install with no image options now installs the latest signed release:
   the installer verifies the release feed with the shipped key (refusing a bad signature
   or expired metadata before the server is touched), pins every image by digest, turns

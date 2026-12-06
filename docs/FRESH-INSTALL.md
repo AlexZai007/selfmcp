@@ -37,6 +37,22 @@ make vps-install-release VPS_HOST=203.0.113.10 VPS_FLAGS=--reset-host-key
 make vps-install-release VPS_HOST=203.0.113.10 VPS_SSH_KEY=~/.ssh/my_key VPS_FLAGS=--reset-host-key
 ```
 
+Or by hand, with questions instead of flags (ADR 0107): run `uv run selfmcp-install` in
+a terminal. It asks where SelfMCP should run, then the server address, SSH user and port,
+the SSH password (hidden) or a key from `~/.ssh`, and an optional domain, shows a summary
+and starts the same install:
+
+```text
+Step 1 of 3 - Where should SelfMCP run?
+  1) On a server I connect to over SSH  (recommended: works on every device, phone included)
+  2) On THIS machine as the server  (you are on your VPS now; installs right here, no SSH needed)
+  3) Only on this computer  (Docker Desktop; your phone cannot reach it)
+Choose 1, 2 or 3 (1):
+```
+
+(Reset the server key first when the server was rebuilt: `uv run selfmcp-install start
+--host 203.0.113.10 --reset-host-key` skips the questions.)
+
 Or by an AI agent, the README way (no checkout needed; works once the repository is
 public, see "Blocking" below):
 
@@ -57,6 +73,33 @@ If the release cannot be read, the installer stops **before touching the server*
 | `NEEDS_USER: this computer cannot read the SelfMCP release list ...` | no internet, a sandbox without network, GHCR down, or the feed is not public | fix the network (approve network access for the agent), then `selfmcp-install resume` |
 | `FAILED: ... was refused: the release is not signed by the SelfMCP release key` | the feed holds something not signed by the project key | stop; do not install; check the feed (`make release` / `tools/release-local.sh`) |
 | `FAILED: ... has expired signatures` | the release metadata was not re-signed for 14 days | re-sign and republish the feed (see "Blocking"), then resume |
+
+### On the server itself (no laptop in the loop)
+
+Log in to the server (`ssh root@203.0.113.10`), then:
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
+~/.local/bin/uvx --from "git+https://github.com/AlexZai007/selfmcp#subdirectory=packages/installer" \
+  selfmcp-install          # choose 2) On THIS machine as the server
+# or without questions: ... selfmcp-install start --here
+```
+
+- It checks the server first: Linux, root, Docker (installed if missing), the public IP
+  (on a provider that gives the server a private address, type the public one or pass
+  `--public-ip`), and that your login has an SSH key. Password SSH is switched off by the
+  install, so with no key it asks you to paste your computer's public key
+  (`cat ~/.ssh/id_ed25519.pub`; flag `--owner-key`).
+- The installer window runs on the server. It prints two things to do **on your
+  computer**: `ssh -N -L <port>:127.0.0.1:<port> root@203.0.113.10` (keep it open) and a
+  link to open in your browser. Lost it or the link expired: `selfmcp-install resume` on
+  the server prints a fresh one.
+- Moving notes, CLAUDE.md, skills and MCP servers is not part of this install (they are
+  on your computer). Afterwards run the installer on your computer with `--host
+  203.0.113.10 --ssh-key ~/.ssh/my_key` (the key you log in with) for that, or add them
+  in the panel.
+- Inside the server the installer cannot see your provider's firewall: if the
+  certificate step fails, open ports 80 and 443 there and run `selfmcp-install resume`.
 
 ### From source instead (images built on this laptop)
 

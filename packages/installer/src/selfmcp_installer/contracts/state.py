@@ -16,6 +16,7 @@ below), so a failed phase never leaves a half-written state behind.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from collections.abc import Callable, Mapping
@@ -28,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from selfmcp_core.connectors.secretscan import secret_value_reason
 from selfmcp_installer.contracts.types import (
     LOCAL_SKIPS,
+    ON_SERVER_SKIPS,
     PHASE_ORDER,
     ClientId,
     InstallMode,
@@ -89,7 +91,10 @@ class PhaseRecord(_M):
 
 
 class Target(_M):
-    """Where SelfMCP runs. Cloud: a VPS over SSH; local: Docker on this computer."""
+    """Where SelfMCP runs. Cloud: a VPS over SSH; local: Docker on this computer.
+    ``on_server``: a cloud install the installer runs on that server itself
+    (``start --here``, ADR 0107): ``host`` is 127.0.0.1 (its own sshd) and ``public_ip``
+    the address clients and the ACME CA reach."""
 
     mode: InstallMode = "cloud"
     host: str | None = None  # IP or host name the user gave (cloud)
@@ -99,11 +104,23 @@ class Target(_M):
     host_fingerprint: str | None = None  # TOFU (S20), shown in the wizard
     local_port: int | None = Field(None, ge=1, le=65535)  # local mode
     canonical_url: str | None = None  # https://<host>/mcp after the hostname/TLS chain
+    on_server: bool = False  # the installer runs on the server itself (ADR 0107)
+    public_ip: str | None = None  # on_server: the server's public address
+
+    @field_validator("public_ip")
+    @classmethod
+    def _ip(cls, v: str | None) -> str | None:
+        if v is not None:
+            ipaddress.ip_address(v)  # ValueError -> validation error
+        return v
 
     @model_validator(mode="after")
     def _mode(self) -> Target:
         if self.mode == "cloud" and not self.host:
             raise ValueError("cloud mode needs a host")
+        if self.on_server and (self.mode != "cloud" or not self.public_ip):
+            raise ValueError("an install on the server itself is a cloud install with a "
+                             "public IP")
         return self
 
 
@@ -263,7 +280,9 @@ class InstallState(_M):
         return self.current() is None
 
     def skipped_for_mode(self) -> frozenset[PhaseId]:
-        return LOCAL_SKIPS if self.target.mode == "local" else frozenset()
+        if self.target.mode == "local":
+            return LOCAL_SKIPS
+        return ON_SERVER_SKIPS if self.target.on_server else frozenset()
 
     # ---------------------------------------------------------------- updates
 

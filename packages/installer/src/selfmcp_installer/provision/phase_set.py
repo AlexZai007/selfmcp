@@ -39,6 +39,7 @@ from selfmcp_installer.contracts.phase import NeedsUser, Phase, PhaseFailed
 from selfmcp_installer.contracts.state import InstallState
 from selfmcp_installer.contracts.types import PhaseId
 from selfmcp_installer.contracts.ui import Choice, Form, FormField, WizardBridge
+from selfmcp_installer.provision import here
 from selfmcp_installer.provision import release as rel
 from selfmcp_installer.provision import steps as st
 from selfmcp_installer.provision.config import ProvisionConfig, is_hostname
@@ -162,6 +163,8 @@ class Settings:
             "known_hosts_path": self.known_hosts, "bundle_dir": self.bundle_dir,
             "deploy_dir": DEPLOY_DIR,
         }
+        if t.public_ip:  # on the server itself: host is its own sshd on 127.0.0.1
+            data["public_ip"] = t.public_ip
         domain = state.phases["ssh"].detail.get("domain")
         if isinstance(domain, str) and domain:
             data["site_address"] = domain
@@ -271,6 +274,8 @@ class PreflightPhase:
     async def run(self, state: InstallState, ui: WizardBridge) -> InstallState:
         host = self.ctx.host
         ok, desc = await asyncio.to_thread(os_check, host)
+        if state.target.on_server:
+            ok, desc = True, "Linux (this server)"
         ui.progress(f"this computer: {desc}" + ("" if ok else
                     " (not a supported version; continuing on a best-effort basis)"))
         home = host.home()
@@ -307,7 +312,8 @@ class PreflightPhase:
 
 
 # --------------------------------------------------------------------------- phase 3
-def ssh_form(fingerprint: str, first_seen: bool, need_password: bool) -> Form:
+def ssh_form(fingerprint: str, first_seen: bool, need_password: bool,
+             domain: str | None = None) -> Form:
     fields = [FormField(
         name="fingerprint", kind="info", required=False, default=fingerprint,
         label="Server identity (SSH host key fingerprint)",
@@ -325,7 +331,8 @@ def ssh_form(fingerprint: str, first_seen: bool, need_password: bool) -> Form:
             name="password", kind="secret", label="SSH password of the server",
             help="Used once to install a key; password login is switched off afterwards."))
     fields.append(FormField(
-        name="domain", kind="text", required=False, label="Your own domain (optional)",
+        name="domain", kind="text", required=False, default=domain,
+        label="Your own domain (optional)",
         help="Only if its DNS A record already points to this server; otherwise a free "
              "name is used and you can change it later in the panel."))
     return Form(id="ssh", phase="ssh", title="Connect to your server", fields=tuple(fields))
@@ -343,6 +350,8 @@ class SshPhase:
             self.settings.key_path.exists()
 
     async def run(self, state: InstallState, ui: WizardBridge) -> InstallState:
+        if state.target.on_server:
+            return await self._on_server(state, ui)
         t = state.target
         assert t.host is not None
         s = self.settings
@@ -386,7 +395,9 @@ class SshPhase:
             ans = None
             ask_password = (password is None and not key_first) or tries > 0
             if first_seen or ask_password:
-                ans = await ui.ask(ssh_form(fingerprint, first_seen, ask_password))
+                given = detail.get("domain")
+                ans = await ui.ask(ssh_form(fingerprint, first_seen, ask_password,
+                                            given if isinstance(given, str) else None))
                 if ans.values.get("fingerprint_ok") == "different":
                     raise PhaseFailed("the server's fingerprint does not match the one "
                                       "your provider shows; nothing was sent to it")
@@ -433,6 +444,52 @@ class SshPhase:
             raise PhaseFailed("the installer key was installed but the server does not "
                               "accept it")
         ui.progress(f"server identity {fingerprint}; key login works")
+        detail.update(key_login=True, fingerprint=fingerprint)
+        return _with_target(state, fingerprint, detail)
+
+
+    async def _on_server(self, state: InstallState, ui: WizardBridge) -> InstallState:
+        """``start --here`` (ADR 0107): this machine's own sshd on 127.0.0.1. Its host key
+        is checked against /etc/ssh (no question to ask), the admin user gets the
+        installer key through a local shell, then a key login over SSH must work."""
+        t = state.target
+        assert t.host is not None
+        s = self.settings
+        known = KnownHosts(s.known_hosts)
+        try:
+            server_key = await fetch_host_key(t.host, t.ssh_port)
+        except Unreachable as e:
+            raise NeedsUser(f"the SSH server of this machine does not answer on "
+                            f"{t.host}:{t.ssh_port} ({e}); check it runs (systemctl status "
+                            "ssh) and the port, then resume") from None
+        fingerprint = str(server_key.get_fingerprint("sha256"))
+        words = _key_words(_line(server_key))
+        if words not in {tuple(k) for k in here.own_host_keys()}:
+            raise PhaseFailed(f"the SSH server on {t.host}:{t.ssh_port} is not this "
+                              "machine's own (its key is not in /etc/ssh); nothing was sent")
+        if _key_words(known.lookup(t.host, t.ssh_port)) != words:
+            known.forget(t.host, t.ssh_port)  # checked locally just now
+            known.record(t.host, t.ssh_port, server_key)
+        try:
+            key = ensure_keypair(s.key_path)
+        except (asyncssh.KeyImportError, ValueError) as e:
+            raise PhaseFailed(f"cannot read the installer key {s.key_path} ({e})") from None
+        cfg = s.config(state)
+        detail = dict(state.phases["ssh"].detail)
+        if not await _key_login_ok(cfg, known, key):
+            try:
+                await here.bootstrap(cfg, public_key_line(key))
+            except ProvisionError as e:
+                raise PhaseFailed(str(e)) from None
+            except SSHError as e:
+                raise PhaseFailed(f"could not prepare the admin user on this server "
+                                  f"({str(e).splitlines()[0][:300]})") from None
+            if not await _key_login_ok(cfg, known, key):
+                raise PhaseFailed("the installer key was installed but this server's sshd "
+                                  "does not accept it")
+            detail["initial_login"] = "local"
+        ui.progress(f"this server's identity {fingerprint}; key login over "
+                    f"{t.host}:{t.ssh_port} works")
         detail.update(key_login=True, fingerprint=fingerprint)
         return _with_target(state, fingerprint, detail)
 
