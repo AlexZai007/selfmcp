@@ -253,6 +253,44 @@ def add_self_opencode(data: Any, url: str,
     servers[SELF] = body
 
 
+def stale_project_selfs(cf: ConfigFile, url: str) -> list[str]:
+    """Claude Code project folders whose own ``self`` (``projects.<dir>.mcpServers.self``,
+    "local" scope in Claude Code) points anywhere but ``url``. Such an entry wins over the
+    user-level one in that folder, so Claude Code would keep calling an old server."""
+    if cf.client != "claude_code" or cf.fmt != "json":
+        return []
+    out: list[str] = []
+    for proj, pdata in _servers(load(cf), "projects").items():
+        if not isinstance(pdata, Mapping):
+            continue
+        body = _servers(pdata, "mcpServers").get(SELF)
+        if isinstance(body, Mapping) and str(body.get("url")) != url:
+            out.append(str(proj))
+    return out
+
+
+def drop_project_selfs(data: Any, projects: tuple[str, ...]) -> None:
+    """Remove ``self`` from those Claude Code project folders (the backup holds a full
+    copy of the file first; ``rollback-clients`` / the ``.orig`` copy bring it back)."""
+    projs = data.get("projects") if isinstance(data, Mapping) else None
+    if not isinstance(projs, dict):
+        return
+    for p in projects:
+        servers = projs.get(p, {}).get("mcpServers") if isinstance(projs.get(p), dict) \
+            else None
+        if isinstance(servers, dict):
+            servers.pop(SELF, None)
+
+
+def self_mentions(cf: ConfigFile, url: str) -> bool | None:
+    """None without a user-level ``self``; else whether its entry mentions ``url``
+    anywhere (a URL field, or an argument of a local bridge command)."""
+    body = _servers(load(cf), servers_key(cf)).get(SELF)
+    if not isinstance(body, Mapping):
+        return None
+    return url in json.dumps(_plain(body))
+
+
 def has_self(cf: ConfigFile, url: str | None = None) -> bool:
     key = servers_key(cf)
     body = _servers(load(cf), key).get(SELF)

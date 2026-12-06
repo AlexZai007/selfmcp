@@ -44,11 +44,13 @@ from selfmcp_installer.device.hub import (
     ConnectionInfo,
     HubApi,
     HubError,
+    HubUnavailable,
     OwnerSession,
     check_binding,
 )
 from selfmcp_installer.migrate.ledger import Ledger
 from selfmcp_installer.migrate.plan import MigrationPlan
+from selfmcp_installer.progress import RETRY_LATER, report_problem
 
 TITLES: Mapping[ClientId, str] = {"claude_code": "Claude Code",
                                   "claude_desktop": "Claude Desktop and claude.ai",
@@ -80,6 +82,7 @@ class ClientsContext:
     mode: Mode = "cloud"
     poll_attempts: int = 30
     poll_interval_s: float = 2.0
+    signin_timeout: float = 180.0  # a client CLI waiting for the browser sign-in
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
     backup_dir: Path | None = None
@@ -112,7 +115,9 @@ def login_form(client: ClientId, ctx: ClientsContext) -> Form:
                     f"that opens. {pick}",
         "claude_desktop": "In claude.ai open Settings > Connectors > Add custom connector. "
                           f"Paste {ctx.server_url}, name it self, click Connect and approve. "
-                          "It appears in Claude Desktop and the mobile app too.",
+                          "It appears in Claude Desktop and the mobile app too. If a "
+                          "connector there still uses an older SelfMCP address, remove "
+                          "it first (the installer cannot change claude.ai for you).",
     }[client]
     return _confirm(f"clients.{client}.login", f"Sign in {TITLES[client]} to SelfMCP",
                     steps, "I approved it")
@@ -198,6 +203,54 @@ async def _replace_foreign(client: ClientId, ctx: ClientsContext, ui: WizardBrid
             C.edit(cf, functools.partial(C.remove_self, cf=cf))
 
 
+async def clean_stale_selfs(client: ClientId, ctx: ClientsContext, ui: WizardBridge,
+                            files: Sequence[C.ConfigFile]) -> int:
+    """Never leave a client pointing at an old SelfMCP address (first real install,
+    2026-12-06: a project-level ``self`` in ``~/.claude.json`` kept the old address and
+    won over the new user-level one). Claude Code: every project folder's ``self`` that
+    is not the new address is removed. Claude Desktop: a local ``self`` that does not
+    mention the new address is removed (its connector lives in claude.ai now). The
+    client backup taken before this holds a full copy of each file. Returns how many
+    entries were removed; a file that cannot be edited is recorded as a problem."""
+    url = ctx.server_url
+    removed = 0
+    for cf in files:
+        try:
+            if client == "claude_code":
+                stale = tuple(C.stale_project_selfs(cf, url))
+                if not stale:
+                    continue
+                for _ in range(3):  # Claude Code may rewrite the file meanwhile
+                    try:
+                        C.edit(cf, functools.partial(C.drop_project_selfs, projects=stale))
+                        break
+                    except C.ConfigError:
+                        await ctx.sleep(0.5)
+                else:
+                    raise C.ConfigError(f"{cf.path.name} kept changing")
+                removed += len(stale)
+                ui.progress(f"{TITLES[client]}: removed an old self entry from "
+                            f"{len(stale)} project folder(s)")
+            elif client == "claude_desktop" and C.self_mentions(cf, _origin(url)) is False:
+                await _ensure_closed(client, ctx, ui)
+                C.edit(cf, functools.partial(C.remove_self, cf=cf))
+                removed += 1
+                ui.progress(f"{TITLES[client]}: removed an old self entry from "
+                            f"{cf.path.name}")
+        except (C.ConfigError, OSError, PhaseFailed) as e:
+            dirs = ", ".join(C.stale_project_selfs(cf, url)) if client == "claude_code" \
+                else ""
+            fix = (f"In each of these folders run `claude mcp remove self -s local`: {dirs}"
+                   if dirs else f"Remove the entry named self from {cf.path}")
+            report_problem(ui, item=f"{TITLES[client]}: old self entry",
+                           reason=f"still points at an old address ({e})", fix=fix)
+    return removed
+
+
+def _origin(url: str) -> str:
+    return url[: -len("/mcp")] if url.endswith("/mcp") else url
+
+
 def _foreign_self(files: Sequence[C.ConfigFile], url: str) -> C.ConfigFile | None:
     """A user-level ``self`` entry the owner made (another URL): never overwritten."""
     for cf in files:
@@ -245,17 +298,43 @@ async def add_self(client: ClientId, ctx: ClientsContext, ui: WizardBridge,
     return True
 
 
+SIGNIN_CLI: Mapping[ClientId, tuple[str, str]] = {"codex": ("codex", "login"),
+                                                  "opencode": ("opencode", "auth")}
+
+
+def signin_command(client: ClientId) -> str | None:
+    cli = SIGNIN_CLI.get(client)
+    return f"{cli[0]} mcp {cli[1]} {C.SELF}" if cli else None
+
+
 async def login(client: ClientId, ctx: ClientsContext, ui: WizardBridge) -> bool:
+    """Codex and OpenCode sign in through their own CLI, which waits for the browser.
+    It runs in a worker thread with a time limit (``signin_timeout``), so the install
+    loop and the wizard stay live; if it does not finish, the client is marked "sign in
+    later" with the exact command and the install goes on (its old entries stay)."""
     if ctx.mode == "local":
         return True
-    cli = {"codex": ("codex", "login"), "opencode": ("opencode", "auth")}.get(client)
+    cli = SIGNIN_CLI.get(client)
     if cli is not None:
         exe = ctx.runner.which(cli[0])
         if exe:
-            r = ctx.runner.run([exe, "mcp", cli[1], C.SELF], timeout=600)
-            if r.ok:
+            cmd = signin_command(client)
+            mins = max(1, round(ctx.signin_timeout / 60))
+            ui.progress(f"{TITLES[client]}: a browser window opens to sign in; approve it "
+                        f"there (waiting up to {mins} minute{'s' if mins != 1 else ''})")
+            try:
+                r = await asyncio.to_thread(ctx.runner.run, [exe, "mcp", cli[1], C.SELF],
+                                            timeout=ctx.signin_timeout)
+            except Exception as e:
+                r = None
+                ui.progress(f"{TITLES[client]}: sign-in could not start ({type(e).__name__})")
+            if r is not None and r.ok:
                 return True
-            ui.progress(f"{cli[0]} mcp {cli[1]} did not finish; follow the steps on screen")
+            report_problem(ui, item=f"{TITLES[client]}: sign in later",
+                           reason="the sign-in did not finish in time",
+                           fix=f"In a terminal run `{cmd}` and approve it in the browser. "
+                               "Your old MCP entries stay in place until then.")
+            return False
     ans = await ui.ask(login_form(client, ctx))
     return ans.flag("done")
 
@@ -396,6 +475,8 @@ async def rewrite_client(client: ClientId, rec: ClientRewrite | None, ctx: Clien
             return rec
         rec = rec.model_copy(update={"self_added": True})
         ui.progress(f"{TITLES[client]}: self added")
+    if ctx.mode == "cloud" or client != "claude_desktop":
+        await clean_stale_selfs(client, ctx, ui, files)  # every run: resumes included
     if not rec.login_done:
         if not await login(client, ctx, ui):
             return rec
@@ -436,10 +517,26 @@ async def rewrite_all(state: InstallState, ui: WizardBridge,
             ui.progress(f"{TITLES[client]}: claude.ai cannot reach a local server; its "
                         "entries stay")
             continue
-        rec = await rewrite_client(client, recs.get(client), ctx, ui)
+        try:
+            rec = await rewrite_client(client, recs.get(client), ctx, ui)
+        except HubUnavailable as e:  # the server is gone: pause (Retry / Skip)
+            raise PhaseFailed(f"{TITLES[client]}: {e}") from None
+        except Exception as e:
+            report_problem(ui, item=TITLES[client],
+                           reason=f"not switched to SelfMCP ({_plain_error(e)})",
+                           fix=f"Its old MCP entries stay and keep working. Run: "
+                               f"{RETRY_LATER}")
+            continue
         recs[client] = rec
         state = state.touch(clients=tuple(recs.values()))
     return state
+
+
+def _plain_error(e: Exception) -> str:
+    text = " ".join(str(e).split())[:300]
+    if isinstance(e, PhaseFailed | HubError | C.ConfigError):
+        return text or type(e).__name__
+    return f"unexpected error: {type(e).__name__}" + (f": {text}" if text else "")
 
 
 def complete(state: InstallState, plan: MigrationPlan) -> bool:
