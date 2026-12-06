@@ -6,7 +6,9 @@ Purpose: the local web wizard of ARCH §13.2 and its phases 2 "wizard", 5 "owner
 Interface:
 - `WebWizard`: the real `WizardBridge` + `DownloadSink`. `127.0.0.1` only, `Host`/`Origin`
   checks, one-time `/<token>` link swapped for an HttpOnly SameSite=Strict cookie, CSRF on
-  every POST, CSP without script, `no-store`; `mint_url()`, `finish()`.
+  every POST, CSP without script, `no-store`; `mint_url()`, `finish()`. Serves from its own
+  thread (a busy install loop never freezes it); stepper (`stages.py`), live meter, Retry /
+  Skip, problems on the last screen (ADR 0108).
 - `render.py`: forms to HTML in the panel style (ADR 0099), no script: `Form.layout="rows"`
   = one row and a segmented control per choice; `FormField.show_when` hides a field via
   CSS `:has()` until that choice is picked; `render_done` = the last screen.

@@ -35,7 +35,7 @@ from selfmcp_installer.clients.system import (
     PsutilProbe,
     SubprocessRunner,
 )
-from selfmcp_installer.contracts.phase import NeedsUser, status_line
+from selfmcp_installer.contracts.phase import NeedsUser, reopen_problems, status_line
 from selfmcp_installer.contracts.state import InstallState, StateError, Target
 from selfmcp_installer.daemon import (
     REOPEN,
@@ -48,6 +48,7 @@ from selfmcp_installer.daemon import (
     wait_status,
 )
 from selfmcp_installer.device.hub import HubError, OwnerSession
+from selfmcp_installer.progress import ProblemLog
 
 app = typer.Typer(name="selfmcp-install", add_completion=False,
                   invoke_without_command=True)
@@ -507,6 +508,9 @@ def resume(
     vaultd_image: Annotated[str | None, typer.Option(
         help="SelfMCP vault image, local mode (needed until a release pins one)")] = None,
     no_browser: Annotated[bool, typer.Option(hidden=True)] = False,
+    retry_problems: Annotated[bool, typer.Option(
+        "--retry-problems", help="Run again every step that listed something that did "
+        "not work (files not uploaded, AI apps not signed in, skipped steps)")] = False,
 ) -> None:
     """Continue after NEEDS_USER, a stop or a restart; reopens the installer window."""
     password = _read_password(password_stdin)
@@ -522,11 +526,24 @@ def resume(
     if state is None:
         _say("FAILED: preflight: no install in progress; run: selfmcp-install start")
         return
+    was_done = state.done
+    if retry_problems:
+        if h.daemon_alive() and not was_done:
+            _say(read_status(h))
+            typer.echo("The installer is still running; run this again when it is done.")
+            return
+        state, again = reopen_problems(state)
+        if again:
+            ProblemLog(h.root, str(state.install_id)).archive()
+            h.save(state)
+            typer.echo("Running again: " + ", ".join(again))
+        else:
+            typer.echo("Nothing to run again: no step listed a problem.")
     if state.done:
         _say("DONE")
         return
     t0 = time.time()
-    if h.daemon_alive():
+    if h.daemon_alive() and not was_done:
         h.request(REOPEN)
         h.request(RETRY)
         _say(read_status(h))

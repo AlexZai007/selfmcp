@@ -36,7 +36,13 @@ from typing import Any, Literal, Protocol
 from pydantic import SecretStr, ValidationError
 
 from selfmcp_core.connectors.secretscan import secret_value_reason
-from selfmcp_installer.contracts.phase import NeedsUser, Phase, status_line, step
+from selfmcp_installer.contracts.phase import (
+    PROBLEMS_KEY,
+    NeedsUser,
+    Phase,
+    status_line,
+    step,
+)
 from selfmcp_installer.contracts.state import (
     FINISHED,
     InstallState,
@@ -47,6 +53,7 @@ from selfmcp_installer.contracts.state import (
 )
 from selfmcp_installer.contracts.types import PHASE_ORDER, OsName, PhaseId
 from selfmcp_installer.contracts.ui import Answers, Form, WizardBridge
+from selfmcp_installer.progress import RUN_LATER, Problem, ProblemLog
 from selfmcp_installer.upload.api import InstallerApi, OwnerSessionSource
 
 HostKind = Literal["macos", "windows", "linux"]
@@ -62,6 +69,25 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_NO_WINDOW = 0x08000000
 STOPPED_HINT = "the installer process stopped; run: selfmcp-install resume"
 REPLACE_TRIES = 8  # ~5 s in all with the backoff
+# Phases every later one needs (no server or owner account without them): an error there
+# pauses with Retry only. Any other phase is skipped on an unexpected error, or on the
+# owner's "Skip this step", and the install goes on (owner rule, 2026-12-06).
+ESSENTIAL: frozenset[PhaseId] = frozenset({"preflight", "wizard", "ssh", "provision",
+                                           "owner"})
+
+
+def _short(text: str) -> str:
+    one = " ".join(str(text).split())
+    return one[:400] if one else "no details"
+
+
+def _safe_phase(state: InstallState, pid: PhaseId, **changes: Any) -> InstallState:
+    """``with_phase`` whose message can never be what crashes the daemon."""
+    try:
+        return state.with_phase(pid, **changes)
+    except ValidationError:
+        return state.with_phase(pid, **{**changes, "message": "unexpected error (details "
+                                        "in ~/.selfmcp/install.log)"})
 
 
 # ---------------------------------------------------------------------- host
@@ -553,6 +579,16 @@ class RunBridge:
         self.daemon.home.log(line)
         self.inner.progress(line)
 
+    def show_meter(self, meter: Any) -> None:
+        show = getattr(self.inner, "show_meter", None)
+        if callable(show):
+            show(meter)
+
+    def problem(self, *, item: str, reason: str, fix: str) -> None:
+        """One item did not work: recorded, listed at the end; the install goes on."""
+        self.daemon.add_problem(item=item, reason=reason, fix=fix)
+        self.inner.progress(f"Not done: {item} ({reason})")
+
     async def needs_user(self, msg: str) -> None:
         phase = self.daemon.current_phase or "preflight"
         self.daemon.waiting(phase, msg)
@@ -580,6 +616,10 @@ class Daemon:
         self.state: InstallState | None = None
         self.current_phase: PhaseId | None = None
         self._checkpoint: InstallState | None = None
+        self.skip_signal = asyncio.Event()
+        self.paused: PhaseId | None = None  # a phase stopped and waits for Retry or Skip
+        self._problems: ProblemLog | None = None
+        self._phase_problems = 0
         ctx.checkpoint = self.checkpoint
         # The installer API's sign-in asks the owner through the running daemon's wizard,
         # on the phase that needed it (ADR 0071).
@@ -642,6 +682,7 @@ class Daemon:
     async def run(self, state: InstallState) -> InstallState:
         state = await self.resume_state(state)
         self.save(state)
+        self._problems = ProblemLog(self.home.root, str(state.install_id))
         by_id = {p.id: p for p in self.phases}
         while True:
             state = await self._pass(state, by_id)
@@ -653,10 +694,85 @@ class Daemon:
                 await self._sign_out()
                 return state
             self.home.log(status_line(state))
-            if not await self.wait_retry():
-                self.home.log("stopped waiting for the owner; run resume to continue")
-                return state
+            self.paused = state.current()
+            self._skip_wanted = False
+            try:
+                if not await self.wait_retry():
+                    self.home.log("stopped waiting for the owner; run resume to continue")
+                    return state
+            finally:
+                paused, self.paused = self.paused, None
+            if self._skip_wanted and paused is not None and self.skippable(paused):
+                state = self._skip(state, paused)
+                self.save(state)
+                await self.push(state)
+                continue
             self.home.log("retry")
+
+    # -- problems and skipping ----------------------------------------------------
+
+    _skip_wanted = False
+
+    def add_problem(self, *, item: str, reason: str, fix: str = RUN_LATER) -> None:
+        """One item did not work (``progress.report_problem``): kept for the last screen
+        and counted on the phase, so ``resume --retry-problems`` runs it again."""
+        self._phase_problems += 1
+        self.home.log(f"problem: {item}: {reason}")
+        if self._problems is None:
+            return
+        try:
+            self._problems.add(item, reason, fix, phase=self.current_phase or "")
+        except OSError as e:
+            self.home.log(f"problem not saved ({type(e).__name__})")
+
+    def problems(self) -> list[Problem]:
+        return self._problems.all() if self._problems is not None else []
+
+    def skippable(self, pid: PhaseId | None) -> bool:
+        """A paused phase may be skipped when the steps after it can do without it."""
+        return pid is not None and pid not in ESSENTIAL
+
+    def can_skip(self) -> bool:
+        return self.skippable(self.paused)
+
+    def request_skip(self) -> None:
+        """The wizard's "Skip this step" (call it on the daemon's loop)."""
+        if self.paused is not None and self.skippable(self.paused):
+            self._skip_wanted = True
+            self.retry_signal.set()
+
+    def _skip(self, state: InstallState, pid: PhaseId) -> InstallState:
+        from selfmcp_installer.wizard.stages import stage_name
+
+        why = state.phases[pid].message or "it stopped"
+        self.current_phase = pid
+        self.add_problem(item=f"Step skipped: {stage_name(pid)}", reason=why)
+        self.current_phase = None
+        self.home.log(f"{pid}: skipped by the owner")
+        return self._with_problems(state.with_phase(
+            pid, status="skipped", message=_short(f"skipped by you: {why}")), pid, 1)
+
+    def _with_problems(self, state: InstallState, pid: PhaseId, n: int) -> InstallState:
+        """Count the problems on the phase record (``resume --retry-problems``)."""
+        if n <= 0:
+            return state
+        rec = state.phases[pid]
+        old = rec.detail.get(PROBLEMS_KEY)
+        total = (old if isinstance(old, int) else 0) + n
+        return state.with_phase(pid, detail={**rec.detail, PROBLEMS_KEY: total})
+
+    def _crashed(self, before: InstallState, pid: PhaseId, e: Exception) -> InstallState:
+        """An unexpected error in a phase: never a dead process. A step the later ones
+        need pauses (Retry); any other is skipped, recorded and the install goes on."""
+        from selfmcp_installer.wizard.stages import stage_name
+
+        what = _short(f"unexpected error ({type(e).__name__}: {mask_secrets(str(e))})")
+        self.home.log(f"{pid}: {what}")
+        if pid in ESSENTIAL:
+            return _safe_phase(before, pid, status="failed", message=what)
+        self.add_problem(item=f"Step not finished: {stage_name(pid)}", reason=what)
+        return _safe_phase(before, pid, status="skipped",
+                           message=_short(f"skipped after an error: {what}"))
 
     def _summary(self, state: InstallState) -> None:
         """The last screen and ``~/.selfmcp/summary.md`` (ADR 0103)."""
@@ -698,6 +814,10 @@ class Daemon:
             self.current_phase = pid
             self.save(state)
             self._checkpoint = None
+            self._phase_problems = 0
+            show = getattr(self.ui, "show_meter", None)
+            if callable(show):
+                show(None)  # the last phase's meter is not this one's
             before = state
             try:
                 state = await step(phase, state, self.ui)
@@ -708,7 +828,11 @@ class Daemon:
                 state = before.with_phase(
                     pid, status="failed", message="the step produced data that looked like "
                     "a secret and was not saved; run resume to try again")
+            except Exception as e:
+                state = self._crashed(before, pid, e)
             state = self._keep_checkpoint(pid, state)
+            state = self._with_problems(state, pid, self._phase_problems)
+            self._phase_problems = 0
             self.save(state)
             await self.push(state)
             self.current_phase = None
@@ -793,7 +917,22 @@ async def serve(ctx: FlowContext, *, open_browser: bool = True) -> InstallState 
         ctx.home.log("no install state; nothing to do")
         return None
     retry = asyncio.Event()
-    web = WebWizard(on_retry=retry.set)
+    loop = asyncio.get_running_loop()
+    holder: dict[str, Daemon] = {}
+
+    def on_skip() -> None:
+        d = holder.get("daemon")
+        if d is not None:
+            d.request_skip()
+
+    # the web server answers from its own thread: hand its signals to this loop
+    def retry_soon() -> None:
+        loop.call_soon_threadsafe(retry.set)
+
+    def skip_soon() -> None:
+        loop.call_soon_threadsafe(on_skip)
+
+    web = WebWizard(on_retry=retry_soon, on_skip=skip_soon)
     await web.start()
     ctx.downloads = web
     ctx.wizard_url = web.mint_url
@@ -816,18 +955,32 @@ async def serve(ctx: FlowContext, *, open_browser: bool = True) -> InstallState 
 
     phases = collect_phases(ctx, state.target.mode)
     daemon = Daemon(ctx, web, phases, retry_signal=retry, on_reopen=reopen)
+    holder["daemon"] = daemon
     web.status = lambda: status_line(daemon.state) if daemon.state is not None else ""
+    web.state = lambda: daemon.state
+    web.problems = daemon.problems
+    web.can_skip = daemon.can_skip
     poller = asyncio.create_task(serve_reopen()) if here else None
+    crashed = False
     try:
         if (open_browser or here) and not state.done and \
                 state.phases["wizard"].status in FINISHED:
             await reopen()  # resumed past phase 2: the owner needs a fresh window
-        return await daemon.run(state)
+        try:
+            return await daemon.run(state)
+        except Exception as e:
+            crashed = True
+            ctx.home.log(f"installer error: {type(e).__name__}: {mask_secrets(str(e))}")
+            await web.needs_user("The installer hit an unexpected error and stopped. Run "
+                                 "selfmcp-install resume to continue where it stopped "
+                                 "(details: ~/.selfmcp/install.log).")
+            return daemon.state
     finally:
         if poller is not None:
             poller.cancel()
         # the summary page stays up a while (it is also in ~/.selfmcp/summary.md)
-        await web.finish(grace=300.0 if daemon.state and daemon.state.done else 0.0)
+        shown = (daemon.state is not None and daemon.state.done) or crashed
+        await web.finish(grace=300.0 if shown else 0.0)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

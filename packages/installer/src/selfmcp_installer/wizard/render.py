@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from html import escape
+from typing import Any
 
 from pydantic import SecretStr
 
@@ -79,7 +80,27 @@ button{margin-top:18px;padding:10px 18px;border:0;border-radius:var(--r);
 background:var(--btn);color:var(--btn-ink);font:inherit;font-weight:600;cursor:pointer}
 .error{color:var(--bad);background:var(--bad-soft);border-radius:var(--r);
 padding:8px 12px;font-weight:600}
-ol.log{font:12.5px/1.45 var(--mono);color:var(--muted);padding-left:22px}
+.steps{list-style:none;margin:0 0 22px;padding:0;display:flex;flex-wrap:wrap;gap:4px 6px}
+.steps li{font-size:12.5px;padding:3px 9px;border-radius:999px;background:var(--soft);
+color:var(--muted)}
+.steps li.done{color:var(--ok)}
+.steps li.current{background:var(--accent);color:#fff;font-weight:600}
+.steps li.skipped{text-decoration:line-through}
+.stepno{color:var(--muted);font-size:13px;font-weight:600;margin:0 0 4px}
+progress{display:block;width:100%;height:8px;margin:10px 0;border:0;border-radius:999px;
+background:var(--soft);overflow:hidden;-webkit-appearance:none;appearance:none}
+progress::-webkit-progress-bar{background:var(--soft);border-radius:999px}
+progress::-webkit-progress-value{background:var(--accent);border-radius:999px}
+progress::-moz-progress-bar{background:var(--accent);border-radius:999px}
+.meter dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 14px;margin:6px 0 0;
+font-size:14px}.meter dt{color:var(--muted)}.meter dd{margin:0;overflow-wrap:anywhere}
+.bad{color:var(--bad)}
+.details{margin:22px 0 0;font-size:13.5px;color:var(--muted)}
+.details summary{cursor:pointer}
+.details ul{margin:8px 0 0;padding-left:18px}.details li{margin:2px 0}
+.problems li{margin:6px 0}.problems .fix{color:var(--muted);font-size:13.5px}
+.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button.secondary{background:var(--soft);color:var(--ink)}
 .words{display:flex;gap:8px;flex-wrap:wrap}.words input{width:9em}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 """
@@ -215,8 +236,106 @@ def render_form(form: Form, *, csrf: str, error: str | None = None,
 
 
 def render_log(lines: Iterable[str]) -> str:
+    """Kept for other callers; the wizard pages use ``render_details``."""
+    return render_details(lines, open_=True)
+
+
+def render_details(lines: Iterable[str], *, open_: bool = False,
+                   toggle: str | None = None) -> str:
+    """What the installer did, in its own words, newest last, collapsed by default.
+    ``toggle``: a page that refreshes itself would close a ``<details>`` on every refresh,
+    so there a link (``/?details=1``) opens and closes the list instead."""
     items = "".join(f"<li>{escape(x)}</li>" for x in lines)
-    return f'<ol class="log">{items}</ol>' if items else ""
+    if not items:
+        return ""
+    if toggle is not None:
+        label = "Hide details" if open_ else "Show details"
+        body = f"<ul>{items}</ul>" if open_ else ""
+        return f'<div class="details"><a href="{escape(toggle)}">{label}</a>{body}</div>'
+    attr = " open" if open_ else ""
+    return (f'<details class="details"{attr}><summary>Details</summary><ul>{items}</ul>'
+            "</details>")
+
+
+_MARKS = {"done": "✓ ", "skipped": "– "}
+
+
+def render_stepper(views: Iterable[Any]) -> str:
+    """Every stage as a pill: done (green tick), current (blue), next (grey), skipped."""
+    items = []
+    for v in views:
+        cur = ' aria-current="step"' if v.status == "current" else ""
+        items.append(f'<li class="{escape(v.status)}"{cur}>{_MARKS.get(v.status, "")}'
+                     f"{escape(v.name)}</li>")
+    if not items:
+        return ""
+    return f'<ol class="steps" aria-label="Install steps">{"".join(items)}</ol>'
+
+
+def step_heading(views: Iterable[Any]) -> str:
+    """"Step 6 of 9: Upload your notes", shown over the page title."""
+    vs = list(views)
+    cur = next((v for v in vs if v.status == "current"), None)
+    if cur is None:
+        return ""
+    return f'<p class="stepno">Step {cur.number} of {len(vs)}: {escape(cur.name)}</p>'
+
+
+def _size(n: int) -> str:
+    if n < 1024 * 1024:
+        return f"{max(n, 0) / 1024:.0f} KB"
+    return f"{n / (1024 * 1024):.1f} MB"
+
+
+def _time_left(s: float | None) -> str:
+    if s is None:
+        return "working it out"
+    if s < 60:
+        return "less than a minute"
+    m = round(s / 60)
+    return f"about {m} minute{'s' if m != 1 else ''}"
+
+
+def short_name(name: str, limit: int = 60) -> str:
+    """A long path as its start and its file name: ``vaults/Main/…/Long note.md``."""
+    if len(name) <= limit:
+        return name
+    head, _, tail = name.rpartition("/")
+    if head and len(tail) < limit - 8:
+        return f"{head[:limit - len(tail) - 2]}…/{tail}"
+    half = limit // 2
+    return f"{name[:half]}…{name[-half:]}"
+
+
+def render_meter(m: Any) -> str:
+    """A live card for one long job (``progress.Meter``): bar, counts, size, the item
+    being worked on, failures so far and a rough time left."""
+    pct = round(m.fraction() * 100)
+    rows = [("Done", escape(f"{m.done} of {m.total} {m.unit}"))]
+    if m.total_bytes:
+        rows.append(("Size", escape(f"{_size(m.done_bytes)} of {_size(m.total_bytes)}")))
+    if m.current:
+        rows.append(("Now", f"<code>{escape(short_name(m.current))}</code>"))
+    rows.append(("Time left", escape(_time_left(m.seconds_left()))))
+    if m.failed:
+        rows.append(("Not done", f'<span class="bad">{m.failed} (listed at the end; the '
+                                 "install goes on)</span>"))
+    dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows)
+    return (f'<div class="card meter"><h2>{escape(m.title)}</h2>'
+            f'<progress max="100" value="{pct}" aria-label="{pct}%">{pct}%</progress>'
+            f"<dl>{dl}</dl></div>")
+
+
+def render_problems(problems: Iterable[Any], *, title: str = "What did not work") -> str:
+    """Every recorded problem (``progress.Problem``) with what to do about it."""
+    ps = list(problems)
+    if not ps:
+        return ""
+    lis = "".join(f"<li><strong>{escape(p.item)}</strong>: {escape(p.reason)}"
+                  f'<div class="fix">What to do: {_rich(p.fix)}</div></li>' for p in ps)
+    return (f'<div class="card problems"><h2>{escape(title)} ({len(ps)})</h2>'
+            '<p class="muted">The install did not stop for these. You can fix them later.'
+            f"</p><ul>{lis}</ul></div>")
 
 
 # Lucide-style line icons (24x24, stroke = currentColor), the panel's set (ADR 0099).
