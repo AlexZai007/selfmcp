@@ -31,6 +31,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from selfmcp_core.clock import Clock, system_clock
@@ -68,6 +69,9 @@ FAMILY = {"claude_code": "claude-code", "codex": "codex", "cursor": "other",
 CLIENT_TITLE = {"claude_code": "Claude Code", "codex": "Codex", "cursor": "Cursor",
                 "claude_desktop": "Claude Desktop", "opencode": "OpenCode"}
 _PLAIN = re.compile(r"^[^\x00-\x1f\x7f]{0,300}$")
+PASSKEY_LINK_TTL = timedelta(minutes=30)
+MAX_PASSKEY_LINKS = 20
+PASSKEY_DEVICES: Mapping[str, str] = {"laptop": "This computer", "phone": "Phone"}
 _AAD_BACKUP = b"setup-backup"
 _AAD_RESTIC = b"setup-restic"
 
@@ -78,6 +82,26 @@ class SetupError(Exception):
     def __init__(self, status: int, message: str, *, reauth: bool = False) -> None:
         super().__init__(message)
         self.status, self.reauth = status, reauth
+
+
+class PasskeyRetry(SetupError):
+    """The passkey was created but the password was wrong: ``pending`` (signed, public
+    data only, 5 minutes) lets the page retry with another password without creating a
+    second passkey on the device."""
+
+    def __init__(self, message: str, pending: str) -> None:
+        super().__init__(403, message)
+        self.pending = pending
+
+
+def _is_ip(host: str) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return True
 
 
 def _code_hash(code: str) -> str:
@@ -101,6 +125,7 @@ class Deps:
     skills_root: Any = None
     calllog: Any = None
     engine: Any = None
+    passkeys: Any = None  # ``auth.passkeys.Passkeys`` of the approvals module
     overrides: dict[str, Any] = field(default_factory=dict)
 
     def refresh(self) -> Deps:
@@ -145,6 +170,13 @@ class Deps:
             except ImportError:
                 pass
         self.calllog = self.calllog or ctx.services.calllog
+        if self.passkeys is None:
+            try:
+                from selfmcp_server.modules.approvals import get_module as approvals_of
+
+                self.passkeys = approvals_of(ctx).passkeys
+            except (KeyError, ImportError, AttributeError):
+                pass
         if self.engine is None and not ctx.settings.use_fakes:
             try:
                 self.engine = ctx.engine
@@ -289,11 +321,138 @@ class SetupService:
         await auth.store.log_event("setup_owner", ok=True, detail=f"kind={kind}")
         return phrase
 
+    def _passkeys(self) -> Any:
+        pk = self.deps.refresh().passkeys
+        if pk is None:
+            raise SetupError(503, "this server has no passkey module; continue without a "
+                             "passkey (your authenticator app signs you in)")
+        return pk
+
     async def passkey_link(self, device: str) -> str:
+        """A one-time link to ``/setup/passkey/<token>`` on the server's own origin, where
+        the owner adds a passkey (ADR 0108). Valid 30 minutes, until one passkey is added
+        with it. The wizard then sees the passkey in ``status``."""
         await self._open_setup()
-        raise SetupError(409, "this server cannot register passkeys from the installer yet; "
-                         "continue without a passkey (your authenticator app signs you in) "
-                         "and add one later in the panel: Advanced -> Security")
+        if device not in PASSKEY_DEVICES:
+            raise SetupError(400, "device must be laptop or phone")
+        pk = self._passkeys()
+        host = urlsplit(pk.origin).hostname or ""
+        if _is_ip(host):
+            raise SetupError(409, "passkeys need a host name, and this server is reached by "
+                             "its IP address; continue without a passkey (your "
+                             "authenticator app signs you in) and add one later in the "
+                             "panel once the server has a name")
+        raw = secrets.token_urlsafe(24)
+        now = self.clock.now().timestamp()
+        exp = now + PASSKEY_LINK_TTL.total_seconds()
+
+        def save(d: dict[str, Any]) -> None:
+            links = {k: v for k, v in (d.get("passkey_links") or {}).items()
+                     if isinstance(v, dict) and float(v.get("exp") or 0) > now}
+            links[_code_hash(raw)] = {"device": device, "exp": exp}
+            newest = sorted(links.items(), key=lambda kv: float(kv[1]["exp"]))
+            d["passkey_links"] = dict(newest[-MAX_PASSKEY_LINKS:])
+
+        await self.store.update(save)
+        return f"{pk.origin}/setup/passkey/{raw}"
+
+    def _passkey_link(self, raw: str) -> str:
+        """The device a live link was made for, or 404."""
+        rec = (self.store.load().get("passkey_links") or {}).get(_code_hash(raw or ""))
+        if not isinstance(rec, dict) or float(rec.get("exp") or 0) <= \
+                self.clock.now().timestamp():
+            raise SetupError(404, "this passkey link has expired or was already used; go "
+                             "back to the installer and open the new link it shows")
+        return str(rec.get("device") or "laptop")
+
+    async def passkey_page(self, raw: str) -> dict[str, Any]:
+        """What the passkey page needs: the creation options for this owner (shaped for a
+        built-in authenticator on ``laptop`` and for a phone over the browser's QR code on
+        ``phone``), the signed ceremony state and which password the page asks for."""
+        from selfmcp_server.auth.passkeys import PasskeyError
+
+        device = self._passkey_link(raw)
+        owner = await self._owner()
+        try:
+            opts, state = await self._passkeys().registration_options(owner.id, owner.login)
+        except PasskeyError as e:
+            raise SetupError(409, str(e)) from None
+        sel = dict(opts.get("authenticatorSelection") or {})
+        sel["authenticatorAttachment"] = "platform" if device == "laptop" else "cross-platform"
+        opts["authenticatorSelection"] = sel
+        opts["hints"] = ["client-device"] if device == "laptop" else ["hybrid"]
+        return {"device": device, "options": opts, "state": state,
+                "label": PASSKEY_DEVICES[device],
+                "advanced": self.store.load().get("password_kind") == "advanced"}
+
+    async def passkey_register(self, raw: str, credential: object, state: object,
+                               password: object, label: object, ip: str,
+                               pending: object = None) -> dict[str, Any]:
+        """Verify the browser's new credential and pin it in vaultd with the vault password
+        (vaultd's rule for adding a passkey). The link is used up when it worked."""
+        from selfmcp_core.contracts.vault import (
+            VaultBadCredentials,
+            VaultError,
+            VaultRateLimited,
+            VaultUnavailable,
+        )
+        from selfmcp_server.auth.passkeys import PasskeyError
+
+        device = self._passkey_link(raw)
+        pk = self._passkeys()
+        owner = await self._owner()
+        advanced = self.store.load().get("password_kind") == "advanced"
+        which = "vault password" if advanced else "owner password"
+        if not isinstance(password, str) or not password:
+            raise SetupError(400, f"type your {which} first")
+        if not isinstance(pending, str) and (not isinstance(credential, Mapping)
+                                             or not isinstance(state, str)):
+            raise SetupError(400, "the browser sent no passkey; try again")
+        self._throttle(ip)
+        try:
+            if isinstance(pending, str):
+                new = pk.new_from_state(pending)
+            else:
+                assert isinstance(credential, Mapping) and isinstance(state, str)
+                new = await pk.verify_registration(credential, state)
+        except (PasskeyError, KeyError, ValueError, TypeError):
+            raise SetupError(400, "your browser's passkey was not accepted (the page may be "
+                             "older than 5 minutes); reload the page and try again") from None
+        if new.owner_id != owner.id:
+            raise SetupError(400, "this passkey is for another account; reload the page")
+        vault = self.deps.vault
+        if vault is None:  # no vaultd: the owner password is the proof
+            await self.check_password(password, ip)
+        default_scrubber.add_secret(password)
+        name = label.strip()[:60] if isinstance(label, str) and label.strip() \
+            else PASSKEY_DEVICES[device]
+        try:
+            rec = await pk.add(new, label=name, password=password if vault else None)
+        except VaultBadCredentials:
+            self._auth().limits.lockout.failure(ip)
+            raise PasskeyRetry(f"the {which} is wrong; type it again",
+                               pk.new_state(new)) from None
+        except VaultRateLimited:
+            raise PasskeyRetry("too many attempts; wait a minute and try again",
+                               pk.new_state(new)) from None
+        except VaultUnavailable:
+            raise PasskeyRetry("the vault service is not answering; try again in a minute",
+                               pk.new_state(new)) from None
+        except VaultError as e:
+            raise SetupError(409, f"the vault refused the passkey ({type(e).__name__})") \
+                from None
+        except PasskeyError:
+            raise SetupError(409, "this passkey is already registered on your server") \
+                from None
+        self._auth().limits.lockout.success(ip)
+
+        def used(d: dict[str, Any]) -> None:
+            (d.get("passkey_links") or {}).pop(_code_hash(raw), None)
+
+        await self.store.update(used)
+        await self._auth().store.log_event("setup_passkey", ok=True, ip=ip,
+                                           detail=f"device={device}")
+        return {"ok": True, "label": rec.label, "passkeys": (await self.status())["passkeys"]}
 
     async def totp_begin(self) -> dict[str, str]:
         import pyotp
@@ -402,10 +561,51 @@ class SetupService:
                 "backup, and local cleanup stays off until one has succeeded",
                 "restic_password": restic}
 
-    async def rotate_recovery(self, password: str, ip: str) -> str:
+    async def rotate_recovery(self, password: str, ip: str,
+                              vault_password: str | None = None) -> str:
+        """A new 24-word recovery phrase, returned once (ADR 0108). vaultd wraps the same
+        vault key under it and drops the old wrap, so the old phrase stops working; the
+        vault, its items and the passkeys are untouched. vaultd checks the vault password
+        (the owner password in simple mode, ``vault_password`` in advanced mode)."""
+        from selfmcp_core.contracts.vault import (
+            VaultBadCredentials,
+            VaultError,
+            VaultInvalidParams,
+            VaultRateLimited,
+            VaultUnavailable,
+            VaultUninitialized,
+        )
+
         await self.check_password(password, ip)
-        raise SetupError(409, "this server cannot issue a new recovery phrase yet; use the "
-                         "phrase you wrote down, or make the kit without it")
+        vault = self.deps.refresh().vault
+        if vault is None:
+            raise SetupError(503, "this server runs without the vault service (vaultd), so "
+                             "there is no recovery phrase to replace")
+        advanced = self.store.load().get("password_kind") == "advanced"
+        if advanced and not vault_password:
+            raise SetupError(400, "this server has a separate vault password (advanced "
+                             "mode): type it too to make a new recovery phrase")
+        try:
+            phrase = str(await vault.rotate_recovery(vault_password or password))
+        except VaultBadCredentials:
+            self._auth().limits.lockout.failure(ip)
+            raise SetupError(403, "the vault password is wrong" if advanced else
+                             "the vault did not accept the owner password") from None
+        except VaultRateLimited:
+            raise SetupError(429, "too many attempts; wait a minute and try again") from None
+        except VaultUninitialized:
+            raise SetupError(409, "this server has no vault yet") from None
+        except VaultUnavailable:
+            raise SetupError(503, "the vault service (vaultd) is not answering; try again "
+                             "in a minute") from None
+        except VaultInvalidParams:  # a vaultd from before ADR 0108
+            raise SetupError(409, "this server's vault cannot make a new recovery phrase; "
+                             "update the server, or use the phrase you wrote down") from None
+        except VaultError as e:
+            raise SetupError(409, f"the vault refused ({type(e).__name__})") from None
+        default_scrubber.add_secret(phrase)
+        await self._auth().store.log_event("setup_recovery_rotated", ok=True, ip=ip)
+        return phrase
 
     async def backup_password(self, password: str, ip: str) -> str:
         await self.check_password(password, ip)
@@ -879,6 +1079,12 @@ class SetupService:
             placement, digest = await self._content().put(server_path, data, mine)
         except ContentRefused as e:
             raise SetupError(400, str(e)) from None
+        except OSError as e:  # last resort: one bad file is a reason, never a 500
+            import errno
+
+            status = 507 if e.errno == errno.ENOSPC else 400
+            raise SetupError(status, f"{server_path[:120]}: the server could not store this "
+                             f"file ({e.strerror or type(e).__name__})") from None
 
         def save(d: dict[str, Any]) -> None:
             d.setdefault("uploads", {})[server_path] = {"where": placement.where,

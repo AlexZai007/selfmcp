@@ -173,6 +173,9 @@ _METHODS: tuple[RpcMethod, ...] = (
        "VaultStatus", hide="password approval", approval="vault.policy"),
     _m("change_password", "app", "unlocked", "old new drop_wraps?", "{prf_passkeys,recovery}",
        hide="old new"),
+    # a new recovery phrase replaces the old one, which stops opening the vault (ADR 0108)
+    _m("rotate_recovery", "app", "initialized", "password", "{recovery_phrase}",
+       hide="password"),
     # ---- owner factors pinned in vaultd (ARCH §6.4, §7.1)
     _m("passkey_pin", "app", "initialized",
        "credential_id public_key sign_count label password? approval?", "{pinned}",
@@ -378,6 +381,7 @@ class VaultClient(Protocol):
     # -> {"prf_passkeys": n, "recovery": bool}: the other ways in that still open the vault
     async def change_password(self, old: str, new: str, *,
                               drop_wraps: bool = False) -> Mapping[str, Any]: ...
+    async def rotate_recovery(self, password: str) -> str: ...  # -> new phrase, shown once
 
     # owner factors
     async def passkey_pin(self, credential_id: str, public_key: bytes, sign_count: int,

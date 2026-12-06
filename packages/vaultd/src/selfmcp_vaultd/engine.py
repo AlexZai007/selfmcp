@@ -449,6 +449,18 @@ class Engine:
                                     if p.prf_wrapped_vk),
                 "recovery": self.meta.wrapped_vk_recovery is not None}
 
+    def rpc_rotate_recovery(self, role: str, password: str) -> dict[str, Any]:
+        """A new 24-word phrase wraps the same VK (§6.2); the old wrap is replaced, so the
+        old phrase stops opening the vault. VK itself does not change: items, passkey PRF
+        wraps and the backup key wrap stay valid. The phrase is returned once."""
+        vk = self._vk_from_password(_str(password, "password"))
+        phrase = crypto.new_recovery_phrase()
+        self.meta.wrapped_vk_recovery = crypto.seal(crypto.recovery_key(phrase), vk,
+                                                    b"vk|recovery")
+        self.store.save_meta(self.meta)
+        audit.info("rotate_recovery role=%s", role)
+        return {"recovery_phrase": phrase}
+
     # ------------------------------------------------------------- owner factors
     def _approval(self, wire: Any, action: str, target: ApprovalTarget) -> Verified:
         return self.verifier.verify(wire, action, target, self.clock.now())

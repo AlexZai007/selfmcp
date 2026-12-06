@@ -18,6 +18,7 @@ phase 9 compares the installer's bytes with what the server really keeps.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 MAX_PATH = 1024
+MAX_NAME_BYTES = 255  # one file or folder name, as Linux file systems count it
 _SKILL = re.compile(r"^(?:[^/]+/)*skills/([^/]+)/(.+)$")
 _SKILL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 IMPORTED = "imported"
@@ -56,6 +58,10 @@ def clean_path(server_path: object) -> list[str]:
     parts = server_path.split("/")
     if any(p in ("", ".", "..") for p in parts):
         raise ContentRefused(f"not a clean path: {server_path[:80]!r}")
+    for p in parts:
+        if len(p.encode("utf-8")) > MAX_NAME_BYTES:
+            raise ContentRefused(f"the name {p[:40]!r}... is longer than {MAX_NAME_BYTES} "
+                                 "bytes; shorten it and upload again")
     return parts
 
 
@@ -92,20 +98,32 @@ class SkillFolder:
     def read(self, rel: str) -> bytes | None:
         try:
             full = self._full(rel)
-        except ContentRefused:
+            return full.read_bytes() if full.is_file() and not full.is_symlink() else None
+        except (ContentRefused, OSError):
             return None
-        return full.read_bytes() if full.is_file() and not full.is_symlink() else None
+
+    def exists(self, rel: str) -> bool:
+        try:
+            return (self.root / rel).exists()
+        except OSError:  # a name the file system refuses is not there
+            return False
 
     def write(self, rel: str, data: bytes) -> bytes:
         full = self._full(rel)
-        full.parent.mkdir(parents=True, exist_ok=True)
-        tmp = full.with_name(f".{full.name}.{secrets.token_hex(4)}.tmp")
-        with open(tmp, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, full)
-        return full.read_bytes()
+        # short fixed-size temp name: ".<name>.<hex>.tmp" can pass the 255-byte name limit
+        tmp = full.with_name(f".selfmcp-{secrets.token_hex(8)}.tmp")
+        try:
+            full.parent.mkdir(parents=True, exist_ok=True)
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, full)
+            return full.read_bytes()
+        except OSError as e:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+            raise ContentRefused(_os_reason(f"skills/{rel}", e)) from None
 
 
 class ContentStore:
@@ -121,7 +139,7 @@ class ContentStore:
         if self.skills is None:
             return False
         name = placement.path.split("/", 1)[0]
-        if not (self.skills.root / name).exists():
+        if not self.skills.exists(name):
             return True
         return any(r.get("where") == "skills" and str(r.get("path", "")).split("/", 1)[0]
                    == name for r in mine.values())
@@ -132,7 +150,7 @@ class ContentStore:
         assert self.skills is not None
         now = self.skills.read(placement.path)
         if now is None:
-            return (self.skills.root / placement.path).exists()  # a folder, a link
+            return self.skills.exists(placement.path)  # a folder, a link
         rec = mine.get(server_path) or {}
         return not (rec.get("where") == "skills" and rec.get("path") == placement.path
                     and rec.get("sha256") == sha256(now))
@@ -159,6 +177,8 @@ class ContentStore:
                 message=f"installer import: {placement.path}")
         except NotesError as e:
             raise ContentRefused(f"{server_path[:120]}: {e}") from None
+        except OSError as e:  # anything the notes service did not turn into a reason
+            raise ContentRefused(_os_reason(server_path[:120], e)) from None
         return Placement("notes", rel), sha256(stored)
 
     async def stored_sha256(self, placement: Mapping[str, Any]) -> str | None:
@@ -167,5 +187,22 @@ class ContentStore:
         if where == "skills" and self.skills is not None:
             data = self.skills.read(path)
         elif where == "notes" and self.notes is not None:
-            data = await self.notes.read_stored(path)
+            try:
+                data = await self.notes.read_stored(path)
+            except OSError:  # one unreadable file leaves only itself out of the manifest
+                data = None
         return None if data is None else sha256(data)
+
+
+def _os_reason(where: str, e: OSError) -> str:
+    import errno
+
+    if e.errno in (errno.ENOTDIR, errno.EEXIST):
+        why = "a file already has the name of one of its folders; rename one"
+    elif e.errno == errno.ENAMETOOLONG:
+        why = "a file or folder name is too long for the server; shorten it"
+    elif e.errno == errno.ENOSPC:
+        why = "the server's disk is full"
+    else:
+        why = f"the server could not write this file ({e.strerror or 'I/O error'})"
+    return f"{where}: {why}"

@@ -172,6 +172,8 @@ def make_register(*, settings: ApprovalsSettings | None = None,
             auth.key, public_url=ctx.settings.public_url, rp_id=cfg.rp_id, clock=the_clock,
             vault=vault_of)
 
+        auth.passkeys = passkeys  # the MCP sign-in page offers them first (ADR 0108)
+
         async def owner_id() -> uuid.UUID | None:
             owner = await auth.store.get_owner()
             return owner.id if owner is not None else None

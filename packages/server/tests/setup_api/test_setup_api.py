@@ -109,6 +109,7 @@ def test_owner_setup_flow(h: Any) -> None:
     assert h.c.post("/setup/api/owner", json={"password": PASSWORD}, headers=hd
                     ).status_code == 409
     assert h.c.post("/setup/api/totp", headers=hd).status_code == 409
+    # the default test server is reached by its IP: no passkeys there (ADR 0108)
     r = h.c.post("/setup/api/passkey-link", json={"device": "laptop"}, headers=hd)
     assert r.status_code == 409 and "without a passkey" in r.json()["error"]
     assert h.c.post("/setup/api/statistics", json={"enabled": False}, headers=hd
@@ -135,8 +136,10 @@ def test_owner_setup_flow(h: Any) -> None:
     codes = h.c.post("/setup/api/totp/recovery-codes", json={"password": PASSWORD},
                      headers=hd).json()["recovery_codes"]
     assert len(codes) == 10
+    assert h.c.post("/setup/api/recovery/rotate", json={"password": "wrong password!"},
+                    headers=hd).status_code == 403
     r = h.c.post("/setup/api/recovery/rotate", json={"password": PASSWORD}, headers=hd)
-    assert r.status_code == 409
+    assert r.status_code == 200 and len(r.json()["recovery_phrase"].split()) == 24
     assert totp.now()
 
 
@@ -547,3 +550,40 @@ def test_connect_moves_a_remote_mcp_with_its_header(h: Any) -> None:
     assert r.status_code == 200 and r.json()["status"] == "unsupported", r.text
     assert h.c.post("/setup/api/connect", headers=s, json={"entry": 3}).status_code == 400
     assert h.c.post("/setup/api/connect", json={"entry": entry}).status_code == 401
+
+
+def test_one_bad_file_is_a_reason_never_a_500(h: Any) -> None:
+    """2026-12-06: a long Cyrillic name failed with HTTP 500. Every way one file can fail
+    answers 4xx with a reason the installer shows, and the next file still works."""
+    totp = owner_ready(h)
+    s = signed_in(h, totp)
+    long_name = "я" * 124 + ".md"  # 251 bytes: fits, with a short temp name
+    cases = {
+        "vaults/Notes/" + "я" * 130 + ".md": "longer than 255 bytes",
+        "vaults/Notes/a?.md": "not allowed in paths",
+        "home/.claude/skills/" + "s" * 300 + "/SKILL.md": "longer than 255 bytes",
+    }
+    for path, why in cases.items():
+        r = h.c.put("/setup/api/files", params={"path": path}, content=b"x", headers=s)
+        assert r.status_code == 400 and why in r.json()["error"], (path, r.text)
+    r = h.c.put("/setup/api/files", params={"path": f"vaults/Notes/{long_name}"},
+                content=b"# long\n", headers=s)
+    assert r.status_code == 200, r.text
+    # a file where a folder is needed, in notes and in a skill
+    ok = h.c.put("/setup/api/files", params={"path": "vaults/Notes/plan"}, content=b"x",
+                 headers=s)
+    assert ok.status_code == 200, ok.text
+    r = h.c.put("/setup/api/files", params={"path": "vaults/Notes/plan/a.md"}, content=b"x",
+                headers=s)
+    assert r.status_code == 400 and "not a folder" in r.json()["error"]
+    skill = "home/.claude/skills/weekly/"
+    assert h.c.put("/setup/api/files", params={"path": skill + "SKILL.md"}, content=b"x",
+                   headers=s).status_code == 200
+    r = h.c.put("/setup/api/files", params={"path": skill + "SKILL.md/more.md"},
+                content=b"x", headers=s)
+    assert r.status_code == 400 and "name of one of its folders" in r.json()["error"]
+    leftovers = [p for p in h.svc.deps.skills_root.rglob("*") if ".selfmcp-" in p.name]
+    assert not leftovers
+    # the manifest still answers, with the files that did land
+    got = h.c.get("/setup/api/manifest", headers=s)
+    assert got.status_code == 200 and f"vaults/Notes/{long_name}" in got.json()["files"]

@@ -11,7 +11,7 @@ Interface:
   (`app=10001,worker=10002,orchestrator=0`), `SOCKET`, `SERVER_KEY_FILE`, `ORIGINS`, `ADMIN_ROLES`.
 - `client.VaultdClient` implements `VaultClient` plus blob streaming (1 MiB chunks); the
   app wraps it in `VaultSecrets`. `engine.Engine` holds the rules, `store.PgStore` the rows.
-- Methods: `status init unlock lock touch set_policy change_password` · `passkey_pin
+- Methods: `status init unlock lock touch set_policy change_password rotate_recovery` · `passkey_pin
   passkey_unpin passkey_list prf_enroll totp_set approval_challenge approval_verify` ·
   `list_meta add_item update_item trash_item restore_item decrypt_for_reveal totp_code blob_put blob_get`
   · `declare_slots bind_slot set_slot resolve_slots resolve_bound write_output unbind` · `seal unseal` · `wrap_server_key unwrap_server_key` (backups, ADR 0078).
