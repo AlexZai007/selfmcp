@@ -76,6 +76,14 @@ A random, owner-rotatable id is the smallest thing that makes "how many installs
 many active, how many online" countable; keeping it out of the daily report keeps the
 detailed data unlinkable. SQLite keeps the collector one container with one file.
 
-## Results
-See the commit log of this ADR: unit, snapshot, privacy, in-process and real-HTTP
-collector tests; live check on the test server (below).
+## Results (2026-12-06)
+| Check | Result |
+|---|---|
+| `uv run pytest packages/server/tests/telemetry packages/telemetry-relay packages/server/tests/panel packages/core/tests` + wizard statistics tests (test DB) | 1238 passed, 1 skipped (live account) |
+| `ruff`, `mypy packages` on the touched files | clean (remaining mypy errors are in `packages/cloud`, another workstream's work in progress) |
+| gitleaks `dir` over every touched path | no leaks |
+| Collector image (amd64) built from the Dockerfile, run read-only | heartbeat `204`, dashboard behind basic auth |
+| Owner's test server: the collector as an extra compose project on the stack's edge network, the existing Caddy routes `/v1/*` and `/stats` to it with `log_skip` | a real heartbeat from the owner's stack (sender code of this ADR run once inside the app container, owner's stored choice untouched) answered `204`; dashboard: 1 online, 1 install; no line for these paths in Caddy's log; the SQLite files hold neither the server's nor the client's address |
+
+The test server's Caddyfile was edited by hand (the installer re-renders it on a reinstall);
+the Cloud host gets the same routes from its own front proxy.
