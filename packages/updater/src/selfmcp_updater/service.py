@@ -36,6 +36,7 @@ from selfmcp_updater.compose import (
 )
 from selfmcp_updater.driver import CheckOutcome, NotInitialised, Updater
 from selfmcp_updater.feed import FeedError, feed_from_url
+from selfmcp_updater.host import HostDir
 from selfmcp_updater.minisign import Ed25519Verifier
 from selfmcp_updater.store import Busy, FileUpdaterStore
 
@@ -52,6 +53,8 @@ class UpdaterSettings:
     feed: str = ""
     token: str = ""
     listen: str = "0.0.0.0:8095"
+    host_dir: Path | None = None  # shared by every stack's updater on the host (ADR 0106)
+    tick_s: float = LOOP_EVERY_S
     utc_offset: timedelta = field(default_factory=lambda: timedelta(
         seconds=time.localtime().tm_gmtoff))
 
@@ -63,6 +66,10 @@ class UpdaterSettings:
             kw["data_dir"] = Path(e["SELFMCP_UPDATER_DATA"])
         if e.get("SELFMCP_STACK_DIR"):
             kw["stack_dir"] = Path(e["SELFMCP_STACK_DIR"])
+        if e.get("SELFMCP_UPDATER_HOST_DIR"):
+            kw["host_dir"] = Path(e["SELFMCP_UPDATER_HOST_DIR"])
+        if e.get("SELFMCP_UPDATER_TICK_S"):  # how often `due()` is asked; tests shorten it
+            kw["tick_s"] = max(1.0, float(e["SELFMCP_UPDATER_TICK_S"]))
         if e.get("SELFMCP_UPDATER_UTC_OFFSET_MIN"):
             kw["utc_offset"] = timedelta(minutes=int(e["SELFMCP_UPDATER_UTC_OFFSET_MIN"]))
         return cls(feed=e.get("SELFMCP_UPDATER_FEED", ""),
@@ -80,11 +87,13 @@ def build_updater(s: UpdaterSettings) -> tuple[Updater, FileUpdaterStore, Compos
     store = FileUpdaterStore(s.data_dir)
     compose = Compose(s.stack_dir)
     stack = ComposeStack(compose)
-    up = Updater(store=store, feed=feed_from_url(s.feed) if s.feed else _NoFeed(),
+    feed = feed_from_url(s.feed, compose.docker_cmd) if s.feed else _NoFeed()
+    up = Updater(store=store, feed=feed,
                  verifier=Ed25519Verifier(), stack=stack,
                  snapshots=ComposeSnapshots(compose, s.data_dir / "snapshots"),
                  migrator=ComposeMigrator(compose), ops=ComposeAppOps(compose),
-                 utc_offset=s.utc_offset)
+                 utc_offset=s.utc_offset,
+                 host=HostDir(s.host_dir) if s.host_dir else None)
     return up, store, stack
 
 
@@ -92,8 +101,9 @@ class Daemon:
     """One ``Updater``; every run takes the store's file lock, so a CLI command in another
     process and the daemon never apply at the same time."""
 
-    def __init__(self, up: Updater, store: FileUpdaterStore) -> None:
-        self.up, self.store = up, store
+    def __init__(self, up: Updater, store: FileUpdaterStore,
+                 tick_s: float = LOOP_EVERY_S) -> None:
+        self.up, self.store, self.tick_s = up, store, tick_s
         self.task: asyncio.Task[CheckOutcome | None] | None = None
         self.last: CheckOutcome | None = None
 
@@ -130,7 +140,8 @@ class Daemon:
         if due:
             self.start()
 
-    async def loop(self, every: float = LOOP_EVERY_S) -> None:
+    async def loop(self, every: float | None = None) -> None:
+        every = self.tick_s if every is None else every
         while True:
             try:
                 await self.tick()

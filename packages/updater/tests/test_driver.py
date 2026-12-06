@@ -565,3 +565,53 @@ async def test_state_survives_round_trips() -> None:
     text = b.store.text
     assert text is not None and '"pending"' in text
     assert b.store.load() == b.up.state
+
+
+# ------------------------------------------------------------------ several stacks (ADR 0106)
+posix_only = pytest.mark.skipif(__import__("sys").platform == "win32",
+                                reason="the updater runs on Linux (flock)")
+
+
+@posix_only
+async def test_one_stack_per_host_updates_at_a_time(tmp_path: Any) -> None:
+    from selfmcp_updater.host import HostDir
+
+    a, b = make_bed(), make_bed()
+    a.up.host = b.up.host = HostDir(tmp_path)
+    for bed in (a, b):
+        bed.publish(ready())
+    with a.up.host.apply_lock():  # stack A is in maintenance
+        out = await b.up.check(manual=True)
+    assert out.outcome == "waiting" and "another stack" in out.message, out
+    assert b.state.installed.seq == 1 and b.state.pending.seq == 2
+    assert b.up.due()  # it tries again at its next tick
+    out = await b.up.check()
+    assert out.outcome == "done", out
+
+
+@posix_only
+async def test_a_release_that_failed_on_one_stack_is_skipped_by_the_others(
+        tmp_path: Any) -> None:
+    from selfmcp_updater.host import HostDir
+
+    host = HostDir(tmp_path)
+    canary, other = make_bed(), make_bed()
+    canary.up.host = other.up.host = host
+    for bed in (canary, other):
+        bed.publish(ready())
+    orig_run = canary.gate.run
+
+    async def fail_once(*a: Any, **kw: Any) -> Any:  # the new version fails, the old is fine
+        canary.gate.failing = {"healthz"} if canary.gate.runs == 0 else set()
+        return await orig_run(*a, **kw)
+
+    canary.gate.run = fail_once  # type: ignore[method-assign]
+    out = await canary.up.check(manual=True)
+    assert out.outcome == "rolled_back", out
+    assert host.is_bad(2)
+    out = await other.up.check(manual=True)
+    assert out.outcome == "rejected" and "marked_bad" in out.message, out
+    assert other.state.installed.seq == 1 and other.stack.ups == []
+    other.up.unmark(2)  # the owner cleared it on any stack: the host forgets it
+    assert host.is_bad(2) is None
+    assert (await other.up.check(manual=True)).outcome == "done"

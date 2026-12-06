@@ -31,6 +31,7 @@ Locking is the caller's (``FileUpdaterStore.lock``): one run at a time.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import random
 import secrets
@@ -75,7 +76,9 @@ from selfmcp_core.contracts.updater import (
     utcnow,
 )
 from selfmcp_core.scrub import scrub
+from selfmcp_updater.host import HostDir
 from selfmcp_updater.ports import AppOps, HealthProbe
+from selfmcp_updater.store import Busy
 
 log = logging.getLogger(__name__)
 
@@ -128,13 +131,14 @@ class Updater:
                  ops: AppOps, clock: Callable[[], datetime] = utcnow,
                  rng: random.Random | None = None,
                  utc_offset: timedelta = timedelta(0),
-                 record_retry_s: float = 2.0) -> None:
+                 record_retry_s: float = 2.0, host: HostDir | None = None) -> None:
         self.store, self.feed, self.verifier = store, feed, verifier
         self.stack, self.snapshots, self.migrator, self.ops = stack, snapshots, migrator, ops
         self.clock = clock
         self.rng = rng or random.Random(secrets.randbits(64))  # noqa: S311 - a time, not a key
         self.utc_offset = utc_offset
         self.record_retry_s = record_retry_s
+        self.host = host  # other stacks on this host (ADR 0106), or None
         self._state: UpdaterState | None = None
         self.last_release: Release | None = None  # the last verified one (its changelog)
 
@@ -180,6 +184,8 @@ class Updater:
     def unmark(self, seq: int) -> UpdaterState:
         """Owner command: a release marked bad (or counted) may be tried again."""
         s = self.state
+        if self.host is not None:
+            self.host.unmark(seq)
         return self._update(bad_seqs=s.bad_seqs - {seq},
                             attempts={k: v for k, v in s.attempts.items() if k != seq})
 
@@ -239,8 +245,12 @@ class Updater:
                 else timedelta(0)
             apply_at = pick_apply_at(max(now, rel.published_at + lag), self.utc_offset,
                                      self.rng)
+        # a release another stack on this host proved faulty is refused here too
+        host_bad = frozenset({rel.seq}) if self.host and self.host.is_bad(rel.seq) \
+            else frozenset()
         verdict = decide(rel, state.installed, now, held=state.held and not manual,
-                         bad_seqs=state.bad_seqs, apply_at=now if manual else apply_at)
+                         bad_seqs=state.bad_seqs | host_bad,
+                         apply_at=now if manual else apply_at)
         if isinstance(verdict, Reject):
             return self._reject(verdict, now, seq=rel.seq)
         if not isinstance(verdict, Apply):
@@ -250,7 +260,17 @@ class Updater:
             return CheckOutcome("waiting", f"release {rel.version} waits ({verdict.reason}) "
                                 f"until {when}", rel.seq)
         self._update(last_check_at=now, last_reject=None, pending=None)
-        return await self.apply(rel)
+        if self.host is None:
+            return await self.apply(rel)
+        with contextlib.ExitStack() as held_lock:
+            try:
+                held_lock.enter_context(self.host.apply_lock())
+            except Busy:  # one stack in maintenance at a time: due again at the next tick
+                self._update(pending=Pending(seq=rel.seq, version=rel.version, apply_at=now,
+                                             reason="window"))
+                return CheckOutcome("waiting", f"release {rel.version} waits: another "
+                                    "stack on this host is updating", rel.seq)
+            return await self.apply(rel)
 
     def _reject(self, r: Reject, now: datetime, *, seq: int | None = None) -> CheckOutcome:
         log.warning("release refused", extra={"fields": {"reason": r.reason}})
@@ -377,6 +397,11 @@ class Updater:
         plan = rollback_plan(run, release_fault=release_fault)
         if self._count(run, plan.mark_bad):
             self._update(bad_seqs=self.state.bad_seqs | {run.to_seq})
+            if self.host is not None:  # the rest of the host skips it (canary)
+                try:
+                    self.host.mark_bad(run.to_seq, f"{run.failed_phase}: {error}")
+                except OSError:
+                    log.warning("could not mark the release bad for the host")
         try:
             await self.stack.up(deployable(plan.redeploy_images),
                                 recreate_vaultd=plan.recreate_vaultd,

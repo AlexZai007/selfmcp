@@ -153,3 +153,62 @@ def test_fake_store_matches_file_store_format(tmp_path: Path) -> None:
     fake.save(_state(k.public.to_text()))
     real.save(_state(k.public.to_text()))
     assert fake.text == real.path.read_text()
+
+
+def _tar(name: str, data: bytes) -> bytes:
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+async def test_oci_feed_pulls_copies_and_cleans_up() -> None:
+    from selfmcp_updater.compose import Result
+    from selfmcp_updater.feed import OciReleaseFeed
+
+    calls: list[tuple[str, ...]] = []
+    ids = iter(["sha256:old", "sha256:new"])
+
+    async def docker(*args: str, check: bool = True, limit_s: float = 0) -> Result:
+        calls.append(args)
+        if args[:2] == ("image", "inspect"):
+            return Result(0, next(ids).encode(), "")
+        if args[0] == "create":
+            return Result(0, b"cid1\n", "")
+        if args[0] == "cp":
+            name = args[1].split(":/", 1)[1]
+            return Result(0, _tar(name, b"{}" if name == "release.json" else b"sig"), "")
+        return Result(0, b"", "")
+
+    feed = feed_from_url("oci://registry.example.invalid/owner/selfmcp-feed", docker)
+    assert isinstance(feed, OciReleaseFeed)
+    assert await feed.fetch("alpha") == (b"{}", "sig")
+    assert ("pull", "-q", "registry.example.invalid/owner/selfmcp-feed:alpha") in calls
+    assert ("image", "rm", "sha256:old") in calls  # the replaced feed image
+    assert calls[-1] == ("rm", "-f", "cid1")
+    with pytest.raises(ValueError):
+        feed_from_url("oci://registry.example.invalid/owner/feed:tag", docker)
+    with pytest.raises(ValueError):
+        feed_from_url("oci://registry.example.invalid/owner/feed")  # needs docker
+
+
+async def test_oci_feed_failures_are_feed_errors() -> None:
+    from selfmcp_updater.compose import Result
+    from selfmcp_updater.feed import read_single_member
+
+    async def no_pull(*args: str, check: bool = True, limit_s: float = 0) -> Result:
+        return Result(1 if args[0] == "pull" else 0, b"", "denied")
+
+    with pytest.raises(FeedError, match="unreachable"):
+        await feed_from_url("oci://r.example.invalid/o/f", no_pull).fetch("stable")
+    with pytest.raises(FeedError, match="too large"):
+        read_single_member(_tar("release.json", b"x" * 20), "release.json", 10)
+    with pytest.raises(FeedError, match="not a regular file"):
+        read_single_member(_tar("other", b"x"), "release.json", 10)
+    with pytest.raises(FeedError):
+        read_single_member(b"not a tar", "release.json", 10)

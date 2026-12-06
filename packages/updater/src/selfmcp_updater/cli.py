@@ -124,6 +124,6 @@ def _serve(s: UpdaterSettings) -> int:
 
     up, store, _ = build_updater(s)
     host, _, port = s.listen.rpartition(":")
-    uvicorn.run(build_api(Daemon(up, store), s.token), host=host or "0.0.0.0",  # noqa: S104
+    uvicorn.run(build_api(Daemon(up, store, s.tick_s), s.token), host=host or "0.0.0.0",  # noqa: S104
                 port=int(port), log_config=None, access_log=False)
     return 0

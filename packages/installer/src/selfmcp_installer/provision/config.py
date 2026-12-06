@@ -175,7 +175,8 @@ class ProvisionConfig(BaseModel):
     # Connector runtime (ADR 0032): orchestrator service, runner images, the runner
     # firewall watcher on the host. Off until the runner images are published (M6).
     connectors: bool = False
-    # Release feed the updater reads (ADR 0076; https in prod). Empty = no feed yet (B8):
+    # Release feed the updater reads (ADR 0076; https or oci in prod, ADR 0106: the
+    # project publishes oci://ghcr.io/<owner>/selfmcp-feed). Empty = no feed:
     # the updater runs, reports "unreachable" and applies nothing.
     updater_feed: str = ""
     # MB per service (app, worker, orchestrator); empty = compose.yaml's 2 GB defaults
@@ -354,8 +355,8 @@ class ProvisionConfig(BaseModel):
         if extra and not self.connectors:
             raise ValueError(f"images {sorted(extra)} need connectors: true")
         if (self.env == "prod" and self.updater_feed
-                and not self.updater_feed.startswith("https://")):
-            raise ValueError("updater_feed must be an https:// URL in prod")
+                and not self.updater_feed.startswith(("https://", "oci://"))):
+            raise ValueError("updater_feed must be an https:// or oci:// URL in prod")
         if self.updater_feed and "updater" not in self.images:
             raise ValueError("updater_feed needs an updater image")
         if "vaultd" in self.images and not self.vault:
