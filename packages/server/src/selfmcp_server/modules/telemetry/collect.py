@@ -20,6 +20,8 @@ from selfmcp_core.contracts.stats import (
     BUILTIN_MODULES,
     CLIENT_FAMILIES,
     ERROR_KINDS,
+    HeartbeatInputs,
+    HeartbeatMode,
     StatsInputs,
 )
 from selfmcp_core.settings import DeployMode
@@ -92,3 +94,22 @@ async def collect(engine: AsyncEngine, *, mode: DeployMode, registered: Sequence
                 # no call records a zero-result search yet (ADR 0075 #6)
                 "zero_result_searches": 0},
         catalog_ids_installed=[c for c in catalog_ids if c not in FIRST_PARTY_CONNECTORS])
+
+
+async def collect_heartbeat(engine: AsyncEngine, *, mode: HeartbeatMode,
+                            now: datetime) -> HeartbeatInputs:
+    """The last hour, counts only (ADR 0105): AI client connections that were used (eval
+    runs excluded) and their families, tool calls, installed connectors."""
+    since = now - timedelta(hours=1)
+    async with engine.connect() as conn:
+        fams = [str(r[0]) for r in (await conn.execute(text(
+            "SELECT family FROM client_connection WHERE revoked_at IS NULL AND "
+            "eval_run_id IS NULL AND last_used_at >= :since"), {"since": since})).all()]
+        calls = (await conn.execute(text(
+            "SELECT count(*) FROM tool_call WHERE ts >= :since AND eval_run_id IS NULL"),
+            {"since": since})).scalar_one()
+        connectors = (await conn.execute(text("SELECT count(*) FROM connector"))).scalar_one()
+    return HeartbeatInputs(
+        version=__version__, mode=mode, active_clients=len(fams),
+        families_used=sorted({f if f in CLIENT_FAMILIES else "other" for f in fams}),
+        calls=int(calls), connectors=int(connectors))

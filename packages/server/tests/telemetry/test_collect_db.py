@@ -11,11 +11,12 @@ import psycopg
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from selfmcp_core.contracts.stats import build_payload
+from selfmcp_core.contracts.stats import build_heartbeat, build_payload
 from selfmcp_core.db.engine import create_engine
 from selfmcp_core.settings import Settings
-from selfmcp_server.modules.telemetry.collect import ALLOW_LIST, collect
-from selfmcp_server.modules.telemetry.store import PgReportStore
+from selfmcp_server.modules.telemetry.collect import ALLOW_LIST, collect, collect_heartbeat
+from selfmcp_server.modules.telemetry.reporter import LastBeat
+from selfmcp_server.modules.telemetry.store import PgBeatStore, PgReportStore
 
 pytestmark = [pytest.mark.m6, pytest.mark.integration]
 
@@ -113,3 +114,52 @@ async def test_report_store_lock_is_held_by_one_sender(
             assert again is True
     finally:
         await other.dispose()
+
+
+async def test_heartbeat_counts_the_last_hour(engine: tuple[AsyncEngine, str]) -> None:
+    """ADR 0105: clients used in the last hour (revoked and eval excluded), their
+    families, calls of the last hour and connectors installed; nothing else."""
+    eng, url = engine
+    now = datetime.now(UTC)
+    with psycopg.connect(url) as conn:
+        for fam, used in (("claude-code", now), ("claude-code", now - timedelta(minutes=5)),
+                          ("brand-new-app", now), ("codex", now - timedelta(hours=3))):
+            conn.execute("INSERT INTO client_connection (label, family, mode, last_used_at) "
+                         "VALUES ('my laptop', %s, 'compact', %s)", (fam, used))
+        conn.execute("INSERT INTO client_connection (label, family, mode, last_used_at, "
+                     "revoked_at) VALUES ('x', 'codex', 'compact', now(), now())")
+        conn.execute("INSERT INTO client_connection (label, family, mode, last_used_at, "
+                     "eval_run_id) VALUES ('x', 'codex', 'compact', now(), 'eval-1')")
+        for i in range(12):
+            _call(conn, 100 + i, "ok")
+        _call(conn, 200, "ok", eval_run="eval-1")
+        _call(conn, 201, "ok", ts=now - timedelta(hours=2))
+        for cid in ("fetch", "acme-private"):
+            conn.execute("INSERT INTO connector (id, trust, source_kind, manifest_json, "
+                         "manifest_hash, catalog_id) VALUES (%s, 'catalog', 'catalog', "
+                         "'{}', 'h', %s)", (f"con_{cid}", cid))
+    inp = await collect_heartbeat(eng, mode="local", now=now)
+    assert (inp.active_clients, inp.calls, inp.connectors) == (3, 12, 2)
+    assert list(inp.families_used) == ["claude-code", "other"]
+    body = build_heartbeat(inp, "b" * 32).to_bytes().decode()
+    assert json.loads(body) == {
+        "active_clients": "2-3", "calls": "11-100", "client_families": ["claude-code",
+                                                                       "other"],
+        "connectors": "1-2", "install_id": "b" * 32, "mode": "local",
+        "version": json.loads(body)["version"]}
+    for leak in ("my laptop", "brand-new-app", "acme-private", "secret_tool_name"):
+        assert leak not in body
+
+
+async def test_beat_store_keeps_the_id_and_the_last_bytes(
+        engine: tuple[AsyncEngine, str]) -> None:
+    eng, _ = engine
+    a, b = PgBeatStore(eng), PgBeatStore(eng)
+    first = await a.install_id()
+    assert await b.install_id() == first  # one id per server, every process
+    assert await a.last() is None
+    at = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
+    await a.record(LastBeat(at, b'{"x":1}', 204))
+    assert await b.last() == LastBeat(at, b'{"x":1}', 204)
+    new = await a.rotate()
+    assert new != first and await b.install_id() == new

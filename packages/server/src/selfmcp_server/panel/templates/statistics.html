@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ t("statistics.heading") }}</h1>
+<p class="muted">{{ t("statistics.note") }}</p>
+{% if st is none %}<p class="warn">{{ t("statistics.unavailable") }}</p>{% else %}
+<section class="card">
+<h2>{{ t("statistics.state") }}</h2>
+{% if st.enabled %}<p><span class="dot on"></span> {{ t("statistics.on", endpoint=st.endpoint) }}</p>
+{% else %}<p><span class="dot off"></span> {{ t("statistics.off." + off) }}</p>{% endif %}
+<div class="row">
+<form method="post" action="/panel/advanced/statistics/choice"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="statistics" value="{{ 'off' if st.choice else 'on' }}"><button>{{ t("statistics.turn_off") if st.choice else t("statistics.turn_on") }}</button></form>
+<form method="post" action="/panel/advanced/statistics/rotate"><input type="hidden" name="csrf" value="{{ csrf }}"><button data-confirm="{{ t('statistics.rotate_confirm') }}">{{ t("statistics.rotate") }}</button></form>
+</div>
+<p class="muted">{{ t("statistics.rotate_note") }}</p>
+</section>
+<section class="card">
+<h2>{{ t("statistics.what") }}</h2>
+<h3>{{ t("statistics.beat_title") }}</h3>
+<p class="muted">{{ t("statistics.beat_fields") }}</p>
+<h3>{{ t("statistics.daily_title") }}</h3>
+<p class="muted">{{ t("statistics.daily_fields") }}</p>
+<p class="muted">{{ t("statistics.never") }}</p>
+</section>
+<section class="card shown">
+<h2>{{ t("statistics.last_beat") }}</h2>
+{% if beat %}<p class="muted">{{ dt(beat.at) }} · {{ t("statistics.answer", status=beat.status) }}</p><pre data-v>{{ beat_json }}</pre>
+{% else %}<p class="muted">{{ t("statistics.none_sent") }}</p>{% endif %}
+</section>
+<section class="card shown">
+<h2>{{ t("statistics.last_daily") }}</h2>
+{% if daily %}<p class="muted">{{ v(daily.day) }} · <span class="tag">{{ v(daily.status) }}</span></p><pre data-v>{{ daily_json }}</pre>
+{% else %}<p class="muted">{{ t("statistics.none_sent") }}</p>{% endif %}
+</section>
+<details class="card"><summary>{{ t("statistics.next") }}</summary>
+<p class="muted">{{ t("statistics.next_note") }}</p>
+{% if next_beat %}<pre data-v>{{ next_beat }}</pre>{% endif %}
+{% if next_daily %}<pre data-v>{{ next_daily }}</pre>{% endif %}
+</details>
+{% endif %}
+{% endblock %}

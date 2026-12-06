@@ -18,6 +18,7 @@ from selfmcp_server.panel.routes.session import add as add_session
 from selfmcp_server.panel.routes.setup import add as add_setup
 from selfmcp_server.panel.routes.share import add as add_share
 from selfmcp_server.panel.routes.skills import add as add_skills
+from selfmcp_server.panel.routes.statistics import add as add_statistics
 from selfmcp_server.panel.routes.telegram import add as add_telegram
 from selfmcp_server.panel.routes.updates import add as add_updates
 from selfmcp_server.panel.routes.vault import add as add_vault
@@ -28,5 +29,5 @@ def build(panel: Panel) -> None:
     for add in (add_session, add_home, add_inbox, add_connect, add_mcp, add_setup,
                 add_vault, add_permissions, add_activity, add_devices, add_advanced,
                 add_catalog_hold, add_updates, add_backups, add_share, add_security, add_skills,
-                add_telegram):
+                add_telegram, add_statistics):
         add(panel)

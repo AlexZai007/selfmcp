@@ -357,8 +357,11 @@ def unclassified(tables: Sequence[str]) -> list[str]:
 # Settings rows that are per-server and never move (the new server keeps its own).
 # ``notes.index_marker`` belongs to ``note_chunk``, which is rebuilt on the new server:
 # moving the marker without the index would stop it from indexing the notes.
+# The statistics install id is per server too (ADR 0105): a moved server starts a new one.
 SETTINGS_NOT_EXPORTED: frozenset[str] = frozenset({"maintenance", "public_url",
-                                                   "notes.index_marker"})
+                                                   "notes.index_marker",
+                                                   "telemetry.install_id",
+                                                   "telemetry.last_heartbeat"})
 
 ImportRefusal = Literal[
     "not_fresh",  # the target already has an owner or notes

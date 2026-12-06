@@ -141,6 +141,8 @@ class Services:
     access: Any = None
     # ADR 0102: the owner's own Telegram bot (``modules.owner_bot.OwnerBot``)
     owner_bot: Any = None
+    # ADR 0105: the statistics screen (``modules.telemetry.TelemetryAdmin``)
+    telemetry: Any = None
     builtin_providers: list[ToolProvider] = field(default_factory=list)
     # Live provider lists that change at run time (connector instances, F7); the gateway
     # reads them on every lookup.

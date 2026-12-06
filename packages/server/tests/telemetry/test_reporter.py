@@ -114,8 +114,8 @@ def test_payload_snapshot() -> None:
     for secret in ("mystery-app", "my-own-connector", "secret-leak", "acme-internal-crm"):
         assert secret not in body.decode()
     doc = (ROOT / "docs" / "TELEMETRY.md").read_text()
-    m = re.search(r"```json\n(.*?)\n```", doc, re.S)
-    assert m and json.loads(m.group(1)) == snap
+    blocks = [json.loads(m) for m in re.findall(r"```json\n(.*?)\n```", doc, re.S)]
+    assert snap in blocks
 
 
 def test_allow_list_is_the_curated_catalog_and_published() -> None:

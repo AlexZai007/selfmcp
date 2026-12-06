@@ -169,3 +169,5 @@ class PanelDeps:
     # ADR 0101: the owner's notes for the Home dashboard (a callable giving
     # ``modules.notes_web.owner_ops.OwnerNotes`` or None), set by the notes viewer
     notes: Any = None
+    # ADR 0105: Advanced -> Usage statistics (``modules.telemetry.TelemetryAdmin``)
+    telemetry: Any = None

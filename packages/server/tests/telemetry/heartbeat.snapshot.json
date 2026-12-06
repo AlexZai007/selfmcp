@@ -1,0 +1,12 @@
+{
+  "active_clients": "2-3",
+  "calls": "11-100",
+  "client_families": [
+    "claude-code",
+    "other"
+  ],
+  "connectors": "3-5",
+  "install_id": "5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c",
+  "mode": "cloud",
+  "version": "0.1.0"
+}

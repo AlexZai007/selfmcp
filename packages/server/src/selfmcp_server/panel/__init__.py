@@ -139,6 +139,8 @@ def fill_deps(ctx: AppContext, d: PanelDeps) -> PanelDeps:
         d.provenance = getattr(spaces_mod, "provenance", None)
     if d.upstreams is None:
         d.upstreams = _slot(ctx, "upstreams")
+    if d.telemetry is None:
+        d.telemetry = _slot(ctx, "telemetry")
     if d.effects_review is None and d.catalog_store is not None and not ctx.settings.use_fakes:
         from selfmcp_server.catalog.effects import PgEffectsReview
 

@@ -1,10 +1,12 @@
-"""The daily statistics report: decide, build, store the exact bytes, send through the
-relay (ARCH §12.2, S23; ADR 0074 #6, ADR 0075).
+"""The daily statistics report and the hourly heartbeat: decide, build, store the exact
+bytes, send (ARCH §12.2, S23; ADR 0074 #6, ADR 0075, ADR 0105).
 
 Order of checks on every tick: the send rule first (``stats_enabled``: the wizard said
 yes, ``SELFMCP_TELEMETRY`` is not ``0``, an endpoint is configured), so nothing is even
 gathered before the wizard choice. One payload per UTC day, stored verbatim before it is
-sent; a retry sends the same bytes (same daily id), never a fresh payload.
+sent; a retry sends the same bytes (same daily id), never a fresh payload. The heartbeat
+(when a ``BeatStore`` is given) goes out at most once per ``BEAT_EVERY`` under the same
+rule and the same lock; its last bytes are kept so the panel shows them verbatim.
 """
 
 from __future__ import annotations
@@ -14,23 +16,47 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal, Protocol
 
 from selfmcp_core.clock import Clock, system_clock
 from selfmcp_core.contracts.stats import (
+    HEARTBEAT_PATH,
     RELAY_PATH,
+    HeartbeatInputs,
     StatsInputs,
+    build_heartbeat,
     build_payload,
     new_daily_id,
+    new_install_id,
     stats_enabled,
 )
 
 log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5
+# The loop ticks hourly; a beat within the last 50 min means "not due yet", so two
+# processes or a restart never send two in one hour, and drift never skips an hour.
+BEAT_EVERY = timedelta(minutes=50)
 ReportStatus = Literal["pending", "sent", "failed"]
 TickResult = Literal["off", "busy", "already_sent", "sent", "failed", "gave_up"]
+BeatResult = Literal["off", "not_due", "sent", "failed"]
+
+
+@dataclass(frozen=True)
+class LastBeat:
+    at: datetime
+    body: bytes
+    status: int  # HTTP status, 0 when the network failed
+
+
+class BeatStore(Protocol):
+    async def install_id(self) -> str:
+        """The install id, made (random) on first use."""
+    async def rotate(self) -> str:
+        """Replace the install id with a fresh random one; returns it."""
+    async def last(self) -> LastBeat | None: ...
+    async def record(self, beat: LastBeat) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -68,6 +94,8 @@ class Reporter:
     endpoint: str | None
     allow_list: Sequence[str]
     clock: Clock = system_clock
+    beat_collect: Callable[[], Awaitable[HeartbeatInputs]] | None = None
+    beats: BeatStore | None = None
 
     def enabled(self) -> bool:
         return stats_enabled(self.choice(), self.env_enabled, self.endpoint)
@@ -78,13 +106,51 @@ class Reporter:
         return build_payload(await self.collect(), self.allow_list,
                              new_daily_id()).to_bytes()
 
+    async def preview_beat(self) -> bytes | None:
+        """What the next heartbeat would be (not stored, not sent)."""
+        if self.beats is None or self.beat_collect is None:
+            return None
+        return build_heartbeat(await self.beat_collect(),
+                               await self.beats.install_id()).to_bytes()
+
     async def tick(self) -> TickResult:
         if not self.enabled():
             return "off"
         async with self.store.exclusive() as mine:
             if not mine:
                 return "busy"
+            try:
+                await self._beat()
+            except Exception:
+                log.warning("statistics: heartbeat failed", exc_info=True)
             return await self._tick()
+
+    async def beat(self) -> BeatResult:
+        """One heartbeat when due (the loop calls it through ``tick``)."""
+        if not self.enabled():
+            return "off"
+        async with self.store.exclusive() as mine:
+            if not mine:
+                return "not_due"
+            return await self._beat()
+
+    async def _beat(self) -> BeatResult:
+        if self.beats is None or self.beat_collect is None:
+            return "off"
+        assert self.endpoint
+        now = self.clock.now()
+        last = await self.beats.last()
+        if last is not None and now - last.at < BEAT_EVERY:
+            return "not_due"
+        body = build_heartbeat(await self.beat_collect(),
+                               await self.beats.install_id()).to_bytes()
+        try:
+            status = await self.send(self.endpoint.rstrip("/") + HEARTBEAT_PATH, body)
+        except Exception as exc:
+            log.info("statistics: heartbeat failed (%s)", type(exc).__name__)
+            status = 0
+        await self.beats.record(LastBeat(now, body, status))
+        return "sent" if 200 <= status < 300 else "failed"
 
     async def _tick(self) -> TickResult:
         assert self.endpoint
@@ -136,3 +202,24 @@ class MemoryReportStore:
 
     async def last(self) -> StoredReport | None:
         return self.rows[max(self.rows)] if self.rows else None
+
+
+class MemoryBeatStore:
+    def __init__(self) -> None:
+        self.id: str | None = None
+        self.beat: LastBeat | None = None
+
+    async def install_id(self) -> str:
+        if self.id is None:
+            self.id = new_install_id()
+        return self.id
+
+    async def rotate(self) -> str:
+        self.id = new_install_id()
+        return self.id
+
+    async def last(self) -> LastBeat | None:
+        return self.beat
+
+    async def record(self, beat: LastBeat) -> None:
+        self.beat = beat
