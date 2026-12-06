@@ -148,6 +148,39 @@ def test_ensure_ocr_installs_only_on_need():
     assert lines and "OCR" in lines[0]
 
 
+def test_ocr_goes_to_its_own_folder_never_into_the_installer_env(tmp_path, monkeypatch):
+    """Installing into the ``uvx`` env made later ``uvx`` runs reuse that env, so a rerun
+    ran old installer code (first real install, 2026-12-06)."""
+    import sys
+
+    from selfmcp_installer.filter.ocr import ocr_target
+
+    target = ocr_target(tmp_path)
+    assert target.parent == tmp_path / "ocr" and target.name.startswith("py3.")
+    runs = []
+
+    def run(cmd):
+        runs.append(list(cmd))
+        target.mkdir(parents=True)
+        return 0
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    got = ensure_ocr(1, run=run, uv="/u/uv", target=target,
+                     loader=lambda: FakeOcr({}) if str(target) in sys.path else None)
+    assert got is not None
+    (cmd,) = runs
+    assert cmd[cmd.index("--target") + 1] == str(target)
+    assert sys.path[-1] == str(target)  # appended: the installer's own packages win
+
+
+def test_reruns_get_the_current_installer_code():
+    root = fixtures_root().parents[2]
+    uv = tomllib.loads((root / "packages" / "installer" / "pyproject.toml").read_text(
+        encoding="utf-8"))["tool"]["uv"]["cache-keys"]
+    assert {"file": "src/**/*.py"} in uv and {"git": {"commit": True}} in uv
+    assert "--refresh-package selfmcp-installer" in (root / "install.sh").read_text()
+
+
 def test_ensure_ocr_failure_falls_back_to_review():
     lines = []
     assert ensure_ocr(1, run=lambda c: 1, uv="/u/uv", loader=lambda: None,

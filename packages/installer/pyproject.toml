@@ -44,6 +44,14 @@ ocr = [
 [project.scripts]
 selfmcp-install = "selfmcp_installer.cli:main"
 
+# A rerun must run the current code. By default uv rebuilds a local source only when its
+# pyproject.toml changes, and the version stays 0.1.0.dev0 between commits, so
+# `uvx --from <checkout>` kept an old build (first real install, 2026-12-06). Rebuild when
+# any source file or the git commit changes.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" },
+              { git = { commit = true } }]
+
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"

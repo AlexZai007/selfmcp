@@ -84,9 +84,32 @@ def find_uv() -> str | None:
     return str(cand) if cand.is_file() else shutil.which("uv")
 
 
-def install_command(uv: str, python: str = sys.executable) -> list[str]:
-    """Install the extra into the interpreter running the installer (the ``uvx`` env)."""
-    return [uv, "pip", "install", "--python", python, *OCR_REQUIREMENTS]
+def ocr_target(root: Path | None = None) -> Path:
+    """Where the extra lives: ``~/.selfmcp/ocr/py<X.Y>``, one folder per Python version
+    (its wheels are built for one). Never the ``uvx`` tool environment itself: changing
+    that environment made ``uvx`` keep reusing it on later runs, so a rerun picked the
+    old installer code (first real install, 2026-12-06)."""
+    base = root if root is not None else Path.home() / ".selfmcp"
+    return base / "ocr" / f"py{sys.version_info.major}.{sys.version_info.minor}"
+
+
+def install_command(uv: str, python: str = sys.executable, *,
+                    target: Path | None = None) -> list[str]:
+    """Install the extra for the interpreter running the installer into ``target``
+    (a folder added to ``sys.path`` at run time), leaving the ``uvx`` env untouched."""
+    return [uv, "pip", "install", "--python", python, "--target",
+            str(target or ocr_target()), *OCR_REQUIREMENTS]
+
+
+def activate(target: Path) -> None:
+    """Make the extra in ``target`` importable (appended: the installer's own packages
+    always win over a copy the extra brought along)."""
+    import importlib
+
+    t = str(target)
+    if target.is_dir() and t not in sys.path:
+        sys.path.append(t)
+        importlib.invalidate_caches()
 
 
 Runner = Callable[[Sequence[str]], int]
@@ -99,10 +122,14 @@ def _run(cmd: Sequence[str]) -> int:
 
 def ensure_ocr(candidates: int, *, run: Runner = _run, uv: str | None = None,
                loader: Callable[[], OcrEngine | None] = load_ocr,
-               progress: Callable[[str], None] = lambda _l: None) -> OcrEngine | None:
-    """An OCR engine when ``candidates`` > 0, installing the extra on first need."""
+               progress: Callable[[str], None] = lambda _l: None,
+               target: Path | None = None) -> OcrEngine | None:
+    """An OCR engine when ``candidates`` > 0, installing the extra on first need into
+    ``target`` (``ocr_target()``), never into the installer's own environment."""
     if candidates <= 0:
         return None
+    folder = target or ocr_target()
+    activate(folder)
     engine = loader()
     if engine is not None:
         return engine
@@ -112,10 +139,11 @@ def ensure_ocr(candidates: int, *, run: Runner = _run, uv: str | None = None,
         return None
     progress(f"Fetching the OCR add-on for {candidates} image(s) that may be documents")
     try:
-        code = run(install_command(uv))
+        code = run(install_command(uv, target=folder))
     except (OSError, subprocess.SubprocessError):
         code = -1
     if code != 0:
         progress("OCR add-on could not be installed; images go to manual review")
         return None
+    activate(folder)
     return loader()
